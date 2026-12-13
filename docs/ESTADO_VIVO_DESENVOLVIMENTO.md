@@ -1200,6 +1200,7 @@ Próximo passo imediato: validar H7a em dispositivos reais, incluindo entrega do
 
 | Data | Módulo | Desenvolvimento / análise | Evidência | Estado / pendências |
 |---|---|---|---|---|
+| 2026-12-13 | Rotas | Comparação das 520 assinaturas após atualizar Laravel. QUERY apenas nos 23 redirecionamentos. | WebRouteTopologyAuditTest e qa/baselines/web-route-topology.json | 43 testes locais de regressão passaram. |
 | 2026-12-13 | Base técnica | Correção das dependências PHP e Node na PR 412. | composer.lock, package-lock.json | Auditorias locais sem avisos de segurança. Aguardar CI antes de integrar. |
 | 2026-12-13 | Financeiro 91% → 91% | Recibo individual e distribuição por várias operações do mesmo titular. Avaliação bancária em observação. | ReceiptCommitService, ReconciliationObservation, ReceiptImportFlowTest, [continuidade](CLUBOS_AUTONOMIA.md) | Testado na branch. Pendentes CI, validação em navegador, famílias e parcelas. |
 | 2026-09-14 | P1 / Importação de membros | CSV preserva acentos UTF-8 com/sem BOM e Windows-1252; diálogo protege leitura, validação e importação em curso contra fecho, alteração de mapeamento, navegação e submissões concorrentes; apresenta progresso e desbloqueia após sucesso/erro. | `MemberImportDialog`; testes de componente com pedidos pendentes; E2E de pré-visualização CSV preenchida | Validação local/CI em curso. Sem alterações backend, migrations ou dados produtivos. Não garante idempotência entre separadores/reloads; importação efetiva em navegador permanece pendente. |

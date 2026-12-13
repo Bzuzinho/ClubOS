@@ -44,7 +44,7 @@ npm run typecheck:ratchet
 npm run build
 ```
 
-Em base PostgreSQL exclusiva de testes com sufixo _test, executar ReceiptImportFlowTest e PostgresMixedBankReconciliationConcurrencyTest separadamente. Nunca usar produção. Passaram 12 testes com 75 asserções e um teste com 19 asserções. A concorrência cobre o serviço misto bancário existente. Falta simular dois lotes de recibos concorrentes. TypeScript sem erros. Build concluído com avisos de recursos estáticos e dimensão de bundles. Extração independente de PDF sintético por pdftotext confirmada. Os testes HTTP usam extrator simulado.
+Em base PostgreSQL exclusiva de testes com sufixo _test, executar ReceiptImportFlowTest e PostgresMixedBankReconciliationConcurrencyTest separadamente. Nunca usar produção. Passaram 12 testes com 75 asserções e um teste com 19 asserções. A concorrência cobre o serviço misto bancário existente. O ensaio avulso entre lotes é descrito abaixo. TypeScript sem erros. Build concluído com avisos de recursos estáticos e dimensão de bundles. Extração independente de PDF sintético por pdftotext confirmada. Os testes HTTP usam extrator simulado.
 
 Sem migrations. Atualização de dependências nos dois ficheiros lock, incluindo symfony/polyfill-time como dependência transitiva. Exigir CI, verificação do extrator na VM, cópia recuperável de base e PDFs e ensaio em staging. A integração em main pode acionar deploy automático. Para recuar, suspender confirmações e agendamento, repor a versão anterior e preservar os originais. A reversão de código não anula pagamentos. Rever os lotes por ID e evitar executar reparações fiscais antigas contra recibos importados.
 
@@ -59,3 +59,9 @@ Sem migrations. Atualização de dependências nos dois ficheiros lock, incluind
 ## Correção das dependências na PR 412
 
 A primeira execução da CI parou perante 57 avisos Composer em 11 pacotes. A atualização foi resolvida para PHP 8.3, incluindo Laravel 13.46.0. A auditoria Composer voltou a zero. A auditoria npm também voltou a zero após atualizar package-lock.json sem forçar versões principais das dependências diretas. Mantêm-se os critérios de segurança existentes. Repetidos os testes financeiros em SQLite e os dois grupos PostgreSQL com as novas versões. Validar sempre a CI do último commit. O deploy é automático em main após os controlos configurados.
+
+## Verificações adicionais
+
+- Comparação com ad88f918 usando os dois ficheiros composer.lock. As 520 assinaturas ordenadas mantêm-se, exceto o método QUERY acrescentado pelo Laravel nos 23 redirecionamentos de compatibilidade. Nova referência de topologia e teste explícito que restringe QUERY ao RedirectController. Os 43 testes de rotas, definições e páginas passaram com GD disponível.
+- Ensaio avulso em PostgreSQL 17 isolado, com dois processos PHP, dois PDFs sintéticos extraídos por pdftotext, lotes e recebimentos distintos, mas o mesmo número após revisão. Um processo confirmou e outro rejeitou o duplicado. Estado final de um pagamento, uma operação paga e um item importado. Converter este ensaio em teste permanente e repetir por hash.
+- O esquema [Legacy v1 da Wintouch](https://gateway.wintouchcloud.com/swagger/docs/v1/legacy) documenta consulta de entidades e séries e operações GET e POST sobre documentos de produtos e de liquidação. A existência de métodos de reimpressão ou remoção não comprova obtenção do PDF original, anulação fiscal ou emissão de notas de crédito. Não foram utilizadas credenciais, nem executadas operações de negócio.

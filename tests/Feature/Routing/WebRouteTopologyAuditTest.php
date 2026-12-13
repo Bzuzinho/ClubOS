@@ -26,6 +26,11 @@ final class WebRouteTopologyAuditTest extends TestCase
         $this->assertMatchesRegularExpression('/^[a-f0-9]{64}$/', $report['contract']['hash']);
         $this->assertSame(36, $report['summary']['modular_route_file_count']);
         $this->assertSame(36, $report['summary']['loaded_modular_route_file_count']);
+        // Laravel 13.46 includes QUERY in Route::redirect. No application action should gain it.
+        $queryRoutes = collect($report['contract']['signatures'])
+            ->filter(fn ($route) => in_array('QUERY', $route['methods'], true));
+        $this->assertCount(23, $queryRoutes);
+        $this->assertTrue($queryRoutes->every(fn ($route) => ltrim($route['action'], '\\') === \Illuminate\Routing\RedirectController::class));
         $this->assertSame(23, $report['summary']['legacy_redirect_count']);
         $this->assertSame(0, $report['summary']['source_literal_duplicate_candidate_count']);
         $this->assertSame(0, $report['summary']['source_literal_duplicate_reviewed_count']);
