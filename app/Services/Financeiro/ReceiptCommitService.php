@@ -25,9 +25,9 @@ class ReceiptCommitService
     ) {
     }
 
-    public function commitItems(ReceiptImportBatch $batch, array $itemIds, User $actor, array $linkIds = []): ReceiptImportBatch
+    public function commitItems(ReceiptImportBatch $batch, array $itemIds, User $actor, array $linkIds = [], ?array $reviews = null): ReceiptImportBatch
     {
-        return DB::transaction(function () use ($batch, $itemIds, $actor, $linkIds) {
+        return DB::transaction(function () use ($batch, $itemIds, $actor, $linkIds, $reviews) {
             $batch = ReceiptImportBatch::query()->lockForUpdate()->findOrFail($batch->id);
             $items = ReceiptImportItem::query()
                 ->orderBy('id')
@@ -48,6 +48,10 @@ class ReceiptCommitService
             }
 
             foreach ($items as $item) {
+                if (($reviews !== null || !empty($item->metadata['amounts']) || !empty($item->metadata['family_id']))
+                    && ($reviews[$item->id] ?? null) !== $item->reviewHash()) {
+                    throw ValidationException::withMessages(['items' => 'A distribuição foi alterada. Atualize e reveja os montantes antes de confirmar.']);
+                }
                 if (($item->metadata['link_paid'] ?? false) !== in_array($item->id, $linkIds, true)) {
                     throw ValidationException::withMessages(['items' => 'O modo de confirmação mudou. Atualize e reveja a seleção.']);
                 }
@@ -122,18 +126,54 @@ class ReceiptCommitService
             throw ValidationException::withMessages(['items' => 'Verifique as operações, o número do recibo e os pedidos fiscais existentes.']);
         }
 
+        $family = $item->metadata['family_id'] ?? null;
+        $owners = ReceiptFamilyScope::owners($item->user_id, $family);
+        $existing = Payment::query()->confirmed()->where('bank_statement_id', $bankStatement->id)->lockForUpdate()->get();
+        if ($existing->count() > 1 || $existing->contains(fn ($payment) =>
+            ($family && $payment->family_id !== $family)
+            || ($payment->user_id && !in_array($payment->user_id, $owners, true)))) {
+            throw ValidationException::withMessages(['family_id' => 'O pagamento deste movimento não corresponde ao agregado.']);
+        }
         $rows = [];
+        $outstanding = [];
         foreach ($invoices as $invoice) {
-            if ($invoice->user_id !== $item->user_id || filled($invoice->numero_recibo) || $invoice->receipt_import_item_id
+            if (!in_array($invoice->user_id, $owners, true) || filled($invoice->numero_recibo)
+                || filled($invoice->recibo_pdf_path) || $invoice->recibo_emitido_em
                 || !in_array($invoice->estado_pagamento, ['pendente', 'vencido', 'parcial'], true)) {
                 throw ValidationException::withMessages(['items' => 'Operação indisponível ou de outro titular.']);
             }
-            $rows[] = ['invoice_id' => $invoice->id, 'amount' => $invoice->valor_em_aberto ?? $invoice->valor_total];
+            $open = $invoice->valor_em_aberto ?? $invoice->valor_total;
+            $amount = $item->metadata['amounts'][$invoice->id] ?? $open;
+            $remaining = (int) round((float) $open * 100) - (int) round((float) $amount * 100);
+            if ($remaining < 0) {
+                throw ValidationException::withMessages(['amounts' => 'O montante excede o saldo atual da operação.']);
+            }
+            if ($remaining > 0 && !$invoice->receipt_import_item_id && (float) $invoice->valor_pago > 0) {
+                throw ValidationException::withMessages(['items' => 'Reveja os pagamentos anteriores antes de lançar outra parcela.']);
+            }
+            if ($invoice->receipt_import_item_id) {
+                $prior = $invoice->bankTransactionAllocations()->where('status', 'confirmed')
+                    ->whereNotNull('receipt_import_item_id')->lockForUpdate()->get();
+                if ($invoice->estado_pagamento !== 'parcial'
+                    || !$prior->contains('receipt_import_item_id', $invoice->receipt_import_item_id)
+                    || round($prior->sum('valor_alocado') * 100) !== round((float) $invoice->valor_pago * 100)) {
+                    throw ValidationException::withMessages(['items' => 'Reveja o histórico documental da operação parcial.']);
+                }
+            }
+            $outstanding[$invoice->id] = $remaining;
+            $rows[] = ['invoice_id' => $invoice->id, 'amount' => $amount];
         }
         $plan = ReceiptAllocationPlan::validate($rows, $item->valor, $this->availableBankStatementAmount($bankStatement));
 
         // Mark the original before InvoiceObserver sees the transition to paid.
         foreach ($invoices as $invoice) {
+            // A shared or instalment PDF belongs to its allocation, never to the full invoice.
+            if ($family || $outstanding[$invoice->id] > 0 || $invoice->receipt_import_item_id || (float) $invoice->valor_pago > 0) {
+                if (!$invoice->receipt_import_item_id) {
+                    $invoice->forceFill(['receipt_import_item_id' => $item->id])->save();
+                }
+                continue;
+            }
             $invoice->forceFill([
                 'numero_recibo' => $item->numero_recibo,
                 'recibo_emitido_em' => $item->recibo_emitido_em,
@@ -147,6 +187,7 @@ class ReceiptCommitService
         ), [
             'bank_statement_id' => $bankStatement->id,
             'user_id' => $item->user_id,
+            'family_id' => $family,
             'amount' => $item->valor,
             'payment_date' => optional($item->recibo_emitido_em)?->toDateString() ?? optional($bankStatement->data_movimento)?->toDateString() ?? now()->toDateString(),
             'method' => 'transferencia',
@@ -169,13 +210,14 @@ class ReceiptCommitService
         foreach ($invoices as $invoice) {
             $allocation = $payment->allocations->first(fn ($row) => $row->invoice_id === $invoice->id
                 && ($row->metadata['receipt_import_item_id'] ?? null) === $item->id);
-            if (!$allocation || $invoice->refresh()->estado_pagamento !== 'pago') {
+            if (!$allocation || $invoice->refresh()->estado_pagamento !== ($outstanding[$invoice->id] ? 'parcial' : 'pago')
+                || (int) round((float) $invoice->valor_em_aberto * 100) !== $outstanding[$invoice->id]) {
                 throw ValidationException::withMessages(['items' => 'Liquidação incompleta.']);
             }
             BankTransactionAllocation::query()->create([
                 'bank_statement_id' => $bankStatement->id,
                 'invoice_id' => $invoice->id,
-                'user_id' => $item->user_id,
+                'user_id' => $invoice->user_id,
                 'payment_id' => $payment->id,
                 'payment_allocation_id' => $allocation->id,
                 'receipt_import_item_id' => $item->id,
@@ -192,11 +234,17 @@ class ReceiptCommitService
 
         $item->forceFill([
             'status' => ReceiptImportItem::STATUS_IMPORTED,
-            'metadata' => array_merge($item->metadata ?? [], ['allocations' => $plan, 'actor_id' => $actor->id]),
+            'metadata' => array_merge($item->metadata ?? [], [
+                'allocations' => $plan,
+                'owners' => $invoices->pluck('user_id', 'id')->all(),
+                'actor_id' => $actor->id,
+            ]),
             'committed_at' => now(),
         ])->save();
 
-        $this->storeAliasFromStatement($bankStatement, $item->user_id, $actor->id);
+        if (!$family) {
+            $this->storeAliasFromStatement($bankStatement, $item->user_id, $actor->id);
+        }
 
         Log::info('Receipt import item committed.', [
             'item_id' => $item->id,

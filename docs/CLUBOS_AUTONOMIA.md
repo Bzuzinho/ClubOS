@@ -80,3 +80,20 @@ O serviço PaidReceiptLinkService verifica o total pago em cêntimos, saldo zero
 Validação com dados sintéticos em SQLite e PostgreSQL 17 e ensaio em Chromium com PDF de 80 euros. O ensaio identificou e corrigiu o tipo do montante devolvido pela API. Os testes cobrem autorização, repetição, conflito de número, diferença de um cêntimo e ausência de alterações nas contagens financeiras e de stock. Sem migration. A reversão de código preserva as associações já registadas. Antes de reverter, suspender confirmações e rever os itens preparados no modo documental.
 
 Próximo trabalho: preservar a decisão do operador perante edições simultâneas, testar associação de várias parcelas históricas com um único PDF e introduzir suporte a documentos parciais e famílias. Não assumir que um recibo parcial cobre a totalidade de uma operação. Permanecem pendentes integração e deploy após verificação de recuperação da VM.
+
+## 13 de dezembro de 2026 · Distribuição familiar e parcial
+
+Implementada na branch de desenvolvimento para liquidação de operações em aberto. Substitui a limitação anterior de um titular e saldos completos neste modo. A associação documental a operações já pagas mantém o âmbito anterior.
+
+1. Em Financeiro → Importar recibos, abrir Corrigir e selecionar o titular. Escolher «Apenas o titular» ou um dos seus agregados ativos.
+2. Marcar as operações e preencher os montantes de cada parcela. A vírgula e o ponto são aceites na interface. A soma deve corresponder ao recibo e cada parcela tem de caber no saldo da operação.
+3. Guardar, associar o banco e confirmar. A pesquisa considera o saldo disponível, mesmo quando o movimento original é maior que o recibo. Se existir outro recibo para o mesmo movimento, repetir com o saldo restante.
+4. Se houver uma alteração concorrente, atualizar e rever o lote. Não repetir o pagamento manualmente.
+
+ReceiptFamilyScope verifica novamente a pertença ao agregado sob bloqueio. Não deduz parentesco por apelido. O pagamento identifica o titular e o agregado, enquanto bank_transaction_allocations.user_id identifica o titular da operação. Não há aprendizagem de alias individual em modo familiar. A confirmação compara o resumo criptográfico da revisão com os dados bloqueados e valida os valores novamente. Os clientes que enviarem family_id ou amounts devem incluir reviews indexado pelo ID do item, com o review_hash devolvido após a última edição.
+
+Em documentos familiares ou parciais, cada PDF permanece no item original associado à alocação bancária. A coluna receipt_import_item_id da operação conserva a primeira referência para impedir reemissões. Não tratar esse campo como prova de cobertura integral. Consultar todas as alocações e os PDFs por lote. Não há distribuição automática às famílias. Uma operação parcialmente paga antes da importação sem histórico documental compatível exige revisão antes de outra parcela parcial. Verificar manualmente a cobertura fiscal dos saldos liquidados fora deste circuito.
+
+Teste com dois irmãos, mensalidade de 30 euros e equipamento de 50 euros, transferência de 80 euros e recibos de 45 e 35 euros. Ensaio Chromium com PDFs sintéticos e verificação em SQLite de um pagamento, três alocações, dois saldos a zero e nenhum movimento de stock ou novo pedido fiscal. Teste de regressão em ReceiptImportFlowTest também cobre exclusão de um membro após revisão, excesso de saldo, alteração concorrente e repetição. Sem migrações. Antes de reverter, suspender confirmações e rever distribuições pendentes. Versões anteriores não interpretam estes montantes nem agregados e não devem confirmar esses itens.
+
+Continuação recomendada: consulta consolidada dos documentos por operação, deteção de cobertura documental incompleta quando coexistem pagamentos manuais e importados, e validação em staging com PDFs anonimizados. A publicação continua dependente da verificação de recuperação da VM.

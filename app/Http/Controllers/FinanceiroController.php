@@ -1962,6 +1962,7 @@ class FinanceiroController extends Controller
         $data = $request->validate([
             'search' => ['nullable', 'string'],
             'amount' => ['nullable', 'numeric'],
+            'minimum_available' => ['sometimes', 'numeric', 'gt:0'],
             'date_from' => ['nullable', 'date'],
             'date_to' => ['nullable', 'date'],
             'user_id' => ['nullable', 'exists:users,id'],
@@ -1993,6 +1994,11 @@ class FinanceiroController extends Controller
 
         if (isset($data['amount'])) {
             $query->where('valor', (float) $data['amount']);
+        }
+
+        if (isset($data['minimum_available'])) {
+            $query->where('valor', '>', 0)
+                ->whereRaw('ROUND(CAST(COALESCE(valor_por_conciliar, valor - COALESCE(valor_conciliado, 0)) AS NUMERIC), 2) >= CAST(? AS NUMERIC)', [$data['minimum_available']]);
         }
 
         if (!empty($data['date_from'])) {

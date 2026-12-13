@@ -221,6 +221,10 @@ export interface ReceiptImportItemCandidate {
 }
 
 export interface ReceiptImportItem {
+  family_id?: string | null;
+  amounts?: Record<string, string>;
+  owners?: Record<string, string>;
+  review_hash?: string;
   link_paid?: boolean;
   notes?: string | null;
   invoice_ids?: string[];

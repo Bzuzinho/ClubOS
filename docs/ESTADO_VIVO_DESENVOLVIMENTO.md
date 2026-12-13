@@ -1200,6 +1200,7 @@ Próximo passo imediato: validar H7a em dispositivos reais, incluindo entrega do
 
 | Data | Módulo | Desenvolvimento / análise | Evidência | Estado / pendências |
 |---|---|---|---|---|
+| 2026-12-13 | Financeiro 91% → 91% | Distribuir recibos por membros do agregado e parcelas, com validação concorrente. | ReceiptFamilyScope, ReceiptCommitService, ReceiptImportFlowTest, [manual](CLUBOS_AUTONOMIA.md) | Validado em ambiente isolado. Falta disponibilizar em produção. |
 | 2026-12-13 | Financeiro 91% → 91% | Associar o PDF a uma operação já paga sem liquidar novamente. | PaidReceiptLinkService, ReceiptImportsTab, ReceiptImportFlowTest, [manual](CLUBOS_AUTONOMIA.md) | SQLite, PostgreSQL e Chromium. Falta integrar e validar na VM. |
 | 2026-12-13 | Rotas | Comparação das 520 assinaturas após atualizar Laravel. QUERY apenas nos 23 redirecionamentos. | WebRouteTopologyAuditTest e qa/baselines/web-route-topology.json | 43 testes locais de regressão passaram. |
 | 2026-12-13 | Base técnica | Correção das dependências PHP e Node na PR 412. | composer.lock, package-lock.json | Auditorias locais sem avisos de segurança. Aguardar CI antes de integrar. |

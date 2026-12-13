@@ -84,6 +84,12 @@ class ReceiptImportController extends Controller
                 ->values()
                 ->all();
 
+            $payload['families'] = \App\Models\Familia::query()->where('ativo', true)
+                ->with('members:id')->get(['id', 'nome'])
+                ->map(fn ($family) => [
+                    'id' => $family->id, 'name' => $family->nome, 'members' => $family->members->modelKeys(),
+                ]);
+
             $payload['invoices'] = Invoice::query()
                 ->select('id', 'user_id', 'tipo', 'mes', 'valor_total', 'valor_em_aberto', 'estado_pagamento')
                 ->whereIn('estado_pagamento', ['pendente', 'vencido', 'parcial'])
@@ -156,6 +162,9 @@ class ReceiptImportController extends Controller
 
         $data = $request->validate([
             'user_id' => ['nullable', 'uuid', 'exists:users,id'],
+            'family_id' => ['nullable', 'uuid', 'exists:familias,id'],
+            'amounts' => ['sometimes', 'array', 'max:50'],
+            'amounts.*' => ['required', 'numeric', 'gt:0', 'decimal:0,2'],
             'link_paid' => ['sometimes', 'boolean'],
             'notes' => ['nullable', 'string', 'max:1500'],
             'invoice_ids' => ['sometimes', 'array', 'list', 'max:50'],
@@ -189,13 +198,15 @@ class ReceiptImportController extends Controller
         $this->authorize('commit', $batch);
 
         $data = $request->validate([
+            'reviews' => ['sometimes', 'array'],
+            'reviews.*' => ['string', 'size:64'],
             'link_ids' => ['sometimes', 'array', 'list'],
             'link_ids.*' => ['uuid', 'distinct'],
             'item_ids' => ['required', 'array', 'min:1'],
             'item_ids.*' => ['uuid', 'exists:receipt_import_items,id'],
         ]);
 
-        $batch = $this->receiptCommitService->commitItems($batch, $data['item_ids'], $request->user(), $data['link_ids'] ?? []);
+        $batch = $this->receiptCommitService->commitItems($batch, $data['item_ids'], $request->user(), $data['link_ids'] ?? [], $data['reviews'] ?? null);
 
         foreach (['financeiro:index', 'financeiro:fiscal_requests', 'financeiro:faturas'] as $key) {
             \Illuminate\Support\Facades\Cache::forget($key);
@@ -259,6 +270,10 @@ class ReceiptImportController extends Controller
             'batch_id' => $item->batch_id,
             'user_id' => $item->user_id,
             'invoice_id' => $item->invoice_id,
+            'family_id' => $item->metadata['family_id'] ?? null,
+            'owners' => $item->metadata['owners'] ?? [],
+            'amounts' => $item->metadata['amounts'] ?? [],
+            'review_hash' => $item->reviewHash(),
             'link_paid' => $linkPaid,
             'notes' => $item->metadata['review_notes'] ?? null,
             'invoice_ids' => $item->metadata['invoice_ids'] ?? array_values(array_filter([$item->invoice_id])),

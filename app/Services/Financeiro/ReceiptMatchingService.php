@@ -44,7 +44,7 @@ class ReceiptMatchingService
             $status = ReceiptImportItem::STATUS_MATCHED;
         }
 
-        $item->metadata = array_diff_key($item->metadata ?? [], ['invoice_ids' => true]);
+        $item->metadata = array_diff_key($item->metadata ?? [], ['invoice_ids' => true, 'family_id' => true, 'amounts' => true]);
         $item->fill([
             'user_id' => $selectedUser['model']->id ?? null,
             'invoice_id' => $selectedInvoice['model']->id ?? null,
@@ -102,11 +102,18 @@ class ReceiptMatchingService
             ])));
             if (isset($overrides['invoice_ids']) || array_key_exists('invoice_id', $overrides) || $item->isDirty('user_id')) {
                 $ids = $overrides['invoice_ids'] ?? array_values(array_filter([$overrides['invoice_id'] ?? null]));
-                if ($ids && (!$item->user_id || Invoice::query()->whereKey($ids)->where('user_id', $item->user_id)->count() !== count($ids))) {
-                    throw \Illuminate\Validation\ValidationException::withMessages(['invoice_ids' => 'Todas as operações devem pertencer ao titular selecionado.']);
+                $paid = $item->metadata['link_paid'] ?? false;
+                $family = $paid ? null : ($overrides['family_id'] ?? null);
+                $amounts = $paid ? [] : ($overrides['amounts'] ?? []);
+                if ($amounts && (count($amounts) !== count($ids) || array_diff($ids, array_keys($amounts)))) {
+                    throw \Illuminate\Validation\ValidationException::withMessages(['amounts' => 'Indique o montante de cada operação selecionada.']);
+                }
+                $owners = $item->user_id ? ReceiptFamilyScope::owners($item->user_id, $family) : [];
+                if ($ids && Invoice::query()->whereKey($ids)->whereIn('user_id', $owners)->count() !== count($ids)) {
+                    throw \Illuminate\Validation\ValidationException::withMessages(['invoice_ids' => 'Verifique o titular e os membros do agregado selecionado.']);
                 }
                 $item->invoice_id = $ids[0] ?? null;
-                $item->metadata = array_merge($item->metadata ?? [], ['invoice_ids' => $ids]);
+                $item->metadata = array_merge($item->metadata ?? [], ['invoice_ids' => $ids, 'family_id' => $family, 'amounts' => $amounts]);
             }
             $item->status = !$item->user_id ? ReceiptImportItem::STATUS_NEEDS_USER
                 : ($item->invoice_id ? ReceiptImportItem::STATUS_MATCHED : ReceiptImportItem::STATUS_NEEDS_INVOICE);
