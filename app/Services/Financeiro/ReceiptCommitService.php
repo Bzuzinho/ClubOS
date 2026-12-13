@@ -76,10 +76,24 @@ class ReceiptCommitService
             return;
         }
 
+        if (in_array($item->status, [ReceiptImportItem::STATUS_DUPLICATE, ReceiptImportItem::STATUS_FAILED], true)) {
+            throw ValidationException::withMessages([
+                'items' => 'Não é possível confirmar um recibo duplicado ou com erro de extração.',
+            ]);
+        }
+
         $openAmount = round((float) ($invoice->valor_em_aberto ?? $invoice->valor_total), 2);
         if ($openAmount <= 0) {
             throw ValidationException::withMessages([
                 'items' => 'A fatura selecionada ja nao tem valor em aberto.',
+            ]);
+        }
+
+        // The legacy importer supports one invoice only. Never settle a mixed
+        // or partial receipt using the invoice balance instead of the receipt.
+        if ($item->valor === null || (int) round((float) $item->valor * 100) !== (int) round($openAmount * 100)) {
+            throw ValidationException::withMessages([
+                'items' => 'O valor do recibo não corresponde ao saldo da operação. É necessária uma distribuição assistida.',
             ]);
         }
 
