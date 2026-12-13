@@ -82,6 +82,12 @@ class ReceiptCommitService
             ]);
         }
 
+        if ($invoice->user_id !== $item->user_id || filled($invoice->numero_recibo)) {
+            throw ValidationException::withMessages([
+                'items' => 'A operação pertence a outro utilizador ou já tem um recibo registado.',
+            ]);
+        }
+
         $openAmount = round((float) ($invoice->valor_em_aberto ?? $invoice->valor_total), 2);
         if ($openAmount <= 0) {
             throw ValidationException::withMessages([
