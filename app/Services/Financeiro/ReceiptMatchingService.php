@@ -20,7 +20,7 @@ class ReceiptMatchingService
 
     public function matchItem(ReceiptImportItem $item): ReceiptImportItem
     {
-        if (in_array($item->status, [ReceiptImportItem::STATUS_DUPLICATE, ReceiptImportItem::STATUS_FAILED], true)) {
+        if (in_array($item->status, [ReceiptImportItem::STATUS_DUPLICATE, ReceiptImportItem::STATUS_FAILED, ReceiptImportItem::STATUS_IMPORTED], true)) {
             return $item;
         }
 
@@ -44,6 +44,7 @@ class ReceiptMatchingService
             $status = ReceiptImportItem::STATUS_MATCHED;
         }
 
+        $item->metadata = array_diff_key($item->metadata ?? [], ['invoice_ids' => true]);
         $item->fill([
             'user_id' => $selectedUser['model']->id ?? null,
             'invoice_id' => $selectedInvoice['model']->id ?? null,
@@ -61,34 +62,44 @@ class ReceiptMatchingService
 
     public function rematchItem(ReceiptImportItem $item, array $overrides = []): ReceiptImportItem
     {
-        if (in_array($item->status, [
-            ReceiptImportItem::STATUS_DUPLICATE,
-            ReceiptImportItem::STATUS_FAILED,
-            ReceiptImportItem::STATUS_IMPORTED,
-        ], true)) {
-            throw \Illuminate\Validation\ValidationException::withMessages([
-                'item' => 'Este recibo não pode ser alterado ou reconciliado novamente.',
-            ]);
-        }
+        return \Illuminate\Support\Facades\DB::transaction(function () use ($item, $overrides) {
+            $item = ReceiptImportItem::query()->lockForUpdate()->findOrFail($item->id);
+            if (in_array($item->status, [
+                ReceiptImportItem::STATUS_DUPLICATE,
+                ReceiptImportItem::STATUS_FAILED,
+                ReceiptImportItem::STATUS_IMPORTED,
+            ], true)) {
+                throw \Illuminate\Validation\ValidationException::withMessages([
+                    'item' => 'Este recibo não pode ser alterado ou reconciliado novamente.',
+                ]);
+            }
 
-        $item->fill(array_intersect_key($overrides, array_flip([
-            'user_id',
-            'invoice_id',
-            'bank_statement_id',
-            'numero_recibo',
-            'recibo_emitido_em',
-        ])));
-        $item->save();
+            if (isset($overrides['reviewed_amount'])) {
+                if ($item->valor !== null) {
+                    throw \Illuminate\Validation\ValidationException::withMessages(['reviewed_amount' => 'O valor já foi registado.']);
+                }
+                $item->valor = $overrides['reviewed_amount'];
+                $item->metadata = array_merge($item->metadata ?? [], [
+                    'amount_review' => ['actor_id' => $overrides['reviewed_by'], 'at' => now()->toIso8601String(), 'value' => $item->valor],
+                ]);
+            }
+            $item->fill(array_intersect_key($overrides, array_flip([
+                'user_id', 'bank_statement_id', 'numero_recibo', 'recibo_emitido_em',
+            ])));
+            if (isset($overrides['invoice_ids']) || array_key_exists('invoice_id', $overrides) || $item->isDirty('user_id')) {
+                $ids = $overrides['invoice_ids'] ?? array_values(array_filter([$overrides['invoice_id'] ?? null]));
+                if ($ids && (!$item->user_id || Invoice::query()->whereKey($ids)->where('user_id', $item->user_id)->count() !== count($ids))) {
+                    throw \Illuminate\Validation\ValidationException::withMessages(['invoice_ids' => 'Todas as operações devem pertencer ao titular selecionado.']);
+                }
+                $item->invoice_id = $ids[0] ?? null;
+                $item->metadata = array_merge($item->metadata ?? [], ['invoice_ids' => $ids]);
+            }
+            $item->status = !$item->user_id ? ReceiptImportItem::STATUS_NEEDS_USER
+                : ($item->invoice_id ? ReceiptImportItem::STATUS_MATCHED : ReceiptImportItem::STATUS_NEEDS_INVOICE);
+            $item->save();
 
-        if (!empty($overrides['user_id']) && !empty($overrides['invoice_id'])) {
-            $item->update([
-                'status' => ReceiptImportItem::STATUS_MATCHED,
-            ]);
-
-            return $item->refresh(['user', 'invoice']);
-        }
-
-        return $this->matchItem($item->fresh());
+            return !empty($overrides['rematch']) ? $this->matchItem($item) : $item->refresh();
+        });
     }
 
     private function findUserCandidates(ReceiptImportItem $item): Collection

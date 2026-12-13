@@ -102,6 +102,7 @@ class ReceiptImportController extends Controller
         $this->authorize('create', ReceiptImportBatch::class);
 
         $data = $request->validate([
+            'pdf_file' => ['nullable', 'file', 'mimetypes:application/pdf', 'max:10240', 'prohibits:zip_file'],
             'zip_file' => ['nullable', 'file', 'mimetypes:application/zip,application/x-zip-compressed'],
             'use_pending_directory' => ['nullable', 'boolean'],
             'pending_directory' => ['nullable', 'string', 'max:255'],
@@ -111,9 +112,10 @@ class ReceiptImportController extends Controller
         $usePendingDirectory = (bool) ($data['use_pending_directory'] ?? false);
         $zipFile = $request->file('zip_file');
 
-        if (! $usePendingDirectory && $zipFile === null) {
+        if (! $usePendingDirectory && $zipFile === null && !$request->hasFile('pdf_file')) {
             throw ValidationException::withMessages([
-                'zip_file' => 'Envie um ficheiro ZIP ou ative a importacao pela diretoria pendente.',
+                'pdf_file' => ['nullable', 'file', 'mimetypes:application/pdf', 'max:10240', 'prohibits:zip_file'],
+            'zip_file' => 'Envie um PDF ou um ZIP, ou selecione a pasta pendente.',
             ]);
         }
 
@@ -122,6 +124,10 @@ class ReceiptImportController extends Controller
                 $data['pending_directory'] ?? null,
                 $actor,
             );
+        } elseif ($pdf = $request->file('pdf_file')) {
+            $batch = $this->receiptImportService->createBatchFromPayloads([
+                ['name' => pathinfo($pdf->getClientOriginalName(), PATHINFO_FILENAME).'.pdf', 'contents' => $pdf->get()],
+            ], $actor);
         } else {
             $batch = $this->receiptImportService->createBatchFromZip(
                 $zipFile,
@@ -140,16 +146,18 @@ class ReceiptImportController extends Controller
 
         $data = $request->validate([
             'user_id' => ['nullable', 'uuid', 'exists:users,id'],
+            'invoice_ids' => ['sometimes', 'array', 'list', 'max:50'],
+            'invoice_ids.*' => ['required', 'uuid', 'distinct', 'exists:invoices,id'],
             'invoice_id' => ['nullable', 'uuid', 'exists:invoices,id'],
             'bank_statement_id' => ['nullable', 'uuid', 'exists:bank_statements,id'],
             'numero_recibo' => ['nullable', 'string', 'max:255'],
             'recibo_emitido_em' => ['nullable', 'date'],
+            'reviewed_amount' => ['sometimes', 'required', 'decimal:0,2', 'gt:0', 'max:99999999.99', 'numeric'],
             'rematch' => ['nullable', 'boolean'],
         ]);
 
-        $item = !empty($data['rematch'])
-            ? $this->receiptMatchingService->rematchItem($item, $data)
-            : $this->receiptMatchingService->rematchItem($item, $data);
+        $data['reviewed_by'] = $request->user()->id;
+        $item = $this->receiptMatchingService->rematchItem($item, $data);
 
         return response()->json([
             'item' => $this->serializeItem($item->fresh(['user', 'invoice', 'bankStatement'])),
@@ -216,7 +224,7 @@ class ReceiptImportController extends Controller
 
     private function serializeItem(ReceiptImportItem $item): array
     {
-        $ready = $item->user_id && $item->invoice_id && $item->bank_statement_id && $item->numero_recibo
+        $ready = (float) $item->valor > 0 && $item->user_id && $item->invoice_id && $item->bank_statement_id && $item->numero_recibo
             && !in_array($item->status, [ReceiptImportItem::STATUS_DUPLICATE, ReceiptImportItem::STATUS_FAILED, ReceiptImportItem::STATUS_IMPORTED], true);
 
         return [
@@ -224,6 +232,7 @@ class ReceiptImportController extends Controller
             'batch_id' => $item->batch_id,
             'user_id' => $item->user_id,
             'invoice_id' => $item->invoice_id,
+            'invoice_ids' => $item->metadata['invoice_ids'] ?? array_values(array_filter([$item->invoice_id])),
             'bank_statement_id' => $item->bank_statement_id,
             'status' => $item->status,
             'display_status' => $item->status === ReceiptImportItem::STATUS_IMPORTED ? 'imported' : ($ready ? 'ready' : $item->status),

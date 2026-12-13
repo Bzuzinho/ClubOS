@@ -17,7 +17,7 @@ class FiscalEmissionQueueService
 
     public function queueInvoice(Invoice $invoice, array $options = []): ?FiscalDocumentRequest
     {
-        if ($invoice->estado_pagamento !== 'pago') {
+        if ($invoice->estado_pagamento !== 'pago' || $invoice->receipt_import_item_id) {
             return null;
         }
 

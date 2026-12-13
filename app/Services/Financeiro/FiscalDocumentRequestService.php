@@ -47,6 +47,10 @@ class FiscalDocumentRequestService
     {
         $invoice = $invoice->loadMissing(['user', 'items']);
 
+        if ($invoice->estado_pagamento === 'pago' && $invoice->receipt_import_item_id) {
+            return null;
+        }
+
         if ($invoice->estado_pagamento === 'pago') {
             return $this->createFromInvoice($invoice, $options);
         }
@@ -102,6 +106,10 @@ class FiscalDocumentRequestService
     public function invoiceHasRegisteredDocument($invoice): bool
     {
         $invoiceId = $invoice instanceof Invoice ? $invoice->id : $invoice;
+
+        if (Invoice::query()->whereKey($invoiceId)->whereNotNull('receipt_import_item_id')->exists()) {
+            return true;
+        }
 
         return FiscalDocumentRequest::query()
             ->where('invoice_id', $invoiceId)
@@ -240,6 +248,10 @@ class FiscalDocumentRequestService
 
         $provider = $options['provider'] ?? config('fiscal.provider', FiscalDocumentRequest::PROVIDER_WINTOUCH);
         $documentType = $options['document_type'] ?? FiscalDocumentRequest::DOCUMENT_TYPE_RECEIPT;
+
+        if ($resolvedInvoice->receipt_import_item_id && $documentType !== FiscalDocumentRequest::DOCUMENT_TYPE_CREDIT_NOTE) {
+            throw ValidationException::withMessages(['invoice_id' => 'Esta operação já tem um recibo importado.']);
+        }
 
         $existingRequest = $this->findActiveForInvoice($resolvedInvoice, $provider, $documentType);
 

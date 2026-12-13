@@ -4,7 +4,10 @@ namespace App\Services\Financeiro;
 
 use App\Models\BankStatement;
 use App\Models\BankTransactionAllocation;
+use App\Models\Invoice;
+use App\Models\FiscalDocumentRequest;
 use App\Models\Payment;
+use Illuminate\Support\Facades\Storage;
 use App\Models\ReceiptImportBatch;
 use App\Models\ReceiptImportItem;
 use App\Models\User;
@@ -24,17 +27,23 @@ class ReceiptCommitService
     public function commitItems(ReceiptImportBatch $batch, array $itemIds, User $actor): ReceiptImportBatch
     {
         return DB::transaction(function () use ($batch, $itemIds, $actor) {
+            $batch = ReceiptImportBatch::query()->lockForUpdate()->findOrFail($batch->id);
             $items = ReceiptImportItem::query()
-                ->with(['invoice', 'bankStatement'])
+                ->orderBy('id')
                 ->where('batch_id', $batch->id)
                 ->whereIn('id', $itemIds)
                 ->lockForUpdate()
                 ->get();
 
-            if ($items->isEmpty()) {
+            if ($items->isEmpty() || $items->count() !== count($itemIds)) {
                 throw ValidationException::withMessages([
                     'items' => 'Selecione pelo menos um recibo para confirmar.',
                 ]);
+            }
+
+            $items = $items->reject(fn ($item) => $item->status === ReceiptImportItem::STATUS_IMPORTED);
+            if ($items->isEmpty()) {
+                return $batch->fresh(['items.user', 'items.invoice', 'items.bankStatement']);
             }
 
             foreach ($items as $item) {
@@ -58,22 +67,13 @@ class ReceiptCommitService
             ]);
 
             return $batch->fresh(['items.user', 'items.invoice', 'items.bankStatement']);
-        });
+        }, 3);
     }
 
     private function commitItem(ReceiptImportItem $item, User $actor): void
     {
-        $invoice = $item->invoice;
-        $bankStatement = $item->bankStatement;
-
-        if (!$invoice || !$bankStatement || !$item->user_id || !$item->numero_recibo) {
-            throw ValidationException::withMessages([
-                'items' => 'Cada item precisa de utilizador, fatura, numero de recibo e movimento bancario antes da confirmacao.',
-            ]);
-        }
-
-        if ($item->status === ReceiptImportItem::STATUS_IMPORTED) {
-            return;
+        if (!$item->invoice_id || !$item->bank_statement_id || !$item->user_id || blank($item->numero_recibo)) {
+            throw ValidationException::withMessages(['items' => 'Indique titular, operações, recibo e movimento bancário.']);
         }
 
         if (in_array($item->status, [ReceiptImportItem::STATUS_DUPLICATE, ReceiptImportItem::STATUS_FAILED], true)) {
@@ -82,51 +82,62 @@ class ReceiptCommitService
             ]);
         }
 
-        if ($invoice->user_id !== $item->user_id || filled($invoice->numero_recibo)) {
-            throw ValidationException::withMessages([
-                'items' => 'A operação pertence a outro utilizador ou já tem um recibo registado.',
-            ]);
+        $disk = Storage::disk('local');
+        if (!$disk->exists($item->storage_path) || !hash_equals($item->file_hash, hash_file('sha256', $disk->path($item->storage_path)) ?: '')) {
+            throw ValidationException::withMessages(['items' => 'PDF original indisponível ou alterado.']);
         }
 
-        $openAmount = round((float) ($invoice->valor_em_aberto ?? $invoice->valor_total), 2);
-        if ($openAmount <= 0) {
-            throw ValidationException::withMessages([
-                'items' => 'A fatura selecionada ja nao tem valor em aberto.',
-            ]);
+        // Different batches can be confirmed concurrently against different bank lines.
+        if (DB::getDriverName() === 'pgsql') {
+            foreach (['number:'.$item->numero_recibo, 'hash:'.$item->file_hash] as $key) {
+                DB::select('select pg_advisory_xact_lock(hashtextextended(?, 0))', ['receipt:'.$key]);
+            }
+        }
+        if (ReceiptImportItem::query()->where('status', ReceiptImportItem::STATUS_IMPORTED)
+            ->where(fn ($query) => $query->where('file_hash', $item->file_hash)->orWhere('numero_recibo', $item->numero_recibo))->exists()) {
+            throw ValidationException::withMessages(['items' => 'Este documento já foi importado.']);
         }
 
-        // The legacy importer supports one invoice only. Never settle a mixed
-        // or partial receipt using the invoice balance instead of the receipt.
-        if ($item->valor === null || (int) round((float) $item->valor * 100) !== (int) round($openAmount * 100)) {
-            throw ValidationException::withMessages([
-                'items' => 'O valor do recibo não corresponde ao saldo da operação. É necessária uma distribuição assistida.',
-            ]);
-        }
-
-        $bankStatement = BankStatement::query()->whereKey($bankStatement->id)->lockForUpdate()->firstOrFail();
+        $bankStatement = BankStatement::query()->lockForUpdate()->findOrFail($item->bank_statement_id);
         if ((float) $bankStatement->valor <= 0) {
             throw ValidationException::withMessages(['bank_statement_id' => 'O recibo exige um recebimento bancário.']);
         }
 
-        ReceiptAllocationPlan::validate(
-            [['invoice_id' => $invoice->id, 'amount' => $openAmount]],
-            $item->valor,
-            $this->availableBankStatementAmount($bankStatement)
-        );
+        $ids = $item->metadata['invoice_ids'] ?? [$item->invoice_id];
+        $invoices = Invoice::query()->whereKey($ids)->orderBy('id')->lockForUpdate()->get();
+        if ($invoices->count() !== count($ids) || !in_array($item->invoice_id, $ids, true)
+            || Invoice::query()->where('numero_recibo', $item->numero_recibo)->exists()
+            || FiscalDocumentRequest::query()->where('external_document_number', $item->numero_recibo)->exists()
+            || FiscalDocumentRequest::query()->whereIn('invoice_id', $ids)->where('status', '!=', FiscalDocumentRequest::STATUS_CANCELLED)->exists()) {
+            throw ValidationException::withMessages(['items' => 'Verifique as operações, o número do recibo e os pedidos fiscais existentes.']);
+        }
 
-        $payment = $this->financialSettlementService->settleInvoices([
-            [
-                'invoice_id' => $invoice->id,
-                'amount' => $openAmount,
-                'notes' => 'Importacao assistida de recibo antigo.',
-                'metadata' => [
-                    'receipt_import_item_id' => $item->id,
-                ],
-            ],
-        ], [
+        $rows = [];
+        foreach ($invoices as $invoice) {
+            if ($invoice->user_id !== $item->user_id || filled($invoice->numero_recibo) || $invoice->receipt_import_item_id
+                || !in_array($invoice->estado_pagamento, ['pendente', 'vencido', 'parcial'], true)) {
+                throw ValidationException::withMessages(['items' => 'Operação indisponível ou de outro titular.']);
+            }
+            $rows[] = ['invoice_id' => $invoice->id, 'amount' => $invoice->valor_em_aberto ?? $invoice->valor_total];
+        }
+        $plan = ReceiptAllocationPlan::validate($rows, $item->valor, $this->availableBankStatementAmount($bankStatement));
+
+        // Mark the original before InvoiceObserver sees the transition to paid.
+        foreach ($invoices as $invoice) {
+            $invoice->forceFill([
+                'numero_recibo' => $item->numero_recibo,
+                'recibo_emitido_em' => $item->recibo_emitido_em,
+                'recibo_pdf_path' => $item->storage_path,
+                'receipt_import_item_id' => $item->id,
+            ])->save();
+        }
+
+        $payment = $this->financialSettlementService->settleInvoices(array_map(
+            fn ($row) => $row + ['metadata' => ['receipt_import_item_id' => $item->id]], $plan
+        ), [
             'bank_statement_id' => $bankStatement->id,
             'user_id' => $item->user_id,
-            'amount' => $openAmount,
+            'amount' => $item->valor,
             'payment_date' => optional($item->recibo_emitido_em)?->toDateString() ?? optional($bankStatement->data_movimento)?->toDateString() ?? now()->toDateString(),
             'method' => 'transferencia',
             'reference' => $item->numero_recibo,
@@ -145,50 +156,33 @@ class ReceiptCommitService
             ],
         ]);
 
-        $invoice->refresh();
-        if ($invoice->estado_pagamento !== 'pago') {
-            throw ValidationException::withMessages([
-                'items' => 'A fatura nao ficou totalmente paga apos a importacao do recibo.',
+        foreach ($invoices as $invoice) {
+            $allocation = $payment->allocations->first(fn ($row) => $row->invoice_id === $invoice->id
+                && ($row->metadata['receipt_import_item_id'] ?? null) === $item->id);
+            if (!$allocation || $invoice->refresh()->estado_pagamento !== 'pago') {
+                throw ValidationException::withMessages(['items' => 'Liquidação incompleta.']);
+            }
+            BankTransactionAllocation::query()->create([
+                'bank_statement_id' => $bankStatement->id,
+                'invoice_id' => $invoice->id,
+                'user_id' => $item->user_id,
+                'payment_id' => $payment->id,
+                'payment_allocation_id' => $allocation->id,
+                'receipt_import_item_id' => $item->id,
+                'mapa_conciliacao_id' => $bankStatement->reconciliationMaps()->where('payment_allocation_id', $allocation->id)->value('id'),
+                'valor_alocado' => $allocation->amount,
+                'status' => 'confirmed',
+                'origem' => 'importacao_recibos',
+                'metadata' => ['numero_recibo' => $item->numero_recibo],
+                'created_by' => $actor->id,
+                'committed_by' => $actor->id,
+                'committed_at' => now(),
             ]);
         }
 
-        $invoice->forceFill([
-            'numero_recibo' => $item->numero_recibo,
-            'recibo_emitido_em' => $item->recibo_emitido_em,
-            'recibo_pdf_path' => $item->storage_path,
-            'receipt_import_item_id' => $item->id,
-            'estado_pagamento' => 'pago',
-        ])->save();
-
-        $paymentAllocation = $payment->allocations()
-            ->where('invoice_id', $invoice->id)
-            ->latest('created_at')
-            ->first();
-        $mapa = $paymentAllocation
-            ? $bankStatement->reconciliationMaps()->where('payment_allocation_id', $paymentAllocation->id)->latest('created_at')->first()
-            : null;
-
-        BankTransactionAllocation::query()->create([
-            'bank_statement_id' => $bankStatement->id,
-            'invoice_id' => $invoice->id,
-            'user_id' => $item->user_id,
-            'payment_id' => $payment->id,
-            'payment_allocation_id' => $paymentAllocation?->id,
-            'receipt_import_item_id' => $item->id,
-            'mapa_conciliacao_id' => $mapa?->id,
-            'valor_alocado' => $openAmount,
-            'status' => 'confirmed',
-            'origem' => 'importacao_recibos',
-            'metadata' => [
-                'numero_recibo' => $item->numero_recibo,
-            ],
-            'created_by' => $actor->id,
-            'committed_by' => $actor->id,
-            'committed_at' => now(),
-        ]);
-
         $item->forceFill([
             'status' => ReceiptImportItem::STATUS_IMPORTED,
+            'metadata' => array_merge($item->metadata ?? [], ['allocations' => $plan, 'actor_id' => $actor->id]),
             'committed_at' => now(),
         ])->save();
 
@@ -196,7 +190,7 @@ class ReceiptCommitService
 
         Log::info('Receipt import item committed.', [
             'item_id' => $item->id,
-            'invoice_id' => $invoice->id,
+            'invoice_ids' => $ids,
             'bank_statement_id' => $bankStatement->id,
             'payment_id' => $payment->id,
             'actor_id' => $actor->id,
@@ -206,7 +200,7 @@ class ReceiptCommitService
     private function availableBankStatementAmount(BankStatement $bankStatement): float
     {
         if ($bankStatement->valor_por_conciliar !== null) {
-            return round(abs((float) $bankStatement->valor_por_conciliar), 2);
+            return round(max(0, (float) $bankStatement->valor_por_conciliar), 2);
         }
 
         return round(max(abs((float) $bankStatement->valor) - (float) ($bankStatement->valor_conciliado ?? 0), 0), 2);

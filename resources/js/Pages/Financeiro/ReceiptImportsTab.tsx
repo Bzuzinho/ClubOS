@@ -74,9 +74,10 @@ export function ReceiptImportsTab({ canEdit }: ReceiptImportsTabProps) {
   const [usePendingDirectory, setUsePendingDirectory] = useState(false);
   const [pendingDirectory, setPendingDirectory] = useState('private/imports/receipts/pending');
   const [uploadOpen, setUploadOpen] = useState(false);
+  const [reviewedAmount, setReviewedAmount] = useState('');
   const [editForm, setEditForm] = useState({
     user_id: '',
-    invoice_id: '',
+    invoice_ids: [] as string[],
     bank_statement_id: '',
     numero_recibo: '',
     recibo_emitido_em: '',
@@ -210,7 +211,7 @@ export function ReceiptImportsTab({ canEdit }: ReceiptImportsTabProps) {
   const handleCreateBatch = async () => {
     if (!canEdit) return;
     if (!usePendingDirectory && !zipFile) {
-      toast.error('Selecione um ZIP ou escolha a pasta pendente.');
+      toast.error('Selecione um PDF ou ZIP ou escolha a pasta pendente.');
       return;
     }
 
@@ -219,7 +220,7 @@ export function ReceiptImportsTab({ canEdit }: ReceiptImportsTabProps) {
     try {
       const formData = new FormData();
       if (zipFile) {
-        formData.append('zip_file', zipFile);
+        formData.append(zipFile.name.toLowerCase().endsWith('.pdf') ? 'pdf_file' : 'zip_file', zipFile);
       }
       formData.append('use_pending_directory', usePendingDirectory ? '1' : '0');
       formData.append('pending_directory', pendingDirectory);
@@ -254,10 +255,11 @@ export function ReceiptImportsTab({ canEdit }: ReceiptImportsTabProps) {
   };
 
   const openEditDialog = (item: ReceiptImportItem) => {
+    setReviewedAmount('');
     setEditItem(item);
     setEditForm({
       user_id: item.user_id ?? '',
-      invoice_id: item.invoice_id ?? '',
+      invoice_ids: item.invoice_ids ?? (item.invoice_id ? [item.invoice_id] : []),
       bank_statement_id: item.bank_statement_id ?? '',
       numero_recibo: item.numero_recibo ?? '',
       recibo_emitido_em: item.recibo_emitido_em ?? '',
@@ -277,11 +279,14 @@ export function ReceiptImportsTab({ canEdit }: ReceiptImportsTabProps) {
           'Content-Type': 'application/json',
         },
         credentials: 'same-origin',
-        body: JSON.stringify(editForm),
+        body: JSON.stringify({
+          ...editForm,
+          ...(editItem.valor == null && reviewedAmount ? { reviewed_amount: reviewedAmount.replace(',', '.') } : {}),
+        }),
       });
 
       if (!response.ok) {
-        throw new Error('Erro ao atualizar o item.');
+        throw new Error((await response.json().catch(() => null))?.message ?? 'Erro ao atualizar o item.');
       }
 
       await loadBatches(selectedBatchId);
@@ -317,10 +322,10 @@ export function ReceiptImportsTab({ canEdit }: ReceiptImportsTabProps) {
       });
 
       if (!response.ok) {
-        throw new Error('Erro ao confirmar a importacao.');
+        throw new Error((await response.json().catch(() => null))?.message ?? 'Erro ao confirmar a importacao.');
       }
 
-      await loadBatches(selectedBatch.id);
+      await loadBatches(selectedBatch.id, true);
       setSelectedIds([]);
       router.reload({
         only: ['faturas', 'mensalidadesFaturas', 'extratos', 'conciliacoes', 'lancamentos', 'dashboardData'],
@@ -454,7 +459,7 @@ export function ReceiptImportsTab({ canEdit }: ReceiptImportsTabProps) {
                     <Checkbox
                       checked={selectedIds.includes(item.id)}
                       onCheckedChange={(checked) => toggleSelection(item.id, checked)}
-                      disabled={!canEdit || item.display_status === 'imported'}
+                      disabled={!canEdit || ['imported', 'failed', 'duplicate'].includes(item.status)}
                     />
                   </TableCell>
                   <TableCell label="Ficheiro">
@@ -474,8 +479,8 @@ export function ReceiptImportsTab({ canEdit }: ReceiptImportsTabProps) {
                     <div className="text-xs text-muted-foreground">Confiança: {item.confidence_score.toFixed(0)}%</div>
                   </TableCell>
                   <TableCell label="Fatura">
-                    <div>{item.invoice ? `${item.invoice.tipo} ${item.invoice.mes ?? ''}`.trim() : '-'}</div>
-                    <div className="text-xs text-muted-foreground">{item.invoice ? `${formatCurrency(item.invoice.valor_total)} | ${item.invoice.estado_pagamento}` : '-'}</div>
+                    <div>{(item.invoice_ids?.length ?? 0) > 1 ? `${item.invoice_ids?.length} operações` : item.invoice ? `${item.invoice.tipo} ${item.invoice.mes ?? ''}`.trim() : '-'}</div>
+                    <div className="text-xs text-muted-foreground">{item.invoice && (item.invoice_ids?.length ?? 0) <= 1 ? `${formatCurrency(item.invoice.valor_total)} | ${item.invoice.estado_pagamento}` : '-'}</div>
                   </TableCell>
                   <TableCell label="Banco">
                     <div>{item.bank_statement?.descricao || '-'}</div>
@@ -524,7 +529,7 @@ export function ReceiptImportsTab({ canEdit }: ReceiptImportsTabProps) {
         <DialogContent>
           <DialogHeader>
             <DialogTitle>Criar importação</DialogTitle>
-            <DialogDescription>Carregue um ZIP de recibos ou reutilize a pasta privada pendente.</DialogDescription>
+            <DialogDescription>Carregue um PDF ou ZIP de recibos ou reutilize a pasta privada pendente.</DialogDescription>
           </DialogHeader>
           <div className="space-y-4">
             <label className="flex items-center gap-2 text-sm">
@@ -539,8 +544,8 @@ export function ReceiptImportsTab({ canEdit }: ReceiptImportsTabProps) {
               </div>
             ) : (
               <div className="space-y-2">
-                <Label htmlFor="zipFile">ZIP de recibos</Label>
-                <Input id="zipFile" type="file" accept=".zip" onChange={(event) => setZipFile(event.target.files?.[0] ?? null)} />
+                <Label htmlFor="zipFile">PDF ou ZIP de recibos</Label>
+                <Input id="zipFile" type="file" accept=".pdf,.zip" onChange={(event) => setZipFile(event.target.files?.[0] ?? null)} />
               </div>
             )}
           </div>
@@ -552,15 +557,15 @@ export function ReceiptImportsTab({ canEdit }: ReceiptImportsTabProps) {
       </Dialog>
 
       <Dialog open={editOpen} onOpenChange={setEditOpen}>
-        <DialogContent className="max-w-2xl">
+        <DialogContent className="max-w-2xl max-h-[85vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>Corrigir item</DialogTitle>
-            <DialogDescription>Ajuste utilizador, fatura e número do recibo antes da confirmação.</DialogDescription>
+            <DialogDescription>Selecione as operações do mesmo titular. A soma dos saldos deve coincidir com o recibo.</DialogDescription>
           </DialogHeader>
           <div className="grid gap-4 md:grid-cols-2">
             <div className="space-y-2">
               <Label>Utilizador</Label>
-              <select className="w-full rounded-md border px-3 py-2 text-sm" value={editForm.user_id} onChange={(event) => setEditForm((current) => ({ ...current, user_id: event.target.value, invoice_id: '' }))}>
+              <select className="w-full rounded-md border px-3 py-2 text-sm" value={editForm.user_id} onChange={(event) => setEditForm((current) => ({ ...current, user_id: event.target.value, invoice_ids: [] }))}>
                 <option value="">Selecionar...</option>
                 {userOptions.map((user) => (
                   <option key={user.id} value={user.id}>{user.nome_completo} {user.numero_socio ? `(${user.numero_socio})` : ''}</option>
@@ -568,13 +573,29 @@ export function ReceiptImportsTab({ canEdit }: ReceiptImportsTabProps) {
               </select>
             </div>
             <div className="space-y-2">
-              <Label>Fatura</Label>
-              <select className="w-full rounded-md border px-3 py-2 text-sm" value={editForm.invoice_id} onChange={(event) => setEditForm((current) => ({ ...current, invoice_id: event.target.value }))}>
-                <option value="">Selecionar...</option>
+              {editItem && editItem.valor == null && (
+                <label className="text-sm">Confirme o total no PDF (€)
+                  <Input inputMode="decimal" value={reviewedAmount} onChange={event => setReviewedAmount(event.target.value)} />
+                </label>
+              )}
+              <Label>Operações {editItem?.valor != null ? '· recibo ' + formatCurrency(editItem.valor) : ''}</Label>
+              <div className="max-h-40 space-y-2 overflow-y-auto rounded-md border p-2">
+                {filteredInvoices.length === 0 && <p className="text-sm">Sem operações disponíveis.</p>}
                 {filteredInvoices.map((invoice) => (
-                  <option key={invoice.id} value={invoice.id}>{invoice.tipo} {invoice.mes ?? ''} | {formatCurrency(invoice.valor_em_aberto ?? invoice.valor_total)}</option>
+                  <label key={invoice.id} className="flex items-center gap-2 text-sm">
+                    <input type="checkbox" checked={editForm.invoice_ids.includes(invoice.id)}
+                      onChange={() => setEditForm(current => ({
+                        ...current,
+                        invoice_ids: current.invoice_ids.includes(invoice.id)
+                          ? current.invoice_ids.filter(id => id !== invoice.id)
+                          : [...current.invoice_ids, invoice.id],
+                      }))} />
+                    {invoice.tipo} {invoice.mes ?? ''} · {formatCurrency(invoice.valor_em_aberto ?? invoice.valor_total)}
+                  </label>
                 ))}
-              </select>
+              </div>
+              <p className="text-sm">Selecionado · {formatCurrency(filteredInvoices.reduce((sum, invoice) =>
+                sum + (editForm.invoice_ids.includes(invoice.id) ? Number(invoice.valor_em_aberto ?? invoice.valor_total) : 0), 0))}</p>
             </div>
             <div className="space-y-2">
               <Label>Número do recibo</Label>

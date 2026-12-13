@@ -29,7 +29,13 @@ final class ReceiptAllocationPlan
             $result[] = ['invoice_id' => $id, 'amount' => $amount / 100];
         }
 
-        if ($receipt <= 0 || $sum !== $receipt || $sum > $available) {
+        if ($sum > $available) {
+            throw ValidationException::withMessages([
+                'bank_statement_id' => 'A alocacao excede o valor disponivel do movimento bancario.',
+            ]);
+        }
+
+        if ($receipt <= 0 || $sum !== $receipt) {
             throw ValidationException::withMessages([
                 'allocations' => 'A distribuição deve corresponder ao valor do recibo e não exceder o saldo bancário.',
             ]);

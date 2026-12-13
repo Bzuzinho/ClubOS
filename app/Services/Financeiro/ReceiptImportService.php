@@ -268,7 +268,7 @@ class ReceiptImportService
 
     private function parseAmount(string $text): ?float
     {
-        preg_match_all('/(\d{1,3}(?:[\.\s]\d{3})*,\d{2}|\d+\.\d{2})\s*(?:EUR|€)?/iu', $text, $matches);
+        preg_match_all('/(?<![\d.,])((?:\d{1,3}(?:[.\h]\d{3})+|\d+),\d{2}|\d+\.\d{2})(?![\d.,])\s*(?:EUR|€)?/iu', $text, $matches);
         $values = collect($matches[1] ?? [])
             ->map(function (string $value): float {
                 $normalized = preg_replace('/\s/u', '', $value);
@@ -282,7 +282,8 @@ class ReceiptImportService
             ->filter(fn (float $value) => $value > 0)
             ->values();
 
-        return $values->isNotEmpty() ? $values->max() : null;
+        // Multiple amounts need review. A maximum may be the gross value before discounts.
+        return $values->unique()->count() === 1 ? $values->first() : null;
     }
 
     private function parseDate(?string $value): ?Carbon

@@ -1,0 +1,57 @@
+# ClubOS · Continuidade da gestão assistida
+
+## Ponto de situação em 13 de dezembro de 2026
+
+Base analisada em main 2955f863 e nove commits até ad88f918 na branch feature/bscn-fiscal-operational-separation. Estimativa financeira mantida em 91%. O estado da VM e os dados de produção não foram inspecionados.
+
+| Componente | Estado | Limite |
+|---|---|---|
+| Recibos históricos | Implementado e testado na branch | Liquidação integral de saldos do mesmo titular |
+| Avaliação bancária | Implementado e testado com dados sintéticos | Observação de sugestões gravadas, nível 0 |
+| Integração em main e produção | Pendente | Rever CI, backups e recuperação antes da integração |
+| Wintouch | Investigação parcial | Sem chamadas transacionais |
+| Motor geral, IA, Gabinete Digital e restantes áreas | Planeado | Sem ativação de agentes autónomos |
+
+## Utilização dos recibos
+
+Em Financeiro → Importação de Recibos, importar um PDF individual até 10 MiB, um ZIP ou a pasta pendente. Abrir o original e conferir titular, referência, data e montante. Quando há vários valores distintos, indicar o total confirmado no PDF. A extração original mantém-se separada do valor revisto. Verificar esse valor antes de guardar, pois uma segunda alteração fica bloqueada. Em Corrigir, escolher até 50 operações do mesmo titular. Associar o recebimento bancário e confirmar os itens revistos. A associação bancária preserva a escolha manual.
+
+O campo invoice_id mantém a primeira operação para compatibilidade. metadata.invoice_ids guarda a seleção e metadata.allocations a distribuição confirmada. O original e o respetivo SHA-256 são verificados antes da liquidação. Cada operação fica ligada ao mesmo PDF. PaymentAllocationService distribui o pagamento e os registos de alocação bancária referenciam as linhas correspondentes. A importação não cria pedidos de emissão, nem entrega artigos. Um movimento pode manter saldo disponível para outros documentos. Uma falha reverte o lote selecionado. Os registos de diagnóstico não substituem o estado transacional persistido.
+
+Bloquear e rever manualmente documentos já registados, operações com pedidos ativos, divergências de total ou de titular e PDFs em falta. Não voltar a liquidar operações pagas. Não reclassificar equipamentos como donativos. A confirmação contabilística é externa.
+
+## Observação bancária
+
+Executar manualmente com acesso à consola da aplicação.
+
+```sh
+php artisan financeiro:observar-conciliacao --limit=250
+```
+
+Amostra de 1 a 1000 entradas conciliadas mais recentes. Compara sugestões guardadas antes da primeira alocação confirmada com o conjunto final de faturas e cêntimos. A pontuação máxima define a proposta. Empates com distribuições diferentes ficam em ambiguous. Sem previsão anterior conta como no_prediction. Casos incompletos ou fora do âmbito de faturas ficam em unsupported. exact_pct mede a distribuição integral e target_pct mede as faturas identificadas entre os casos classificados (ranked). Não são métricas de identificação pessoal ou de precisão de um modelo de IA. As sugestões podem ter sido revistas depois da criação. A avaliação é retrospetiva e não autoriza execução automática.
+
+O comando devolve JSON e regista apenas contagens e taxas em financeiro.observacao.v1. Não há chamadas a fornecedores de IA. O agendamento às 06h15 no fuso da aplicação exige Scheduler ativo e CLUBOS_RECONCILIATION_OBSERVATION=true. Desligado por defeito. Usar cache partilhada para coordenar vários processos.
+
+## Testes e entrega
+
+PHP 8.4 local, dependências dos ficheiros lock, SQLite em memória e PostgreSQL 17 isolado. O primeiro ensaio de 14 testes detetou uma regressão no campo bank_statement_id. Corrigida. A segunda regressão era a mensagem que exigia ZIP. Testes finais abaixo.
+
+SQLite registou 781 testes, 4038 asserções, zero falhas e quatro omissões. Três cenários violam chaves estrangeiras e o quarto foi executado em PostgreSQL.
+
+```sh
+php vendor/bin/phpunit tests/Feature/Financeiro tests/Unit/ReceiptAllocationPlanTest.php
+npm run typecheck:ratchet
+npm run build
+```
+
+Em base PostgreSQL exclusiva de testes com sufixo _test, executar ReceiptImportFlowTest e PostgresMixedBankReconciliationConcurrencyTest separadamente. Nunca usar produção. Passaram 12 testes com 75 asserções e um teste com 19 asserções. A concorrência cobre o serviço misto bancário existente. Falta simular dois lotes de recibos concorrentes. TypeScript sem erros. Build concluído com avisos de recursos estáticos e dimensão de bundles. Extração independente de PDF sintético por pdftotext confirmada. Os testes HTTP usam extrator simulado.
+
+Sem migrations ou novas dependências. Exigir CI, verificação do extrator na VM, cópia recuperável de base e PDFs e ensaio em staging. A integração em main pode acionar deploy automático. Para recuar, suspender confirmações e agendamento, repor a versão anterior e preservar os originais. A reversão de código não anula pagamentos. Rever os lotes por ID e evitar executar reparações fiscais antigas contra recibos importados.
+
+## Continuação
+
+1. Validar em navegador o fluxo de lote e os recibos mistos com documentos anonimizados. Testar colisões de número e hash entre lotes em PostgreSQL. Rever edição auditada de montantes e duplicados por série.
+2. Criar associação documental a pagamentos já liquidados, com testes de ausência de novas receitas, pedidos ou stock. Modelar separadamente parcelas e agregados familiares antes de permitir um PDF para vários titulares.
+3. Guardar versões imutáveis das sugestões antes da decisão e comparar com um conjunto rotulado. Medir cobertura e falsos positivos antes de experimentar modelos externos. Não transmitir dados pessoais.
+4. A [referência Wintouch Cloud](https://gateway.wintouchcloud.com/swagger/index.html?urls.primaryName=Identity+API+-+v1) confirma REST. O esquema Identity anuncia Bearer e ApiKey. Não confirma acesso fiscal do BSCN. Verificar licença, custo, autenticação por entidade, clientes, consulta e emissão, PDF, séries, anulações e notas de crédito com o fornecedor. Não usar rotas presumidas.
+5. Prosseguir com o motor comum de tarefas, auditoria, permissões e caixa de decisões. Permanecem pendentes correio, documentação, contabilidade, tesouraria, inventário, gestão institucional, desporto, comunicação e relatórios.

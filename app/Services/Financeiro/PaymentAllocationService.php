@@ -244,6 +244,7 @@ class PaymentAllocationService
 
                 if (
                     $invoice->estado_pagamento === 'pago'
+                    && !$invoice->receipt_import_item_id
                     && ($previousStatuses[$invoice->id] ?? null) !== 'pago'
                 ) {
                     $this->fiscalDocumentRequestService->createFromInvoice($invoice, [

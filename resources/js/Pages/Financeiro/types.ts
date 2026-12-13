@@ -221,6 +221,7 @@ export interface ReceiptImportItemCandidate {
 }
 
 export interface ReceiptImportItem {
+  invoice_ids?: string[];
   id: string;
   batch_id: string;
   user_id?: string | null;
