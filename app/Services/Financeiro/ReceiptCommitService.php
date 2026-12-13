@@ -97,12 +97,16 @@ class ReceiptCommitService
             ]);
         }
 
-        $availableAmount = $this->availableBankStatementAmount($bankStatement);
-        if ($openAmount - $availableAmount > 0.009) {
-            throw ValidationException::withMessages([
-                'bank_statement_id' => 'A alocacao excede o valor disponivel do movimento bancario.',
-            ]);
+        $bankStatement = BankStatement::query()->whereKey($bankStatement->id)->lockForUpdate()->firstOrFail();
+        if ((float) $bankStatement->valor <= 0) {
+            throw ValidationException::withMessages(['bank_statement_id' => 'O recibo exige um recebimento bancário.']);
         }
+
+        ReceiptAllocationPlan::validate(
+            [['invoice_id' => $invoice->id, 'amount' => $openAmount]],
+            $item->valor,
+            $this->availableBankStatementAmount($bankStatement)
+        );
 
         $payment = $this->financialSettlementService->settleInvoices([
             [
