@@ -48,4 +48,6 @@ printf 'offsite_age_seconds=%s\n' "${OFFSITE_AGE}"
 printf 'remote_latest=%s\n' "${REMOTE_LATEST}"
 printf 'restore_test_status=ok\n'
 printf 'restore_test_age_seconds=%s\n' "${RESTORE_AGE}"
+grep -E '^receipt_pdf_count=[0-9]+$' "${OFFSITE_MARKER}" || printf 'receipt_pdf_count=unverified\n'
+grep -E '^receipt_rows_verified=[0-9]+$' "${RESTORE_MARKER}" || printf 'receipt_rows_verified=unverified\n'
 dr_log 'DR health check OK'

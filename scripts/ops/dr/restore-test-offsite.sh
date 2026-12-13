@@ -93,9 +93,21 @@ MIGRATION_COUNT="$(sudo -u postgres "${DR_PSQL}" -p "${DB_PORT}" -d "${TEST_DB}"
 [[ "${TABLE_COUNT}" =~ ^[0-9]+$ && "${TABLE_COUNT}" -gt 0 ]] || dr_die 'restauro sem tabelas públicas'
 [[ "${MIGRATION_COUNT}" =~ ^[0-9]+$ && "${MIGRATION_COUNT}" -gt 0 ]] || dr_die 'restauro sem migrations'
 
+RECEIPTS_VERIFIED=legacy_archive
+RECEIPT_COUNT="$(sed -n 's/^receipt_pdf_count=//p' "${EXTRACT_DIR}/manifest.txt")"
+if [[ -n "${RECEIPT_COUNT}" ]]; then
+    [[ "${RECEIPT_COUNT}" =~ ^[0-9]+$ ]] || dr_die 'contagem de recibos inválida'
+    RECEIPTS_VERIFIED="$(
+        sudo -u postgres "${DR_PSQL}" -X -v ON_ERROR_STOP=1 -p "${DB_PORT}" -d "${TEST_DB}" -Atqc \
+            "SELECT json_build_array(storage_path, file_hash) FROM public.receipt_import_items WHERE storage_path <> '' OR status = 'imported';" \
+        | python3 -I "${SCRIPT_DIR}/receipt_archive.py" verify "${EXTRACT_DIR}/application/receipt-storage" "${RECEIPT_COUNT}"
+    )"
+fi
+
 STORAGE_FILE_COUNT="$(find "${EXTRACT_DIR}/application/storage-public" -type f 2>/dev/null | wc -l | tr -d ' ')"
 RESTORE_SECONDS="$((FINISHED-STARTED))"
 dr_state_write last-restore-test-success \
+    "receipt_rows_verified=${RECEIPTS_VERIFIED}" \
     "object=${LATEST_OBJECT}" \
     "restore_seconds=${RESTORE_SECONDS}" \
     "public_table_count=${TABLE_COUNT}" \

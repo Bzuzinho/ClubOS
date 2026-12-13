@@ -124,6 +124,40 @@ BASH);
         }
     }
 
+    public function test_private_receipts_are_scoped_and_checked_against_the_restored_database(): void
+    {
+        $base = sys_get_temp_dir().'/receipt-'.bin2hex(random_bytes(10));
+        $relative = 'private/imports/receipts/batches/batch/receipt.pdf';
+        $script = $this->root.'/scripts/ops/dr/receipt_archive.py';
+        $run = static function (array $args, string $input = '') use ($script) {
+            $process = new \Symfony\Component\Process\Process(['python3', '-I', $script, ...$args]);
+            $process->setInput($input);
+            $process->run();
+
+            return $process;
+        };
+        try {
+            mkdir(dirname($base.'/source/'.$relative), 0700, true);
+            file_put_contents($base.'/source/'.$relative, 'synthetic');
+            file_put_contents($base.'/source/other.pdf', 'unrelated');
+            $rows = json_encode([$relative, hash('sha256', 'synthetic')], JSON_THROW_ON_ERROR)."\n";
+            $stage = $run(['stage', $base.'/source', $base.'/archive']);
+            self::assertTrue($stage->isSuccessful(), $stage->getErrorOutput());
+            self::assertSame("1\n", $stage->getOutput());
+            self::assertFileDoesNotExist($base.'/archive/other.pdf');
+            $verify = ['verify', $base.'/archive', '1'];
+            self::assertSame("1\n", $run($verify, $rows)->getOutput());
+            file_put_contents($base.'/archive/'.$relative, 'changed');
+            self::assertFalse($run($verify, $rows)->isSuccessful());
+            unlink($base.'/archive/'.$relative);
+            self::assertFalse($run($verify, $rows)->isSuccessful());
+            symlink($base.'/source/other.pdf', dirname($base.'/source/'.$relative).'/link.pdf');
+            self::assertFalse($run(['stage', $base.'/source', $base.'/linked'])->isSuccessful());
+        } finally {
+            (new \Illuminate\Filesystem\Filesystem())->deleteDirectory($base);
+        }
+    }
+
     public function test_offsite_backup_is_client_side_encrypted_and_has_tiered_retention(): void
     {
         $script = $this->read('scripts/ops/dr/backup-offsite.sh');
