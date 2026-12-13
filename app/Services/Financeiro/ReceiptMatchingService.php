@@ -29,7 +29,11 @@ class ReceiptMatchingService
         $invoiceCandidates = $selectedUser
             ? $this->findInvoiceCandidates($item, $selectedUser['model'])
             : collect();
-        $selectedInvoice = $this->selectBestCandidate($invoiceCandidates);
+        $selectedInvoice = $this->selectBestCandidate($invoiceCandidates->filter(
+            fn (array $candidate): bool => $item->valor !== null
+                && (int) round((float) ($candidate['model']->valor_em_aberto ?? $candidate['model']->valor_total) * 100)
+                    === (int) round((float) $item->valor * 100)
+        )->values());
 
         $status = ReceiptImportItem::STATUS_PENDING_REVIEW;
         if ($selectedUser === null) {
@@ -57,6 +61,16 @@ class ReceiptMatchingService
 
     public function rematchItem(ReceiptImportItem $item, array $overrides = []): ReceiptImportItem
     {
+        if (in_array($item->status, [
+            ReceiptImportItem::STATUS_DUPLICATE,
+            ReceiptImportItem::STATUS_FAILED,
+            ReceiptImportItem::STATUS_IMPORTED,
+        ], true)) {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'item' => 'Este recibo não pode ser alterado ou reconciliado novamente.',
+            ]);
+        }
+
         $item->fill(array_intersect_key($overrides, array_flip([
             'user_id',
             'invoice_id',
