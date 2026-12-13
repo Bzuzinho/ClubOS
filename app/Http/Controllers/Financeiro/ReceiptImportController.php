@@ -7,6 +7,7 @@ use App\Models\Invoice;
 use App\Models\ReceiptImportBatch;
 use App\Models\ReceiptImportItem;
 use App\Models\User;
+use App\Services\Financeiro\PaidReceiptLinkService;
 use App\Services\Financeiro\ReceiptCommitService;
 use App\Services\Financeiro\ReceiptImportService;
 use App\Services\Financeiro\ReceiptMatchingService;
@@ -19,6 +20,7 @@ use Illuminate\Validation\ValidationException;
 class ReceiptImportController extends Controller
 {
     public function __construct(
+        private readonly PaidReceiptLinkService $paidLinks,
         private readonly ReceiptImportService $receiptImportService,
         private readonly ReceiptMatchingService $receiptMatchingService,
         private readonly ReceiptCommitService $receiptCommitService,
@@ -33,8 +35,16 @@ class ReceiptImportController extends Controller
         $data = $request->validate([
             'status' => ['nullable', 'string', 'max:30'],
             'batch_id' => ['nullable', 'uuid', 'exists:receipt_import_batches,id'],
+            'paid_user_id' => ['sometimes', 'uuid'],
             'include_options' => ['nullable', 'boolean'],
         ]);
+
+        if (isset($data['paid_user_id'])) {
+            $this->authorize('create', ReceiptImportBatch::class);
+            $this->paidLinks->authorize($request->user());
+
+            return response()->json(['invoices' => $this->paidLinks->candidates($data['paid_user_id'])]);
+        }
 
         $query = ReceiptImportBatch::query()
             ->with([
@@ -146,6 +156,8 @@ class ReceiptImportController extends Controller
 
         $data = $request->validate([
             'user_id' => ['nullable', 'uuid', 'exists:users,id'],
+            'link_paid' => ['sometimes', 'boolean'],
+            'notes' => ['nullable', 'string', 'max:1500'],
             'invoice_ids' => ['sometimes', 'array', 'list', 'max:50'],
             'invoice_ids.*' => ['required', 'uuid', 'distinct', 'exists:invoices,id'],
             'invoice_id' => ['nullable', 'uuid', 'exists:invoices,id'],
@@ -156,6 +168,14 @@ class ReceiptImportController extends Controller
             'rematch' => ['nullable', 'boolean'],
         ]);
 
+        if (!empty($data['link_paid']) || ($item->metadata['link_paid'] ?? false)) {
+            $this->paidLinks->authorize($request->user());
+        }
+        if (!empty($data['link_paid'])) {
+            if (count($data['invoice_ids'] ?? []) !== 1) {
+                throw ValidationException::withMessages(['invoice_ids' => 'Escolha uma única operação paga.']);
+            }
+        }
         $data['reviewed_by'] = $request->user()->id;
         $item = $this->receiptMatchingService->rematchItem($item, $data);
 
@@ -169,11 +189,17 @@ class ReceiptImportController extends Controller
         $this->authorize('commit', $batch);
 
         $data = $request->validate([
+            'link_ids' => ['sometimes', 'array', 'list'],
+            'link_ids.*' => ['uuid', 'distinct'],
             'item_ids' => ['required', 'array', 'min:1'],
             'item_ids.*' => ['uuid', 'exists:receipt_import_items,id'],
         ]);
 
-        $batch = $this->receiptCommitService->commitItems($batch, $data['item_ids'], $request->user());
+        $batch = $this->receiptCommitService->commitItems($batch, $data['item_ids'], $request->user(), $data['link_ids'] ?? []);
+
+        foreach (['financeiro:index', 'financeiro:fiscal_requests', 'financeiro:faturas'] as $key) {
+            \Illuminate\Support\Facades\Cache::forget($key);
+        }
 
         return response()->json([
             'batch' => $this->serializeBatch($batch),
@@ -224,7 +250,8 @@ class ReceiptImportController extends Controller
 
     private function serializeItem(ReceiptImportItem $item): array
     {
-        $ready = (float) $item->valor > 0 && $item->user_id && $item->invoice_id && $item->bank_statement_id && $item->numero_recibo
+        $linkPaid = $item->metadata['link_paid'] ?? false;
+        $ready = (float) $item->valor > 0 && $item->user_id && $item->invoice_id && ($linkPaid ? $item->recibo_emitido_em : $item->bank_statement_id) && $item->numero_recibo
             && !in_array($item->status, [ReceiptImportItem::STATUS_DUPLICATE, ReceiptImportItem::STATUS_FAILED, ReceiptImportItem::STATUS_IMPORTED], true);
 
         return [
@@ -232,6 +259,8 @@ class ReceiptImportController extends Controller
             'batch_id' => $item->batch_id,
             'user_id' => $item->user_id,
             'invoice_id' => $item->invoice_id,
+            'link_paid' => $linkPaid,
+            'notes' => $item->metadata['review_notes'] ?? null,
             'invoice_ids' => $item->metadata['invoice_ids'] ?? array_values(array_filter([$item->invoice_id])),
             'bank_statement_id' => $item->bank_statement_id,
             'status' => $item->status,

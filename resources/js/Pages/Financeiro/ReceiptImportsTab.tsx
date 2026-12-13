@@ -26,6 +26,8 @@ interface ReceiptImportInvoiceOption {
   tipo: string;
   mes?: string | null;
   valor_total: number;
+  data_pagamento?: string | null;
+  numero_recibo?: string | null;
   valor_em_aberto?: number | null;
   estado_pagamento: string;
 }
@@ -75,7 +77,10 @@ export function ReceiptImportsTab({ canEdit }: ReceiptImportsTabProps) {
   const [pendingDirectory, setPendingDirectory] = useState('private/imports/receipts/pending');
   const [uploadOpen, setUploadOpen] = useState(false);
   const [reviewedAmount, setReviewedAmount] = useState('');
+  const [paidOptions, setPaidOptions] = useState<ReceiptImportInvoiceOption[]>([]);
+  const [paidLoading, setPaidLoading] = useState(false);
   const [editForm, setEditForm] = useState({
+    link_paid: false,
     user_id: '',
     invoice_ids: [] as string[],
     bank_statement_id: '',
@@ -104,14 +109,36 @@ export function ReceiptImportsTab({ canEdit }: ReceiptImportsTabProps) {
     [selectedBatch, selectedIds],
   );
 
+  useEffect(() => {
+    setPaidOptions([]);
+    setPaidLoading(false);
+    if (!editOpen || !editForm.link_paid || !editForm.user_id) return;
+    const controller = new AbortController();
+    const url = new URL(route('financeiro.receipt-imports.index'), window.location.origin);
+    url.searchParams.set('paid_user_id', editForm.user_id);
+    setPaidLoading(true);
+    void fetch(url.toString(), { headers: { Accept: 'application/json' }, signal: controller.signal })
+      .then(async response => {
+        if (!response.ok) throw new Error();
+        const data = await response.json();
+        if (!controller.signal.aborted) setPaidOptions(data.invoices);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) toast.error('Não foi possível consultar pagamentos. Verifique a permissão de edição financeira.');
+      })
+      .finally(() => { if (!controller.signal.aborted) setPaidLoading(false); });
+    return () => controller.abort();
+  }, [editForm.link_paid, editForm.user_id, editOpen]);
+
   const filteredInvoices = useMemo(() => {
     if (!editForm.user_id) return [];
 
+    if (editForm.link_paid) return paidOptions.filter(invoice => invoice.user_id === editForm.user_id);
     return invoiceOptions.filter((invoice) => (
       invoice.user_id === editForm.user_id
       && ['pendente', 'vencido', 'parcial'].includes(invoice.estado_pagamento)
     ));
-  }, [editForm.user_id, invoiceOptions]);
+  }, [editForm.user_id, editForm.link_paid, paidOptions, invoiceOptions]);
 
   useEffect(() => {
     void loadBatches(undefined, true);
@@ -258,12 +285,13 @@ export function ReceiptImportsTab({ canEdit }: ReceiptImportsTabProps) {
     setReviewedAmount('');
     setEditItem(item);
     setEditForm({
+      link_paid: !!item.link_paid,
       user_id: item.user_id ?? '',
       invoice_ids: item.invoice_ids ?? (item.invoice_id ? [item.invoice_id] : []),
       bank_statement_id: item.bank_statement_id ?? '',
       numero_recibo: item.numero_recibo ?? '',
       recibo_emitido_em: item.recibo_emitido_em ?? '',
-      notes: '',
+      notes: item.notes ?? '',
     });
     setEditOpen(true);
   };
@@ -304,10 +332,14 @@ export function ReceiptImportsTab({ canEdit }: ReceiptImportsTabProps) {
 
     const invalidItem = selectedItems.find((item) => !item.is_ready);
     if (invalidItem) {
-      toast.error('Existem itens selecionados sem utilizador, fatura, recibo ou movimento bancario.');
+      toast.error('Reveja o titular, o total, a operação, a data do recibo e, para novas liquidações, o banco.');
       return;
     }
 
+    const linkIds = selectedItems.filter(item => item.link_paid).map(item => item.id);
+    if (linkIds.length && !window.confirm(
+      `Associar ${linkIds.length} recibo(s) a operações pagas e registar o documento nos pedidos fiscais elegíveis? Novas liquidações na seleção: ${selectedItems.length - linkIds.length}.`
+    )) return;
     setCommitting(true);
 
     try {
@@ -318,7 +350,7 @@ export function ReceiptImportsTab({ canEdit }: ReceiptImportsTabProps) {
           'Content-Type': 'application/json',
         },
         credentials: 'same-origin',
-        body: JSON.stringify({ item_ids: selectedIds }),
+        body: JSON.stringify({ item_ids: selectedIds, link_ids: linkIds }),
       });
 
       if (!response.ok) {
@@ -483,7 +515,7 @@ export function ReceiptImportsTab({ canEdit }: ReceiptImportsTabProps) {
                     <div className="text-xs text-muted-foreground">{item.invoice && (item.invoice_ids?.length ?? 0) <= 1 ? `${formatCurrency(item.invoice.valor_total)} | ${item.invoice.estado_pagamento}` : '-'}</div>
                   </TableCell>
                   <TableCell label="Banco">
-                    <div>{item.bank_statement?.descricao || '-'}</div>
+                    <div>{item.link_paid ? 'Pagamento existente' : item.bank_statement?.descricao || '-'}</div>
                     <div className="text-xs text-muted-foreground">
                       {item.bank_statement ? `${formatCurrency(item.bank_statement.valor)} | pendente ${formatCurrency(item.bank_statement.valor_por_conciliar)}` : '-'}
                     </div>
@@ -501,7 +533,7 @@ export function ReceiptImportsTab({ canEdit }: ReceiptImportsTabProps) {
                       <Button type="button" size="sm" variant="outline" onClick={() => window.open(item.preview_url, '_blank', 'noopener,noreferrer')}>
                         PDF
                       </Button>
-                      <Button type="button" size="sm" variant="outline" onClick={() => openEditDialog(item)} disabled={!canEdit}>
+                      <Button type="button" size="sm" variant="outline" onClick={() => openEditDialog(item)} disabled={!canEdit || ['imported', 'duplicate', 'failed'].includes(item.status)}>
                         Corrigir
                       </Button>
                       <Button
@@ -512,7 +544,7 @@ export function ReceiptImportsTab({ canEdit }: ReceiptImportsTabProps) {
                           setStatementPickerItemId(item.id);
                           setStatementPickerOpen(true);
                         }}
-                        disabled={!canEdit}
+                        disabled={!canEdit || item.link_paid || ['imported', 'duplicate', 'failed'].includes(item.status)}
                       >
                         Banco
                       </Button>
@@ -564,6 +596,16 @@ export function ReceiptImportsTab({ canEdit }: ReceiptImportsTabProps) {
           </DialogHeader>
           <div className="grid gap-4 md:grid-cols-2">
             <div className="space-y-2">
+              <Label>Tipo de associação</Label>
+              <select aria-label="Tipo de associação" className="w-full rounded-md border px-3 py-2 text-sm"
+                value={editForm.link_paid ? 'paid' : 'settle'}
+                onChange={event => setEditForm(current => ({
+                  ...current, link_paid: event.target.value === 'paid', invoice_ids: [], bank_statement_id: '',
+                }))}>
+                <option value="settle">Liquidar operações em aberto</option>
+                <option value="paid">Anexar a uma operação paga</option>
+              </select>
+              {editForm.link_paid && <p className="text-sm">Confirme o número e a data do PDF. O pedido fiscal elegível ficará registado como emitido, sem novo pagamento.</p>}
               <Label>Utilizador</Label>
               <select className="w-full rounded-md border px-3 py-2 text-sm" value={editForm.user_id} onChange={(event) => setEditForm((current) => ({ ...current, user_id: event.target.value, invoice_ids: [] }))}>
                 <option value="">Selecionar...</option>
@@ -580,16 +622,18 @@ export function ReceiptImportsTab({ canEdit }: ReceiptImportsTabProps) {
               )}
               <Label>Operações {editItem?.valor != null ? '· recibo ' + formatCurrency(editItem.valor) : ''}</Label>
               <div className="max-h-40 space-y-2 overflow-y-auto rounded-md border p-2">
-                {filteredInvoices.length === 0 && <p className="text-sm">Sem operações disponíveis.</p>}
+                {paidLoading && <p>A consultar pagamentos…</p>}
+                {!paidLoading && filteredInvoices.length === 0 && <p className="text-sm">Sem operações disponíveis.</p>}
                 {filteredInvoices.map((invoice) => (
                   <label key={invoice.id} className="flex items-center gap-2 text-sm">
-                    <input type="checkbox" checked={editForm.invoice_ids.includes(invoice.id)}
+                    <input type={editForm.link_paid ? 'radio' : 'checkbox'} checked={editForm.invoice_ids.includes(invoice.id)}
                       onChange={() => setEditForm(current => ({
                         ...current,
-                        invoice_ids: current.invoice_ids.includes(invoice.id)
+                        invoice_ids: current.link_paid ? [invoice.id] : current.invoice_ids.includes(invoice.id)
                           ? current.invoice_ids.filter(id => id !== invoice.id)
                           : [...current.invoice_ids, invoice.id],
                       }))} />
+                    {editForm.link_paid && <span>{invoice.data_pagamento?.slice(0, 10)} {invoice.numero_recibo || invoice.id.slice(0, 8)}</span>}
                     {invoice.tipo} {invoice.mes ?? ''} · {formatCurrency(invoice.valor_em_aberto ?? invoice.valor_total)}
                   </label>
                 ))}
@@ -607,12 +651,12 @@ export function ReceiptImportsTab({ canEdit }: ReceiptImportsTabProps) {
             </div>
             <div className="md:col-span-2 space-y-2">
               <Label>Notas internas</Label>
-              <Textarea value={editForm.notes} onChange={(event) => setEditForm((current) => ({ ...current, notes: event.target.value }))} />
+              <Textarea maxLength={1500} value={editForm.notes} onChange={(event) => setEditForm((current) => ({ ...current, notes: event.target.value }))} />
             </div>
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setEditOpen(false)}>Cancelar</Button>
-            <Button onClick={handleUpdateItem} disabled={!canEdit}>Guardar</Button>
+            <Button onClick={handleUpdateItem} disabled={!canEdit || paidLoading || (editForm.link_paid && (!editForm.recibo_emitido_em || !filteredInvoices.some(invoice => editForm.invoice_ids.includes(invoice.id))))}>Guardar</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

@@ -20,13 +20,14 @@ class ReceiptCommitService
     public function __construct(
         private readonly FinancialSettlementService $financialSettlementService,
         private readonly ReconciliationAliasService $aliasService,
+        private readonly PaidReceiptLinkService $paidLinks,
         private readonly BankDescriptionParser $descriptionParser,
     ) {
     }
 
-    public function commitItems(ReceiptImportBatch $batch, array $itemIds, User $actor): ReceiptImportBatch
+    public function commitItems(ReceiptImportBatch $batch, array $itemIds, User $actor, array $linkIds = []): ReceiptImportBatch
     {
-        return DB::transaction(function () use ($batch, $itemIds, $actor) {
+        return DB::transaction(function () use ($batch, $itemIds, $actor, $linkIds) {
             $batch = ReceiptImportBatch::query()->lockForUpdate()->findOrFail($batch->id);
             $items = ReceiptImportItem::query()
                 ->orderBy('id')
@@ -47,6 +48,9 @@ class ReceiptCommitService
             }
 
             foreach ($items as $item) {
+                if (($item->metadata['link_paid'] ?? false) !== in_array($item->id, $linkIds, true)) {
+                    throw ValidationException::withMessages(['items' => 'O modo de confirmação mudou. Atualize e reveja a seleção.']);
+                }
                 $this->commitItem($item, $actor);
             }
 
@@ -72,7 +76,7 @@ class ReceiptCommitService
 
     private function commitItem(ReceiptImportItem $item, User $actor): void
     {
-        if (!$item->invoice_id || !$item->bank_statement_id || !$item->user_id || blank($item->numero_recibo)) {
+        if (!$item->invoice_id || (!($item->metadata['link_paid'] ?? false) && !$item->bank_statement_id) || !$item->user_id || blank($item->numero_recibo)) {
             throw ValidationException::withMessages(['items' => 'Indique titular, operações, recibo e movimento bancário.']);
         }
 
@@ -96,6 +100,12 @@ class ReceiptCommitService
         if (ReceiptImportItem::query()->where('status', ReceiptImportItem::STATUS_IMPORTED)
             ->where(fn ($query) => $query->where('file_hash', $item->file_hash)->orWhere('numero_recibo', $item->numero_recibo))->exists()) {
             throw ValidationException::withMessages(['items' => 'Este documento já foi importado.']);
+        }
+
+        if ($item->metadata['link_paid'] ?? false) {
+            $this->paidLinks->link($item, $actor);
+
+            return;
         }
 
         $bankStatement = BankStatement::query()->lockForUpdate()->findOrFail($item->bank_statement_id);

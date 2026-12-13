@@ -65,3 +65,18 @@ A primeira execução da CI parou perante 57 avisos Composer em 11 pacotes. A at
 - Comparação com ad88f918 usando os dois ficheiros composer.lock. As 520 assinaturas ordenadas mantêm-se, exceto o método QUERY acrescentado pelo Laravel nos 23 redirecionamentos de compatibilidade. Nova referência de topologia e teste explícito que restringe QUERY ao RedirectController. Os 43 testes de rotas, definições e páginas passaram com GD disponível.
 - Ensaio avulso em PostgreSQL 17 isolado, com dois processos PHP, dois PDFs sintéticos extraídos por pdftotext, lotes e recebimentos distintos, mas o mesmo número após revisão. Um processo confirmou e outro rejeitou o duplicado. Estado final de um pagamento, uma operação paga e um item importado. Converter este ensaio em teste permanente e repetir por hash.
 - O esquema [Legacy v1 da Wintouch](https://gateway.wintouchcloud.com/swagger/docs/v1/legacy) documenta consulta de entidades e séries e operações GET e POST sobre documentos de produtos e de liquidação. A existência de métodos de reimpressão ou remoção não comprova obtenção do PDF original, anulação fiscal ou emissão de notas de crédito. Não foram utilizadas credenciais, nem executadas operações de negócio.
+
+## 13 de dezembro de 2026 · Associação documental implementada na branch
+
+Em Financeiro → Importar recibos → Corrigir, escolher «Anexar a uma operação paga». Escolher o titular e uma única operação paga com alocações confirmadas. Conferir original, data, número e total. As notas internas ficam guardadas com o responsável pela revisão. Guardar a seleção e confirmar a importação. O resumo distingue as associações documentais das novas liquidações. A mudança para este modo remove a escolha de banco. A consulta e a confirmação exigem edição da importação e do painel financeiro.
+
+O serviço PaidReceiptLinkService verifica o total pago em cêntimos, saldo zero, pagamentos confirmados, titular e conflitos documentais. O original é verificado dentro da transação do lote. Uma operação pode ter vários pagamentos confirmados. O PDF deve cobrir o valor integral. A associação guarda os identificadores dos pagamentos e alocações nos metadados do item. Não cria mapas, pagamentos, movimentos de stock ou pedidos fiscais.
+
+- Sem pedido, apenas regista o original na operação.
+- Um único pedido de recibo pendente passa a emitido internamente através de ExternalFiscalReceiptRecordingService, se passar os controlos de registo manual. Sem chamada à Wintouch.
+- Um único pedido já emitido exige o mesmo número, data e valor. Não substitui um PDF existente.
+- Pedidos em processamento, anulados, eliminados, com erro ou múltiplos exigem revisão. A confirmação de um lote com conflito é revertida.
+
+Validação com dados sintéticos em SQLite e PostgreSQL 17 e ensaio em Chromium com PDF de 80 euros. O ensaio identificou e corrigiu o tipo do montante devolvido pela API. Os testes cobrem autorização, repetição, conflito de número, diferença de um cêntimo e ausência de alterações nas contagens financeiras e de stock. Sem migration. A reversão de código preserva as associações já registadas. Antes de reverter, suspender confirmações e rever os itens preparados no modo documental.
+
+Próximo trabalho: preservar a decisão do operador perante edições simultâneas, testar associação de várias parcelas históricas com um único PDF e introduzir suporte a documentos parciais e famílias. Não assumir que um recibo parcial cobre a totalidade de uma operação. Permanecem pendentes integração e deploy após verificação de recuperação da VM.

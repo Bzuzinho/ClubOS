@@ -74,6 +74,20 @@ class ReceiptMatchingService
                 ]);
             }
 
+            if (array_key_exists('notes', $overrides)) {
+                $item->metadata = array_merge($item->metadata ?? [], [
+                    'review_notes' => $overrides['notes'],
+                    'reviewed_by' => $overrides['reviewed_by'],
+                    'reviewed_at' => now()->toIso8601String(),
+                ]);
+            }
+            if (isset($overrides['link_paid'])) {
+                $item->metadata = array_merge($item->metadata ?? [], ['link_paid' => (bool) $overrides['link_paid']]);
+            }
+            if ($item->metadata['link_paid'] ?? false) {
+                $overrides['bank_statement_id'] = null;
+                $overrides['rematch'] = false;
+            }
             if (isset($overrides['reviewed_amount'])) {
                 if ($item->valor !== null) {
                     throw \Illuminate\Validation\ValidationException::withMessages(['reviewed_amount' => 'O valor já foi registado.']);
