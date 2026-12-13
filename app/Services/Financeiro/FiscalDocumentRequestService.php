@@ -258,9 +258,16 @@ class FiscalDocumentRequestService
             ->latest('created_at')
             ->first();
 
+        $basePayload = $this->buildInvoicePayload($resolvedInvoice);
         $payload = array_merge(
-            $this->buildInvoicePayload($resolvedInvoice),
+            $basePayload,
             Arr::except($options, ['provider', 'document_type'])
+        );
+        // Caller-supplied fiscal descriptions must never overwrite operational facts.
+        $payload['metadata'] = array_merge(
+            $basePayload['metadata'],
+            (array) ($options['metadata'] ?? []),
+            ['operational_snapshot' => $basePayload['metadata']['operational_snapshot']]
         );
 
         $payload['invoice_id'] = $resolvedInvoice->id;
@@ -443,6 +450,12 @@ class FiscalDocumentRequestService
                 'invoice_payment_status' => $invoice->estado_pagamento,
                 'invoice_issue_date' => optional($invoice->data_emissao)?->toDateString(),
                 'line_items' => $lineItems,
+                'operational_snapshot' => FiscalOperationalSnapshot::capture(
+                    (string) $invoice->id,
+                    $invoice->tipo,
+                    $lineItems,
+                    $description
+                ),
             ],
         ];
     }
