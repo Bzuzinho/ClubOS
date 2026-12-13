@@ -46,7 +46,7 @@ npm run build
 
 Em base PostgreSQL exclusiva de testes com sufixo _test, executar ReceiptImportFlowTest e PostgresMixedBankReconciliationConcurrencyTest separadamente. Nunca usar produção. Passaram 12 testes com 75 asserções e um teste com 19 asserções. A concorrência cobre o serviço misto bancário existente. Falta simular dois lotes de recibos concorrentes. TypeScript sem erros. Build concluído com avisos de recursos estáticos e dimensão de bundles. Extração independente de PDF sintético por pdftotext confirmada. Os testes HTTP usam extrator simulado.
 
-Sem migrations ou novas dependências. Exigir CI, verificação do extrator na VM, cópia recuperável de base e PDFs e ensaio em staging. A integração em main pode acionar deploy automático. Para recuar, suspender confirmações e agendamento, repor a versão anterior e preservar os originais. A reversão de código não anula pagamentos. Rever os lotes por ID e evitar executar reparações fiscais antigas contra recibos importados.
+Sem migrations. Atualização de dependências nos dois ficheiros lock, incluindo symfony/polyfill-time como dependência transitiva. Exigir CI, verificação do extrator na VM, cópia recuperável de base e PDFs e ensaio em staging. A integração em main pode acionar deploy automático. Para recuar, suspender confirmações e agendamento, repor a versão anterior e preservar os originais. A reversão de código não anula pagamentos. Rever os lotes por ID e evitar executar reparações fiscais antigas contra recibos importados.
 
 ## Continuação
 
@@ -55,3 +55,7 @@ Sem migrations ou novas dependências. Exigir CI, verificação do extrator na V
 3. Guardar versões imutáveis das sugestões antes da decisão e comparar com um conjunto rotulado. Medir cobertura e falsos positivos antes de experimentar modelos externos. Não transmitir dados pessoais.
 4. A [referência Wintouch Cloud](https://gateway.wintouchcloud.com/swagger/index.html?urls.primaryName=Identity+API+-+v1) confirma REST. O esquema Identity anuncia Bearer e ApiKey. Não confirma acesso fiscal do BSCN. Verificar licença, custo, autenticação por entidade, clientes, consulta e emissão, PDF, séries, anulações e notas de crédito com o fornecedor. Não usar rotas presumidas.
 5. Prosseguir com o motor comum de tarefas, auditoria, permissões e caixa de decisões. Permanecem pendentes correio, documentação, contabilidade, tesouraria, inventário, gestão institucional, desporto, comunicação e relatórios.
+
+## Correção das dependências na PR 412
+
+A primeira execução da CI parou perante 57 avisos Composer em 11 pacotes. A atualização foi resolvida para PHP 8.3, incluindo Laravel 13.46.0. A auditoria Composer voltou a zero. A auditoria npm também voltou a zero após atualizar package-lock.json sem forçar versões principais das dependências diretas. Mantêm-se os critérios de segurança existentes. Repetidos os testes financeiros em SQLite e os dois grupos PostgreSQL com as novas versões. Validar sempre a CI do último commit. O deploy é automático em main após os controlos configurados.
