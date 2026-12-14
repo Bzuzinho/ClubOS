@@ -75,6 +75,10 @@ export function ReceiptImportsTab({ canEdit }: ReceiptImportsTabProps) {
   const [statementPickerItemId, setStatementPickerItemId] = useState<string | null>(null);
   const [statementRows, setStatementRows] = useState<ExtratoBancario[]>([]);
   const [statementSearch, setStatementSearch] = useState('');
+  const [statementPage, setStatementPage] = useState(1);
+  const [statementTotal, setStatementTotal] = useState(0);
+  const [statementExact, setStatementExact] = useState(false);
+  const [statementError, setStatementError] = useState(false);
   const [statementLoading, setStatementLoading] = useState(false);
   const [zipFile, setZipFile] = useState<File | null>(null);
   const [usePendingDirectory, setUsePendingDirectory] = useState(false);
@@ -110,10 +114,23 @@ export function ReceiptImportsTab({ canEdit }: ReceiptImportsTabProps) {
     () => batches.find((batch) => batch.id === selectedBatchId) ?? batches[0] ?? null,
     [batches, selectedBatchId],
   );
-  const selectedItems = useMemo(
-    () => selectedBatch?.items.filter((item) => selectedIds.includes(item.id)) ?? [],
-    [selectedBatch, selectedIds],
-  );
+  const [receiptFilter, setReceiptFilter] = useState('all');
+  const [receiptSearch, setReceiptSearch] = useState('');
+  const visibleReceipts = useMemo(() => {
+    const term = receiptSearch.trim().toLocaleLowerCase('pt-PT');
+    return (selectedBatch?.items ?? []).filter(item => {
+      const closed = ['duplicate', 'imported', 'failed'].includes(item.status);
+      if (receiptFilter === 'review' && (closed || item.is_ready)) return false;
+      if (receiptFilter === 'ready' && (closed || !item.is_ready)) return false;
+      if (receiptFilter === 'bank' && (closed || item.link_paid || item.bank_statement_id)) return false;
+      if (['duplicate','imported','failed'].includes(receiptFilter) && item.status !== receiptFilter) return false;
+      return !term || [item.file_name, item.numero_recibo, item.extracted_period_label, item.extracted_name,
+        item.extracted_nif, item.user?.nome_completo, item.recibo_emitido_em, item.bank_statement?.descricao]
+        .some(value => value?.toLocaleLowerCase('pt-PT').includes(term));
+    });
+  }, [selectedBatch, receiptFilter, receiptSearch]);
+  const selectedItems = visibleReceipts.filter(item => selectedIds.includes(item.id));
+  const selectedTotal = selectedItems.reduce((sum,item) => sum + Math.round(Number(item.valor || 0) * 100), 0) / 100;
 
   useEffect(() => {
     setPaidOptions([]);
@@ -170,15 +187,22 @@ export function ReceiptImportsTab({ canEdit }: ReceiptImportsTabProps) {
 
   useEffect(() => {
     setSelectedIds([]);
+    setReceiptFilter('all');
+    setReceiptSearch('');
   }, [selectedBatchId]);
 
+  const statementItem = selectedBatch?.items.find(item => item.id === statementPickerItemId);
   useEffect(() => {
-    if (!statementPickerOpen || !statementPickerItemId) {
-      return;
-    }
+    if (!statementPickerOpen || !statementItem || !Number(statementItem.valor)) return;
+    const controller = new AbortController();
+    setStatementLoading(true);
+    setStatementRows([]);
+    setStatementTotal(0);
+    setStatementError(false);
+    const timer = window.setTimeout(() => void loadStatements(statementSearch, controller.signal), 250);
+    return () => { window.clearTimeout(timer); controller.abort(); };
+  }, [statementPickerOpen, statementPickerItemId, statementSearch, statementPage, statementExact, statementItem?.valor, statementItem?.recibo_emitido_em]);
 
-    void loadStatements(statementSearch);
-  }, [statementPickerOpen, statementPickerItemId, statementSearch]);
 
   const loadBatches = async (batchId?: string, includeOptions = false) => {
     setLoading(true);
@@ -221,13 +245,16 @@ export function ReceiptImportsTab({ canEdit }: ReceiptImportsTabProps) {
     }
   };
 
-  const loadStatements = async (search: string) => {
+  const loadStatements = async (search: string, signal: AbortSignal) => {
     const currentItem = selectedBatch?.items.find((item) => item.id === statementPickerItemId);
     setStatementLoading(true);
 
     try {
       const url = new URL(route('financeiro.bank-statements.unreconciled'), window.location.origin);
       url.searchParams.set('per_page', '25');
+      url.searchParams.set('page', String(statementPage));
+      if (statementExact) url.searchParams.set('exact_available', '1');
+      if (currentItem?.recibo_emitido_em) url.searchParams.set('receipt_date', currentItem.recibo_emitido_em.slice(0, 10));
       if (search.trim() !== '') {
         url.searchParams.set('search', search.trim());
       }
@@ -236,7 +263,7 @@ export function ReceiptImportsTab({ canEdit }: ReceiptImportsTabProps) {
       }
 
       const response = await fetch(url.toString(), {
-        method: 'GET',
+        method: 'GET', signal,
         headers: buildJsonHeaders(),
         credentials: 'same-origin',
       });
@@ -246,11 +273,15 @@ export function ReceiptImportsTab({ canEdit }: ReceiptImportsTabProps) {
       }
 
       const payload = await response.json();
+      if (signal.aborted) return;
+      setStatementTotal(Number(payload.total || 0));
       setStatementRows(Array.isArray(payload?.data) ? payload.data : []);
     } catch (error) {
+      if (signal.aborted) return;
+      setStatementError(true);
       toast.error(error instanceof Error ? error.message : 'Erro ao carregar movimentos bancarios.');
     } finally {
-      setStatementLoading(false);
+      if (!signal.aborted) setStatementLoading(false);
     }
   };
 
@@ -373,7 +404,7 @@ export function ReceiptImportsTab({ canEdit }: ReceiptImportsTabProps) {
         },
         credentials: 'same-origin',
         body: JSON.stringify({
-          item_ids: selectedIds, link_ids: linkIds,
+          item_ids: selectedItems.map(item => item.id), link_ids: linkIds,
           reviews: Object.fromEntries(selectedItems.map(item => [item.id, item.review_hash])),
         }),
       });
@@ -495,6 +526,18 @@ export function ReceiptImportsTab({ canEdit }: ReceiptImportsTabProps) {
             </div>
           </div>
 
+          <div className="flex flex-wrap items-center gap-2 text-sm">
+            <Input className="w-full md:w-72" aria-label="Pesquisar recibos" placeholder="Recibo, nome, NIF ou período" value={receiptSearch}
+              onChange={e=>{setReceiptSearch(e.target.value); setSelectedIds([]);}}/>
+            <select className="rounded-md border bg-background p-2" aria-label="Filtrar recibos" value={receiptFilter}
+              onChange={e=>{setReceiptFilter(e.target.value); setSelectedIds([]);}}>
+              <option value="all">Todos</option><option value="review">Por rever</option>
+              <option value="bank">Sem movimento bancário</option><option value="ready">Prontos</option>
+              <option value="duplicate">Duplicados</option><option value="failed">Com erro</option>
+              <option value="imported">Importados</option>
+            </select>
+            <span role="status">{visibleReceipts.length} de {selectedBatch.items.length} · Selecionados {selectedItems.length} · {formatCurrency(selectedTotal)}</span>
+          </div>
           <Table responsive>
             <TableHeader>
               <TableRow>
@@ -510,7 +553,7 @@ export function ReceiptImportsTab({ canEdit }: ReceiptImportsTabProps) {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {selectedBatch.items.map((item) => (
+              {visibleReceipts.map((item) => (
                 <TableRow key={item.id}>
                   <TableCell label="Sel.">
                     <Checkbox
@@ -526,6 +569,7 @@ export function ReceiptImportsTab({ canEdit }: ReceiptImportsTabProps) {
                   <TableCell label="Recibo">
                     <div>{item.numero_recibo || '-'}</div>
                     <div className="text-xs text-muted-foreground">{item.recibo_emitido_em || '-'}</div>
+                    {item.extracted_period_label && <div className="text-xs">Período · {item.extracted_period_label}</div>}
                   </TableCell>
                   <TableCell label="Extraído">
                     <div>{item.extracted_name || '-'}</div>
@@ -572,10 +616,13 @@ export function ReceiptImportsTab({ canEdit }: ReceiptImportsTabProps) {
                         size="sm"
                         variant="outline"
                         onClick={() => {
+                          setStatementPage(1);
+                          setStatementExact(false);
+                          setStatementSearch('');
                           setStatementPickerItemId(item.id);
                           setStatementPickerOpen(true);
                         }}
-                        disabled={!canEdit || item.link_paid || ['imported', 'duplicate', 'failed'].includes(item.status)}
+                        disabled={!canEdit || !(Number(item.valor) > 0) || item.link_paid || ['imported', 'duplicate', 'failed'].includes(item.status)}
                       >
                         Banco
                       </Button>
@@ -712,13 +759,14 @@ export function ReceiptImportsTab({ canEdit }: ReceiptImportsTabProps) {
       </Dialog>
 
       <Dialog open={statementPickerOpen} onOpenChange={setStatementPickerOpen}>
-        <DialogContent className="max-w-4xl">
+        <DialogContent className="max-h-[90dvh] max-w-4xl overflow-y-auto">
           <DialogHeader>
             <DialogTitle>Escolher movimento bancário</DialogTitle>
-            <DialogDescription>Pesquise por descrição, referência ou conta. São apresentados os recebimentos com saldo suficiente para o recibo.</DialogDescription>
+            <DialogDescription>Recibo {statementItem?.numero_recibo} · {formatCurrency(statementItem?.valor)} · {statementItem?.recibo_emitido_em || 'Sem data'}. Primeiro aparecem os saldos exatos, depois os superiores. Dentro de cada grupo, a data mais próxima surge primeiro quando há data de emissão. Confirme o ordenante.</DialogDescription>
           </DialogHeader>
           <div className="space-y-3">
-            <Input placeholder="Filtrar descrição, referência ou conta" value={statementSearch} onChange={(event) => setStatementSearch(event.target.value)} />
+            <Input placeholder="Filtrar descrição, referência ou conta" value={statementSearch} onChange={(event) => { setStatementPage(1); setStatementSearch(event.target.value); }} />
+            <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={statementExact} onChange={e=>{setStatementPage(1); setStatementExact(e.target.checked);}}/>Só saldo pendente igual ao recibo</label>
             <Table responsive>
               <TableHeader>
                 <TableRow>
@@ -736,11 +784,13 @@ export function ReceiptImportsTab({ canEdit }: ReceiptImportsTabProps) {
                     <TableCell label="Data">{statement.data_movimento}</TableCell>
                     <TableCell label="Descrição">
                       <div>{statement.descricao}</div>
-                      <div className="text-xs text-muted-foreground">{statement.conta || '-'}</div>
+                      <div className="text-xs text-muted-foreground">{statement.conta || '-'} · {statement.referencia || 'Sem referência'}</div>
                     </TableCell>
                     <TableCell label="Valor">{formatCurrency(statement.valor)}</TableCell>
                     <TableCell label="Já alocado">{formatCurrency(statement.valor_conciliado)}</TableCell>
-                    <TableCell label="Pendente">{formatCurrency(statement.valor_por_conciliar)}</TableCell>
+                    <TableCell label="Pendente">{formatCurrency(statement.valor_por_conciliar)}
+                      {Number(statement.valor_por_conciliar) === Number(statementItem?.valor) && <div className="text-xs font-medium">Saldo exato</div>}
+                    </TableCell>
                     <TableCell label="Ação" className="text-right">
                       <Button type="button" size="sm" variant="outline" onClick={() => void selectStatement(statement.id)} disabled={statementLoading || !canEdit}>
                         Selecionar
@@ -750,7 +800,14 @@ export function ReceiptImportsTab({ canEdit }: ReceiptImportsTabProps) {
                 ))}
               </TableBody>
             </Table>
-            {statementLoading ? <div className="text-sm text-muted-foreground">A carregar movimentos...</div> : null}
+            <div className="flex flex-wrap items-center justify-between gap-2 text-sm" role="status">
+              {statementLoading ? 'A carregar movimentos…' : statementError ? 'Falha ao consultar o banco.' : statementTotal === 0 ? 'Nenhum recebimento disponível para estes critérios.' :
+                <>{statementTotal} movimentos · Página {statementPage} de {Math.ceil(statementTotal / 25)}</>}
+              <div className="flex gap-2">
+                <Button type="button" variant="outline" disabled={statementLoading || statementPage <= 1} onClick={()=>setStatementPage(p=>p-1)}>Anterior</Button>
+                <Button type="button" variant="outline" disabled={statementLoading || statementPage*25 >= statementTotal} onClick={()=>setStatementPage(p=>p+1)}>Seguinte</Button>
+              </div>
+            </div>
           </div>
         </DialogContent>
       </Dialog>

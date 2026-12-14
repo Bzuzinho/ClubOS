@@ -223,9 +223,9 @@ class ReceiptImportService
 
     private function extractReceiptData(string $text, string $fileName): array
     {
-        $receiptNumber = $this->match('/recibo\s*(?:n\.?|n[oº]?|numero)?\s*[:#-]?\s*([A-Z0-9\/-]+)/iu', $text)
+        $receiptNumber = $this->match('/recibo\s*(?:n[uú]mero|n\.?[oº°]?)?\s*[:#-]?\s*([A-Z0-9\/-]+)/iu', $text)
             ?? $this->match('/([A-Z]{1,4}[-\/]\d{3,})/', $fileName);
-        $issuedAt = $this->parseDate($this->match('/(\d{2}[\/\.-]\d{2}[\/\.-]\d{4})/', $text));
+        $issuedAt = $this->parseDate($this->match('/(\d{2}[\/\.-]\d{2}[\/\.-]\d{4}|20\d{2}-\d{2}-\d{2})/', $text));
         $amount = $this->parseAmount($text);
         $periodLabel = $this->extractPeriodLabel($text);
         $periodStart = $this->parsePeriodStart($periodLabel, $issuedAt);
@@ -246,24 +246,28 @@ class ReceiptImportService
 
     private function extractPeriodLabel(string $text): ?string
     {
-        if (preg_match('/\b(20\d{2}[\/-](0[1-9]|1[0-2]))\b/', $text, $matches)) {
-            return $matches[1];
+        $months = ['janeiro', 'fevereiro', 'marco', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
+        $normalized = Str::lower(Str::ascii($text));
+        preg_match_all('/\b('.implode('|', $months).')\h+(?:de\h+)?(20\d{2})\b/', $normalized, $named, PREG_SET_ORDER);
+        $periods = [];
+        foreach ($named as $match) {
+            $periods[] = sprintf('%s-%02d', $match[2], array_search($match[1], $months, true) + 1);
+        }
+        preg_match_all('/(?<![\d\/.-])\b(20\d{2})[\/-](0[1-9]|1[0-2])\b(?![\/.-]\d)/', $text, $numeric, PREG_SET_ORDER);
+        foreach ($numeric as $match) {
+            $periods[] = $match[1].'-'.$match[2];
         }
 
-        if (preg_match('/\b(janeiro|fevereiro|marco|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro)\s+de\s+(20\d{2})\b/iu', Str::lower(Str::ascii($text)), $matches)) {
-            return $matches[1].' '.$matches[2];
-        }
-
-        return null;
+        return count(array_unique($periods)) > 1 ? 'Vários períodos' : ($periods[0] ?? null);
     }
 
     private function parsePeriodStart(?string $label, ?Carbon $fallback): ?Carbon
     {
-        if ($label && preg_match('/(20\d{2})[\/-](0[1-9]|1[0-2])/', $label, $matches)) {
-            return Carbon::createFromDate((int) $matches[1], (int) $matches[2], 1);
+        if ($label === null) {
+            return $fallback?->copy()->startOfMonth();
         }
 
-        return $fallback?->copy()->startOfMonth();
+        return $label === 'Vários períodos' ? null : Carbon::createFromFormat('!Y-m', $label);
     }
 
     private function parseAmount(string $text): ?float
@@ -292,9 +296,12 @@ class ReceiptImportService
             return null;
         }
 
-        foreach (['d/m/Y', 'd-m-Y', 'd.m.Y'] as $format) {
+        foreach (['d/m/Y', 'd-m-Y', 'd.m.Y', 'Y-m-d'] as $format) {
             try {
-                return Carbon::createFromFormat($format, $value);
+                $date = Carbon::createFromFormat('!'.$format, $value);
+                if ($date && $date->format($format) === $value) {
+                    return $date;
+                }
             } catch (Throwable) {
             }
         }

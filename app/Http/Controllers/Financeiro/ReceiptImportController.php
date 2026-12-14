@@ -52,7 +52,7 @@ class ReceiptImportController extends Controller
                 'committer:id,nome_completo,name',
                 'items.user:id,nome_completo,numero_socio,nif',
                 'items.invoice:id,user_id,mes,tipo,valor_total,valor_em_aberto,estado_pagamento,numero_recibo',
-                'items.bankStatement:id,data_movimento,descricao,valor,valor_conciliado,valor_por_conciliar,conciliacao_status,conta',
+                'items.bankStatement:id,data_movimento,descricao,valor,conciliado,valor_conciliado,valor_por_conciliar,conciliacao_status,conta',
             ])
             ->when(!empty($data['status']), fn ($query) => $query->where('status', $data['status']))
             ->orderByDesc('created_at');
@@ -262,7 +262,8 @@ class ReceiptImportController extends Controller
     private function serializeItem(ReceiptImportItem $item): array
     {
         $linkPaid = $item->metadata['link_paid'] ?? false;
-        $ready = (float) $item->valor > 0 && $item->user_id && $item->invoice_id && ($linkPaid ? $item->recibo_emitido_em : $item->bank_statement_id) && $item->numero_recibo
+        $available = $item->bankStatement?->availableForReceipt() ?? 0.0;
+        $ready = (float) $item->valor > 0 && $item->user_id && $item->invoice_id && ($linkPaid ? $item->recibo_emitido_em : $available >= (float) $item->valor) && $item->numero_recibo
             && !in_array($item->status, [ReceiptImportItem::STATUS_DUPLICATE, ReceiptImportItem::STATUS_FAILED, ReceiptImportItem::STATUS_IMPORTED], true);
 
         return [
@@ -317,7 +318,7 @@ class ReceiptImportController extends Controller
                 'valor' => (float) $item->bankStatement->valor,
                 'conta' => $item->bankStatement->conta,
                 'valor_conciliado' => (float) ($item->bankStatement->valor_conciliado ?? 0),
-                'valor_por_conciliar' => (float) ($item->bankStatement->valor_por_conciliar ?? abs((float) $item->bankStatement->valor)),
+                'valor_por_conciliar' => $available,
                 'conciliacao_status' => $item->bankStatement->conciliacao_status,
             ] : null,
         ];

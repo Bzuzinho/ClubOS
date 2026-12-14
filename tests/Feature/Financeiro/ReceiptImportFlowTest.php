@@ -559,6 +559,51 @@ class ReceiptImportFlowTest extends TestCase
         })->all();
     }
 
+    public function test_receipt_search_ranks_available_balance_then_date_and_paginates(): void
+    {
+        $this->actingAs(User::factory()->admin()->create());
+        $near = $this->createBankStatement(60, 'Partial');
+        $near->update(['valor_conciliado' => 30, 'valor_por_conciliar' => 30, 'conciliacao_status' => 'partial']);
+        $far = $this->createBankStatement(30, 'Exact');
+        $far->update(['data_movimento' => '2026-07-07']);
+        $this->createBankStatement(45, 'Larger');
+        $this->createBankStatement(31, 'Closed')->update(['conciliado' => true]);
+        $this->createBankStatement(32, 'Closed status')->update(['conciliacao_status' => 'reconciled']);
+        $stale = $this->createBankStatement(50, 'Inconsistent');
+        $stale->update(['valor_conciliado' => 45, 'valor_por_conciliar' => 50]);
+        $this->assertSame(5.0, $stale->availableForReceipt());
+        $this->createBankStatement(-50, 'Debit');
+        $params = ['minimum_available' => 30, 'receipt_date' => '2026-05-06', 'per_page' => 1];
+        $url = fn (array $extra) => route('financeiro.bank-statements.unreconciled', $extra + $params);
+        $this->getJson($url([]))->assertOk()->assertJsonPath('total', 3)->assertJsonPath('data.0.id', $near->id);
+        $this->getJson($url(['page' => 2, 'exact_available' => 1]))->assertOk()->assertJsonPath('total', 2)->assertJsonPath('data.0.id', $far->id);
+        $this->getJson(route('financeiro.bank-statements.period', ['date_from' => '2026-07-01', 'date_to' => '2026-07-07']))
+            ->assertOk()->assertJsonCount(1)->assertJsonPath('0.id', $far->id)->assertJsonPath('0.conta', 'PT50-0001');
+        $this->getJson(route('financeiro.bank-statements.period', ['date_from' => '2026-07-07', 'date_to' => '2026-07-01']))->assertUnprocessable();
+        $this->assertDatabaseCount('payments', 0);
+    }
+
+    public function test_portuguese_period_overrides_issue_month_and_invalid_dates_are_not_rolled_forward(): void
+    {
+        $actor = User::factory()->admin()->create();
+        $this->bindExtractor([
+            'sept.pdf' => "Recibo N.º RC-1001\nData 2026-10-04\nMensalidade setembro de 2026\n30,00 EUR",
+            'multi.pdf' => "Recibo N RC-1002\nData 31/02/2026\nMarço 2026 e abril de 2026\n60,00 EUR",
+        ]);
+        $batch = app(ReceiptImportService::class)->createBatchFromPayloads([
+            ['name' => 'sept.pdf', 'contents' => 'FIRST'],
+            ['name' => 'multi.pdf', 'contents' => 'SECOND'],
+        ], $actor);
+        $first = $batch->items->firstWhere('file_name', 'sept.pdf');
+        $this->assertSame('RC-1001', $first->numero_recibo);
+        $this->assertSame('2026-10-04', $first->recibo_emitido_em->toDateString());
+        $this->assertSame('2026-09-01', $first->extracted_period_start->toDateString());
+        $second = $batch->items->firstWhere('file_name', 'multi.pdf');
+        $this->assertNull($second->recibo_emitido_em);
+        $this->assertNull($second->extracted_period_start);
+        $this->assertSame('Vários períodos', $second->extracted_period_label);
+    }
+
     private function createBankStatement(float $amount, string $description): BankStatement
     {
         return BankStatement::query()->create([

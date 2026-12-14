@@ -39,7 +39,7 @@ interface BancoTabProps {
 // financeiro.payments.allocate, which are now available on the backend.
 
 export function BancoTab({
-  extratos,
+  extratos: recentStatements,
   setExtratos,
   lancamentos,
   setLancamentos,
@@ -98,6 +98,41 @@ export function BancoTab({
 
     return url.toString();
   };
+  const [fromDate, setFromDate] = useState('');
+  const [toDate, setToDate] = useState('');
+  const [period, setPeriod] = useState<{date_from:string; date_to:string} | null>(null);
+  const [history, setHistory] = useState<ExtratoBancario[]>([]);
+  const [historyError, setHistoryError] = useState('');
+  const [loadingPeriod, setLoadingPeriod] = useState(false);
+  const [direction, setDirection] = useState('all');
+  const [account, setAccount] = useState('');
+  const extratos = period ? history : recentStatements;
+  const accounts = useMemo(() => Array.from(new Set((extratos || []).map(e => e.conta).filter((c): c is string => !!c))).sort(), [extratos]);
+
+  useEffect(() => {
+    if (!period) return;
+    const controller = new AbortController();
+    setLoadingPeriod(true);
+    setHistoryError('');
+    setHistory([]);
+    fetch(buildRouteUrl('financeiro.bank-statements.period', undefined, period), {
+      headers: buildJsonHeaders(), signal: controller.signal, credentials: 'same-origin',
+    }).then(async response => {
+      const data = await response.json();
+      if (controller.signal.aborted) return;
+      if (!response.ok || !Array.isArray(data)) {
+        setHistoryError(data?.errors?.date_to?.[0] || 'Não foi possível consultar este período.');
+        return;
+      }
+      setHistory(data);
+    }).catch(() => {
+      if (!controller.signal.aborted) setHistoryError('Erro ao consultar o extrato. Tente novamente.');
+    }).finally(() => {
+      if (!controller.signal.aborted) setLoadingPeriod(false);
+    });
+    return () => controller.abort();
+  }, [period, recentStatements]);
+
   const toNumber = (value: unknown, fallback = 0): number => {
     if (typeof value === 'number' && !Number.isNaN(value)) return value;
     if (typeof value === 'string' && value.trim() !== '') {
@@ -129,12 +164,12 @@ export function BancoTab({
   };
   const getStatementRemainingAmount = (extrato: ExtratoBancario) => {
     if (extrato.valor_por_conciliar !== null && extrato.valor_por_conciliar !== undefined) {
-      return Math.abs(toNumber(extrato.valor_por_conciliar, 0));
+      return Math.max(0, toNumber(extrato.valor_por_conciliar, 0));
     }
 
     return getStatementStatus(extrato) === 'reconciled'
       ? 0
-      : Math.abs(toNumber(extrato.valor, 0));
+      : Math.max(0, Math.abs(toNumber(extrato.valor, 0)) - getStatementReconciledAmount(extrato));
   };
   const isStatementFullyReconciled = (extrato: ExtratoBancario) => {
     return getStatementStatus(extrato) === 'reconciled'
@@ -446,7 +481,11 @@ export function BancoTab({
     return (extratos || []).filter((extrato) => {
       const status = getStatementStatus(extrato);
 
+      if (account && extrato.conta !== account) return false;
+      if (direction === 'in' && toNumber(extrato.valor) <= 0) return false;
+      if (direction === 'out' && toNumber(extrato.valor) >= 0) return false;
       const filterMatch = (() => {
+        if (conciliadoFilter === 'pendentes') return !isStatementFullyReconciled(extrato);
         if (conciliadoFilter === 'all') return true;
         if (conciliadoFilter === 'conciliado') return status === 'reconciled';
         if (conciliadoFilter === 'nao-conciliado') return status === 'unreconciled';
@@ -475,7 +514,7 @@ export function BancoTab({
 
       return haystack.includes(normalizedSearch);
     });
-  }, [extratos, conciliadoFilter, extratoSearchTerm]);
+  }, [extratos, conciliadoFilter, extratoSearchTerm, account, direction, centrosCusto]);
 
   const extratosTabela = useMemo(() => {
     const sortedAsc = [...filteredExtratos].sort((a, b) => {
@@ -1458,17 +1497,17 @@ export function BancoTab({
     return cc ? cc.nome : '-';
   }
 
-  const totalConciliado = useMemo(() => {
-    return (extratos || []).reduce((sum, extrato) => sum + getStatementReconciledAmount(extrato), 0);
-  }, [extratos]);
-
-  const totalNaoConciliado = useMemo(() => {
-    return (extratos || []).reduce((sum, extrato) => sum + getStatementRemainingAmount(extrato), 0);
-  }, [extratos]);
-
-  const saldoConta = useMemo(() => {
-    return (extratos || []).reduce((sum, e) => sum + toNumber(e.valor), 0);
-  }, [extratos]);
+  const totals = useMemo(() => filteredExtratos.reduce((sum, item) => {
+    const value = Math.round(toNumber(item.valor) * 100);
+    sum.incoming += Math.max(value, 0);
+    sum.outgoing += Math.max(-value, 0);
+    sum.reconciled += Math.round(getStatementReconciledAmount(item) * 100);
+    sum.remaining += Math.round(getStatementRemainingAmount(item) * 100);
+    return sum;
+  }, {incoming: 0, outgoing: 0, reconciled: 0, remaining: 0}), [filteredExtratos]);
+  const totalConciliado = totals.reconciled / 100;
+  const totalNaoConciliado = totals.remaining / 100;
+  const saldoConta = (totals.incoming - totals.outgoing) / 100;
 
   const handleFileSelect = (event: ChangeEvent<HTMLInputElement>) => {
     clearBankStatementImportFeedback();
@@ -1850,6 +1889,35 @@ export function BancoTab({
 
   return (
     <div className="space-y-6">
+      <Card className="space-y-2 p-3 text-sm">
+        <form className="flex flex-wrap items-end gap-2" onSubmit={e=>{
+          e.preventDefault();
+          setHistory([]);
+          setAccount('');
+          setPeriod({date_from:fromDate,date_to:toDate});
+        }}>
+          <label>De<Input type="date" required value={fromDate} max={toDate || undefined} onChange={e=>setFromDate(e.target.value)}/></label>
+          <label>Até<Input type="date" required min={fromDate || undefined} value={toDate} onChange={e=>setToDate(e.target.value)}/></label>
+          <Button type="submit" disabled={loadingPeriod}>Consultar período</Button>
+          <Button type="button" variant="outline" onClick={()=>{
+            setPeriod(null); setLoadingPeriod(false); setHistoryError(''); setAccount(''); setDirection('all');
+            setFromDate(''); setToDate(''); setExtratoSearchTerm(''); setConciliadoFilter('all');
+          }}>Limpar filtros</Button>
+        </form>
+        <div className="flex flex-wrap items-center gap-2">
+          <select aria-label="Conta bancária" className="max-w-full rounded-md border bg-background p-2" value={account} onChange={e=>setAccount(e.target.value)}>
+            <option value="">Todas as contas</option>
+            {accounts.map(c=><option key={c} value={c}>{c}</option>)}
+          </select>
+          <select aria-label="Sentido do movimento" className="rounded-md border bg-background p-2" value={direction} onChange={e=>setDirection(e.target.value)}>
+            <option value="all">Entradas e saídas</option><option value="in">Entradas</option><option value="out">Saídas</option>
+          </select>
+          <span role="status">{loadingPeriod ? 'A consultar…' : historyError || (period ?
+            period.date_from.split('-').reverse().join('/')+' a '+period.date_to.split('-').reverse().join('/') :
+            'Até 1 000 movimentos mais recentes') }</span>
+        </div>
+        {!historyError && !loadingPeriod && <p>Seleção atual · Entradas {(totals.incoming/100).toFixed(2)} € · Saídas {(totals.outgoing/100).toFixed(2)} €</p>}
+      </Card>
       <Card className="flex flex-col gap-3 p-3 md:flex-row md:flex-wrap md:items-center md:justify-between">
         <div className="flex w-full flex-col gap-2 md:w-auto md:flex-row md:flex-wrap md:items-center">
           <Input
@@ -1865,7 +1933,8 @@ export function BancoTab({
             <SelectContent>
               <SelectItem value="all">Todos</SelectItem>
               <SelectItem value="conciliado">Conciliados</SelectItem>
-              <SelectItem value="nao-conciliado">Nao Conciliados</SelectItem>
+              <SelectItem value="pendentes">Por conciliar, incluindo parciais</SelectItem>
+              <SelectItem value="nao-conciliado">Não conciliados</SelectItem>
               <SelectItem value="parcial">Parciais</SelectItem>
             </SelectContent>
           </Select>
@@ -2175,8 +2244,8 @@ export function BancoTab({
         <Card className="p-2">
           <div className="flex items-start justify-between">
             <div>
-              <p className="text-[10px] md:text-xs text-muted-foreground font-medium">Total Movimentos</p>
-              <p className="text-lg md:text-xl font-bold mt-1">{(extratos || []).length}</p>
+              <p className="text-[10px] md:text-xs text-muted-foreground font-medium">Movimentos filtrados</p>
+              <p className="text-lg md:text-xl font-bold mt-1">{filteredExtratos.length}</p>
             </div>
             <div className="p-1 rounded-lg bg-blue-50">
               <Bank className="text-blue-600" size={16} weight="bold" />
@@ -2211,7 +2280,7 @@ export function BancoTab({
         <Card className="p-2">
           <div className="flex items-start justify-between">
             <div>
-              <p className="text-[10px] md:text-xs text-muted-foreground font-medium">Saldo da Conta</p>
+              <p className="text-[10px] md:text-xs text-muted-foreground font-medium">Variação da seleção</p>
               <p className={`text-lg md:text-xl font-bold mt-1 ${saldoConta >= 0 ? 'text-blue-600' : 'text-red-600'}`}>
                 €{toNumber(saldoConta).toFixed(2)}
               </p>

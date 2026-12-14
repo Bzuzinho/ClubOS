@@ -72,6 +72,9 @@ Route::prefix('financeiro')->name('financeiro.')->middleware('module.access:fina
     Route::get('movements/open', [FinanceiroController::class, 'openMovements'])
         ->middleware('permission.access:financeiro.dashboard,view')
         ->name('movements.open');
+    Route::get('bank-statements/period', [FinanceiroController::class, 'statementPeriod'])
+        ->middleware('permission.access:financeiro.dashboard,view')
+        ->name('bank-statements.period');
     Route::get('bank-statements/unreconciled', [FinanceiroController::class, 'unreconciledBankStatements'])
         ->middleware('permission.access:financeiro.dashboard,view')
         ->name('bank-statements.unreconciled');
