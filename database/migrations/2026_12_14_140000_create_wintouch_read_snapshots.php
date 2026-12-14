@@ -14,6 +14,7 @@ return new class extends Migration
             $table->string('resource', 32);
             $table->string('started_by');
             $table->unsignedInteger('offset_rows')->default(0);
+            $table->string('page_hash', 64)->nullable();
             $table->unsignedInteger('stored')->default(0);
             $table->timestamp('completed_at')->nullable();
             $table->timestamps();

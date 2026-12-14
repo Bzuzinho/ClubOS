@@ -61,7 +61,9 @@ final class WintouchSync
             $records[] = ['run_id' => $id, 'remote_id' => $key, 'encrypted_data' => Crypt::encryptString(json_encode($data, JSON_THROW_ON_ERROR))];
         }
 
-        return DB::transaction(function () use ($setting, $scope, $runs, $runId, $id, $actor, $offset, $page, $records) {
+        $pageHash = hash('sha256', implode(',', array_keys($seen)));
+
+        return DB::transaction(function () use ($pageHash, $setting, $scope, $runs, $runId, $id, $actor, $offset, $page, $records) {
             $current = DB::table('wintouch_settings')->lockForUpdate()->find(1);
             abort_unless($current?->encrypted_key === $setting->encrypted_key, 409);
             if (! $runId) {
@@ -72,6 +74,7 @@ final class WintouchSync
             }
             $run = (clone $runs)->whereNull('completed_at')->where('offset_rows', $offset)->find($id);
             abort_unless($run, 409);
+            abort_if($run->page_hash === $pageHash, 502, 'A Wintouch repetiu a página anterior.');
             if ($records) {
                 abort_if(DB::table('wintouch_sync_rows')->where('run_id', $id)
                     ->whereIn('remote_id', array_column($records, 'remote_id'))->exists(), 502, 'A Wintouch repetiu registos entre páginas.');
@@ -84,7 +87,7 @@ final class WintouchSync
                 (clone $runs)->whereNotNull('completed_at')->delete();
             }
             (clone $runs)->where('id', $id)->update([
-                'offset_rows' => $next, 'stored' => $stored, 'updated_at' => now(), 'completed_at' => $done ? now() : null,
+                'offset_rows' => $next, 'page_hash' => $pageHash, 'stored' => $stored, 'updated_at' => now(), 'completed_at' => $done ? now() : null,
             ]);
 
             return ['run' => $id, 'offset' => $next, 'stored' => $stored, 'done' => $done, 'completed_at' => $done ? now()->toDateTimeString() : null];
