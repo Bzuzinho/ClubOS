@@ -64,6 +64,9 @@ Route::middleware('module.access:configuracoes')->group(function () {
     Route::put('/configuracoes/tipos-evento/{eventType}', [ConfiguracoesController::class, 'updateEventType'])->name('configuracoes.tipos-evento.update');
     Route::delete('/configuracoes/tipos-evento/{eventType}', [ConfiguracoesController::class, 'destroyEventType'])->name('configuracoes.tipos-evento.destroy');
 
+    Route::post('/configuracoes/clube/wintouch/sync', \App\Http\Controllers\WintouchSyncController::class)
+        ->middleware('throttle:120,1,wintouch-sync')->name('configuracoes.wintouch.sync');
+
     Route::put('/configuracoes/clube/wintouch', \App\Http\Controllers\WintouchSettingsController::class)
         ->middleware('throttle:6,1')->name('configuracoes.wintouch.update');
 

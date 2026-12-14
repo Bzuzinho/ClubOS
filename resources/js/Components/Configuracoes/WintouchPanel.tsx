@@ -1,3 +1,4 @@
+import { WintouchSyncPanel, type SyncSummary } from './WintouchSyncPanel';
 import { useState, type FormEvent } from 'react';
 import axios from 'axios';
 import { Button } from '@/Components/ui/button';
@@ -5,7 +6,7 @@ import { Input } from '@/Components/ui/input';
 import { Label } from '@/Components/ui/label';
 import { Card, CardContent, CardHeader, CardTitle } from '@/Components/ui/card';
 
-export type WintouchStatus = { active: boolean; code: string; version: string };
+export type WintouchStatus = { active: boolean; code: string; version: string; sync?: SyncSummary | null };
 
 export function WintouchPanel({ status, setStatus }: { status: WintouchStatus; setStatus: (value: WintouchStatus) => void }) {
     const [busy, setBusy] = useState(false);
@@ -60,6 +61,7 @@ export function WintouchPanel({ status, setStatus }: { status: WintouchStatus; s
                 </div>
                 <p role="status" className="text-sm">{notice}</p>
             </form>
+            {status.active && status.sync && <WintouchSyncPanel key={status.code} summary={status.sync} busy={busy} onChange={sync => setStatus({ ...status, sync })} />}
         </CardContent>
     </Card>;
 }

@@ -52,7 +52,7 @@ Depois do probe, o mesmo workflow tem de concluir:
 4. instalação/confirmação dos crons;
 5. health check DR estrito.
 
-Só depois deste ciclo totalmente verde deve ser revogado o token antigo `Admin Read & Write / All buckets`.
+Só depois de concluir todas estas verificações com sucesso se deve revogar o token antigo `Admin Read & Write / All buckets`.
 
 ## 3. Bucket Lock
 
