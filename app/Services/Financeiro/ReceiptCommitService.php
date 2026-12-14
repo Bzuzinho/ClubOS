@@ -113,8 +113,8 @@ class ReceiptCommitService
         }
 
         $bankStatement = BankStatement::query()->lockForUpdate()->findOrFail($item->bank_statement_id);
-        if ((float) $bankStatement->valor <= 0) {
-            throw ValidationException::withMessages(['bank_statement_id' => 'O recibo exige um recebimento bancário.']);
+        if ($bankStatement->availableForReceipt() <= 0) {
+            throw ValidationException::withMessages(['bank_statement_id' => 'O recibo exige um recebimento bancário ainda disponível.']);
         }
 
         $ids = $item->metadata['invoice_ids'] ?? [$item->invoice_id];
@@ -163,7 +163,7 @@ class ReceiptCommitService
             $outstanding[$invoice->id] = $remaining;
             $rows[] = ['invoice_id' => $invoice->id, 'amount' => $amount];
         }
-        $plan = ReceiptAllocationPlan::validate($rows, $item->valor, $this->availableBankStatementAmount($bankStatement));
+        $plan = ReceiptAllocationPlan::validate($rows, $item->valor, $bankStatement->availableForReceipt());
 
         // Mark the original before InvoiceObserver sees the transition to paid.
         foreach ($invoices as $invoice) {
@@ -253,15 +253,6 @@ class ReceiptCommitService
             'payment_id' => $payment->id,
             'actor_id' => $actor->id,
         ]);
-    }
-
-    private function availableBankStatementAmount(BankStatement $bankStatement): float
-    {
-        if ($bankStatement->valor_por_conciliar !== null) {
-            return round(max(0, (float) $bankStatement->valor_por_conciliar), 2);
-        }
-
-        return round(max(abs((float) $bankStatement->valor) - (float) ($bankStatement->valor_conciliado ?? 0), 0), 2);
     }
 
     private function storeAliasFromStatement(BankStatement $bankStatement, string $userId, string $createdBy): void

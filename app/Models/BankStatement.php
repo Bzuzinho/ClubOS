@@ -45,6 +45,17 @@ class BankStatement extends Model
         'suggestions_analyzed_at' => 'datetime',
     ];
 
+    public function availableForReceipt(): float
+    {
+        if ($this->conciliado || $this->conciliacao_status === 'reconciled' || (float) $this->valor <= 0) {
+            return 0.0;
+        }
+
+        $remaining = (float) $this->valor - (float) $this->valor_conciliado;
+
+        return round(max(0, min((float) $this->valor, $remaining, (float) ($this->valor_por_conciliar ?? $remaining))), 2);
+    }
+
     public function centroCusto(): BelongsTo
     {
         return $this->belongsTo(CostCenter::class, 'centro_custo_id');

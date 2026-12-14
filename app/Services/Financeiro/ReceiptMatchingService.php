@@ -286,6 +286,9 @@ class ReceiptMatchingService
 
     private function resolvePeriodMonth(ReceiptImportItem $item): ?string
     {
+        if ($item->extracted_period_label === 'Vários períodos') {
+            return null;
+        }
         if ($item->extracted_period_start) {
             return $item->extracted_period_start->format('Y-m');
         }

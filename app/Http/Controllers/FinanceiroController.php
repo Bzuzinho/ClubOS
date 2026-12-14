@@ -196,50 +196,7 @@ class FinanceiroController extends Controller
         );
 
         try {
-            $extratos = Cache::remember('financeiro:extratos', 60, function () {
-                $statements = BankStatement::query()
-                    ->with([
-                        'financialEntry:id,origem_tipo,origem_id',
-                        'suggestions' => fn ($query) => $query
-                            ->where('status', \App\Models\BankReconciliationSuggestion::STATUS_SUGGESTED)
-                            ->orderByDesc('score')
-                            ->orderByDesc('created_at'),
-                    ])
-                    ->orderBy('data_movimento', 'desc')
-                    ->limit(1000)
-                    ->get();
-
-                $statementIds = $statements->pluck('id')->filter()->values();
-
-                $movementIdsFromEntries = $statements
-                    ->filter(fn (BankStatement $statement) => $statement->financialEntry?->origem_tipo === 'movement' && !empty($statement->financialEntry?->origem_id))
-                    ->pluck('financialEntry.origem_id')
-                    ->filter()
-                    ->values();
-
-                $movementIdsByStatement = MapaConciliacao::query()
-                    ->whereIn('extrato_id', $statementIds)
-                    ->whereNotNull('movimento_id')
-                    ->orderByDesc('created_at')
-                    ->get(['extrato_id', 'movimento_id'])
-                    ->unique('extrato_id')
-                    ->mapWithKeys(fn (MapaConciliacao $map) => [(string) $map->extrato_id => (string) $map->movimento_id]);
-
-                $movementIds = $movementIdsFromEntries
-                    ->merge($movementIdsByStatement->values())
-                    ->filter()
-                    ->unique()
-                    ->values();
-
-                $movementMap = Movement::query()
-                    ->whereIn('id', $movementIds)
-                    ->get(['id', 'estado_documental'])
-                    ->keyBy(fn (Movement $movement) => (string) $movement->id);
-
-                return $statements->map(function (BankStatement $extrato) use ($movementIdsByStatement, $movementMap) {
-                    return $this->serializeBankStatementForResponse($extrato, $movementIdsByStatement, $movementMap);
-                });
-            });
+            $extratos = Cache::remember('financeiro:extratos', 60, fn () => $this->statementWindow());
         } catch (\Exception $e) {
             \Log::error('FinanceiroController::index - Extratos query failed: ' . $e->getMessage());
             $extratos = [];
@@ -1442,6 +1399,7 @@ class FinanceiroController extends Controller
 
         return [
             'id' => (string) $extrato->id,
+            'conta' => $extrato->conta,
             'data_movimento' => optional($extrato->data_movimento)?->toDateString(),
             'descricao' => $extrato->descricao,
             'valor' => (float) $extrato->valor,
@@ -1957,12 +1915,78 @@ class FinanceiroController extends Controller
             });
     }
 
+    public function statementPeriod(Request $request): JsonResponse
+    {
+        $dates = $request->validate([
+            'date_from' => 'required|date_format:Y-m-d',
+            'date_to' => 'required|date_format:Y-m-d|after_or_equal:date_from',
+        ]);
+
+        return response()->json($this->statementWindow($dates['date_from'], $dates['date_to']))
+            ->header('Cache-Control', 'private, no-store');
+    }
+
+    private function statementWindow(?string $from = null, ?string $to = null): Collection
+    {
+        $statements = BankStatement::query()
+            ->with([
+                'financialEntry:id,origem_tipo,origem_id',
+                'suggestions' => fn ($query) => $query
+                    ->where('status', \App\Models\BankReconciliationSuggestion::STATUS_SUGGESTED)
+                    ->orderByDesc('score')
+                    ->orderByDesc('created_at'),
+            ])
+            ->when($from, fn ($q) => $q->whereDate('data_movimento', '>=', $from))
+            ->when($to, fn ($q) => $q->whereDate('data_movimento', '<=', $to))
+            ->orderByDesc('data_movimento')->orderByDesc('created_at')->orderByDesc('id')
+            ->limit($from ? 1001 : 1000)
+            ->get();
+
+        if ($statements->count() > 1000) {
+            throw \Illuminate\Validation\ValidationException::withMessages(['date_to' => 'Mais de 1 000 movimentos. Escolha um intervalo menor.']);
+        }
+
+        $statementIds = $statements->pluck('id')->filter()->values();
+
+        $movementIdsFromEntries = $statements
+            ->filter(fn (BankStatement $statement) => $statement->financialEntry?->origem_tipo === 'movement' && !empty($statement->financialEntry?->origem_id))
+            ->pluck('financialEntry.origem_id')
+            ->filter()
+            ->values();
+
+        $movementIdsByStatement = MapaConciliacao::query()
+            ->whereIn('extrato_id', $statementIds)
+            ->whereNotNull('movimento_id')
+            ->orderByDesc('created_at')
+            ->get(['extrato_id', 'movimento_id'])
+            ->unique('extrato_id')
+            ->mapWithKeys(fn (MapaConciliacao $map) => [(string) $map->extrato_id => (string) $map->movimento_id]);
+
+        $movementIds = $movementIdsFromEntries
+            ->merge($movementIdsByStatement->values())
+            ->filter()
+            ->unique()
+            ->values();
+
+        $movementMap = Movement::query()
+            ->whereIn('id', $movementIds)
+            ->get(['id', 'estado_documental'])
+            ->keyBy(fn (Movement $movement) => (string) $movement->id);
+
+        return $statements->map(function (BankStatement $extrato) use ($movementIdsByStatement, $movementMap) {
+            return $this->serializeBankStatementForResponse($extrato, $movementIdsByStatement, $movementMap);
+        });
+    }
+
     public function unreconciledBankStatements(Request $request): JsonResponse
     {
         $data = $request->validate([
             'search' => ['nullable', 'string'],
             'amount' => ['nullable', 'numeric'],
             'minimum_available' => ['sometimes', 'numeric', 'gt:0'],
+            'receipt_date' => ['nullable', 'date_format:Y-m-d'],
+            'exact_available' => ['sometimes', 'boolean'],
+            'page' => ['sometimes', 'integer', 'min:1'],
             'date_from' => ['nullable', 'date'],
             'date_to' => ['nullable', 'date'],
             'user_id' => ['nullable', 'exists:users,id'],
@@ -1997,8 +2021,21 @@ class FinanceiroController extends Controller
         }
 
         if (isset($data['minimum_available'])) {
-            $query->where('valor', '>', 0)
-                ->whereRaw('ROUND(CAST(COALESCE(valor_por_conciliar, valor - COALESCE(valor_conciliado, 0)) AS NUMERIC), 2) >= CAST(? AS NUMERIC)', [$data['minimum_available']]);
+            $least = DB::connection()->getDriverName() === 'sqlite' ? 'MIN' : 'LEAST';
+            $available = "ROUND(CAST($least(valor, valor - COALESCE(valor_conciliado, 0), COALESCE(valor_por_conciliar, valor)) AS NUMERIC), 2)";
+            $operator = ($data['exact_available'] ?? false) ? '=' : '>=';
+            $query->where('valor', '>', 0)->where('conciliado', false)
+                ->where(fn ($q) => $q->whereNull('conciliacao_status')->orWhere('conciliacao_status', '!=', 'reconciled'))
+                ->whereRaw("$available $operator CAST(? AS NUMERIC)", [$data['minimum_available']])
+                ->orderByRaw("CASE WHEN $available = CAST(? AS NUMERIC) THEN 0 ELSE 1 END", [$data['minimum_available']]);
+            if (!empty($data['receipt_date'])) {
+                $distance = match (DB::connection()->getDriverName()) {
+                    'pgsql' => 'ABS(CAST(data_movimento AS DATE) - CAST(? AS DATE))',
+                    'sqlite' => 'ABS(julianday(data_movimento) - julianday(?))',
+                    default => 'ABS(DATEDIFF(data_movimento, ?))',
+                };
+                $query->orderByRaw($distance, [$data['receipt_date']]);
+            }
         }
 
         if (!empty($data['date_from'])) {
@@ -2022,9 +2059,9 @@ class FinanceiroController extends Controller
         }
 
         $paginator = $query
-            ->orderByDesc('data_movimento')
+            ->orderByDesc('data_movimento')->orderByDesc('id')
             ->paginate($perPage)
-            ->through(function (BankStatement $statement) {
+            ->through(function (BankStatement $statement) use ($data) {
                 $valorConciliado = (float) ($statement->valor_conciliado ?? 0);
                 $valorPorConciliar = $statement->valor_por_conciliar !== null
                     ? (float) $statement->valor_por_conciliar
@@ -2039,7 +2076,7 @@ class FinanceiroController extends Controller
                     'conta' => $statement->conta,
                     'conciliado' => (bool) $statement->conciliado,
                     'valor_conciliado' => $valorConciliado,
-                    'valor_por_conciliar' => $valorPorConciliar,
+                    'valor_por_conciliar' => isset($data['minimum_available']) ? $statement->availableForReceipt() : $valorPorConciliar,
                     'conciliacao_status' => $statement->conciliacao_status ?: ((bool) $statement->conciliado ? 'reconciled' : 'unreconciled'),
                 ];
             });

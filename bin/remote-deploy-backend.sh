@@ -358,7 +358,8 @@ run_as_deploy composer --working-dir="${RELEASE_DIR}" install \
   --no-progress \
   --optimize-autoloader
 
-if [[ ! -f "${APP_DIR}/app/Http/Controllers/WintouchSyncController.php" || ! -f "${APP_DIR}/app/Services/Eventos/EventComponentCatalog.php" || ! -f "${APP_DIR}/app/Http/Controllers/ExternalEntryController.php" || ! -f "${APP_DIR}/app/Http/Controllers/ExternalEntryFinanceController.php" ]]; then
+if [[ ! -f "${APP_DIR}/app/Http/Controllers/WintouchSyncController.php" || ! -f "${APP_DIR}/app/Services/Eventos/EventComponentCatalog.php" || ! -f "${APP_DIR}/app/Http/Controllers/ExternalEntryController.php" || ! -f "${APP_DIR}/app/Http/Controllers/ExternalEntryFinanceController.php" ]] ||
+  ! cmp -s "${APP_DIR}/app/Services/Financeiro/ReceiptCommitService.php" "${RELEASE_DIR}/app/Services/Financeiro/ReceiptCommitService.php"; then
   [[ -f "${APP_DIR}/artisan" && -f "${APP_DIR}/.clubos-release" ]] || fail 'release anterior indisponível para rollback'
   log 'validar recuperação antes de aplicar migrações'
   DR_APP_DIR="${APP_DIR}" bash "${RELEASE_DIR}/scripts/ops/dr/preflight-wintouch.sh"
