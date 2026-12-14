@@ -1,3 +1,4 @@
+import { ExternalEntries } from './ExternalEntries';
 import { EventWorkPanel } from './EventWorkPanel';
 import { Switch } from '@/Components/ui/switch';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/Components/ui/dialog';
@@ -96,6 +97,7 @@ export function EventOverview({ event, labels, selected, audience, center, close
             <p key={key}>{fees[key]} · {Number(event[key]).toLocaleString('pt-PT', { style: 'currency', currency: 'EUR' })}</p>)}
         </TabsContent>}
       </Tabs>
+      {canEdit && selected.some(k=>["clubes","inscricoes","patrocinios"].includes(k)) && <ExternalEntries id={event.id} areas={selected}/>}
       <EventWorkPanel eventId={event.id} components={selected} labels={labels} canEdit={canEdit} />
     </DialogContent>
   </Dialog>;

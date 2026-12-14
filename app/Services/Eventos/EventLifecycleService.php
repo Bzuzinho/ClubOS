@@ -166,6 +166,9 @@ class EventLifecycleService
 
     private function deleteSingleEvent(Event $event): void
     {
+        if (DB::table("external_event_entries")->where("event_id", $event->id)->exists() || DB::table("event_document_links")->where("event_id", $event->id)->exists()) {
+            throw ValidationException::withMessages(["titulo" => "Existem inscrições externas ou documentos associados. Cancele o evento para preservar o histórico."]);
+        }
         if (DB::table('event_work_items')->where('event_id', $event->id)->exists()) {
             throw ValidationException::withMessages(['titulo' => 'Existem tarefas associadas. Para preservar o histórico, cancele o evento em vez de o eliminar ou recriar.']);
         }

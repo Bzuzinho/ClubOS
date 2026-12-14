@@ -118,6 +118,7 @@ class PatrocinosController extends Controller
 
     public function destroySponsor(Sponsor $sponsor): RedirectResponse
     {
+        abort_if(\Illuminate\Support\Facades\DB::table('event_document_links')->where('sponsor_id', $sponsor->id)->exists(), 422, 'Existem documentos associados ao patrocinador em eventos.');
         abort_if($sponsor->sponsorships()->exists(), 422, 'Não é possível eliminar um patrocinador com patrocínios associados.');
 
         $sponsor->delete();
