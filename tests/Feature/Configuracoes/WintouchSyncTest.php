@@ -34,6 +34,38 @@ final class WintouchSyncTest extends TestCase
         ]);
     }
 
+    public function test_observation_is_read_only_scoped_and_flags_ambiguous_documents(): void
+    {
+        $url = route('financeiro.receipt-imports.index').'?observe=1&from=2026-09-01&to=2026-12-31';
+        $this->getJson($url)->assertStatus(409);
+        $user = auth()->user();
+        $invoice = \App\Models\Invoice::create([
+            'user_id' => $user->id, 'tipo' => 'mensalidade', 'mes' => '2026-09',
+            'data_fatura' => '2026-09-01', 'data_emissao' => '2026-09-01',
+            'data_vencimento' => '2026-09-08', 'valor_total' => 30, 'valor_em_aberto' => 30,
+            'estado_pagamento' => 'pendente', 'numero_recibo' => '123', 'recibo_emitido_em' => '2026-09-01',
+        ]);
+        $row = fn ($number, $date) => ['ID' => (string) Str::uuid(), 'Date' => $date, 'DocumentNumber' => $number];
+        Http::fake(fn ($request) => Http::response(str_contains($request->url(), '/product_documents') ? [
+            $row('123', '2026-09-01'), $row('old', '2026-08-31'), $row('missing', '2026-02-31'),
+            $row('100', '2026-12-31'), $row('100', '2026-12-31'),
+        ] : []));
+        foreach (WintouchReadClient::RESOURCES as $resource) {
+            $this->postJson($this->url, compact('resource') + ['offset' => 0])->assertOk();
+        }
+        $report = $this->getJson($url)->assertOk()->assertJsonCount(4, 'documents')->assertDontSee('test-key');
+        $rows = collect($report->json('documents'));
+        self::assertSame(2, $rows->where('status', 'ambiguous')->count());
+        self::assertSame('2026-09', $rows->firstWhere('status', 'candidate')['candidates'][0]['month']);
+        self::assertSame('missing', $rows->firstWhere('status', 'undated')['number']);
+        self::assertSame('pendente', $invoice->refresh()->estado_pagamento);
+        $this->assertDatabaseCount('payments', 0);
+        Http::assertSentCount(6);
+        DB::table('wintouch_settings')->update(['enterprise_id' => Str::uuid()]);
+        $this->getJson($url)->assertStatus(409);
+        $this->actingAs(User::factory()->create())->getJson($url)->assertForbidden();
+    }
+
     public function test_all_resources_use_get_and_repeated_runs_replace_only_the_completed_index(): void
     {
         $row = ['ID' => (string) Str::uuid(), 'Name' => 'TestName', 'IsClient' => true, 'DocumentTypeID' => (string) Str::uuid(), 'Notes' => 'private'];

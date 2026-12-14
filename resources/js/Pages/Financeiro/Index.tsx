@@ -1,3 +1,4 @@
+import { WintouchObservation } from './WintouchObservation';
 import { FinancePeriodContext, financePeriod, PeriodPicker } from './FinancePeriod';
 import { Head, usePage } from '@inertiajs/react';
 import { Suspense, lazy, useEffect, useState } from 'react';
@@ -354,6 +355,7 @@ export default function FinanceiroIndex({
             <TabsContent value="importacao-recibos" className={moduleTabbedContentClass}>
               {activeTab === 'importacao-recibos' ? (
                 <Suspense fallback={<TabFallback />}>
+                  {page.props.auth?.user?.perfil === 'admin' && <WintouchObservation />}
                   <ReceiptImportsTab canEdit={canEditReceiptImports} />
                 </Suspense>
               ) : null}
