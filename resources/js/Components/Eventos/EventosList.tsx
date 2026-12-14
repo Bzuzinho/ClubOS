@@ -1,3 +1,4 @@
+import { EventComponentEditor, EventOverview, requiredComponents, type EventComponentsConfig } from './EventComponents';
 import { useEffect, useMemo, useState } from 'react';
 import { router } from '@inertiajs/react';
 import { Button } from '@/Components/ui/button';
@@ -36,7 +37,10 @@ import { ptBR } from 'date-fns/locale';
 import { toast } from 'sonner';
 import axios from 'axios';
 
+export type EventRecord = Event;
+
 interface Event {
+  componentes?: string[] | null;
   id: string;
   titulo: string;
   data_inicio: string;
@@ -126,6 +130,7 @@ interface EventType {
 }
 
 interface EventosListProps {
+  eventComponents?: EventComponentsConfig;
   events: Event[];
   costCenters?: CostCenter[];
   eventTypes?: EventType[];
@@ -168,6 +173,7 @@ const daysOfWeek = [
 ];
 
 export function EventosList({
+  eventComponents,
   events = [],
   costCenters = [],
   eventTypes = [],
@@ -295,6 +301,20 @@ export function EventosList({
   const selectedEventCategory = selectedEventType?.categoria || normalizeEventTypeValue(formData.tipo);
   const isCompetitionEventType = ['prova', 'competicao'].includes(selectedEventCategory);
 
+  const [detail, setDetail] = useState<Event | null>(null);
+  const [selection, setSelection] = useState<string[] | null>(null);
+  const defaultKeys = (type: string) => {
+    if (!eventComponents) return [];
+    const key = eventComponents.defaults[type];
+    return eventComponents.custom[key] ?? eventComponents.templates[key] ?? [];
+  };
+  const existingKeys = (event: Event) => Array.from(new Set([
+    ...(event.componentes ?? eventComponents?.templates[eventComponents.baseDefaults[event.tipo]] ?? []), ...requiredComponents(event)
+  ]));
+  const required = requiredComponents(formData);
+  const selected = Array.from(new Set([...(selection ?? defaultKeys(formData.tipo)), ...required]));
+  const enabled = (key: string) => !eventComponents || selected.includes(key);
+
   const filteredEvents = useMemo(() => {
     return events
       .filter((event) => {
@@ -390,11 +410,15 @@ export function EventosList({
       return;
     }
 
+    const removingFinance = Boolean(eventComponents && editingEvent &&
+      (editingEvent.componentes == null || editingEvent.componentes.includes('financeiro')) && !enabled('financeiro'));
+    if (removingFinance && !window.confirm('Desativar o Financeiro neste evento? Os movimentos existentes ficam preservados.')) return;
     setFormErrors({});
     setIsSubmitting(true);
 
     const payload = {
       ...formData,
+      ...(eventComponents ? { componentes: selected, confirmar_desativacao_financeiro: removingFinance } : {}),
       visibilidade: formData.visibilidade === 'interno' ? 'restrito' : formData.visibilidade,
       recorrencia_data_inicio: formData.recorrente ? formData.recorrencia_data_inicio : null,
       recorrencia_data_fim: formData.recorrente ? formData.recorrencia_data_fim : null,
@@ -450,6 +474,7 @@ export function EventosList({
   };
 
   const resetForm = () => {
+    setSelection(null);
     setFormErrors({});
     setFormData({
       titulo: '',
@@ -584,6 +609,9 @@ export function EventosList({
 
   return (
     <div className="space-y-3">
+      {detail && eventComponents && <EventOverview event={detail} labels={eventComponents.labels}
+        selected={existingKeys(detail)} audience={eventAudienceSummary(detail)} canEdit={canEdit}
+        center={costCenters.find(center => center.id === detail.centro_custo_id)?.nome} close={() => setDetail(null)} />}
       <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
         <div className="text-sm text-muted-foreground">
           {filteredEvents.length} de {events.length} eventos
@@ -687,7 +715,7 @@ export function EventosList({
                           tipo: event.target.value,
                           tipo_piscina: ['prova', 'competicao'].includes(nextCategory) ? formData.tipo_piscina : '',
                           visibilidade: nextType?.visibilidade_default || formData.visibilidade,
-                          transporte_necessario: nextType?.requer_transporte || false,
+                          transporte_necessario: editingEvent ? formData.transporte_necessario : nextType?.requer_transporte || false,
                         });
                       }}
                       className="flex h-9 w-full rounded-md border border-input bg-white px-3 py-2 text-sm shadow-xs outline-none"
@@ -700,7 +728,7 @@ export function EventosList({
                     </select>
                   </div>
 
-                  <div className="space-y-2">
+                  {enabled('financeiro') && <div className="space-y-2">
                     <Label htmlFor="centro_custo_id">Centro de Custo</Label>
                     <select
                       id="centro_custo_id"
@@ -722,7 +750,7 @@ export function EventosList({
                           </option>
                         ))}
                     </select>
-                  </div>
+                  </div>}
                 </div>
 
                 <div className="space-y-2">
@@ -988,8 +1016,10 @@ export function EventosList({
                 ) : null}
               </div>
 
+              {eventComponents && <EventComponentEditor config={eventComponents} selected={selected}
+                required={required} onChange={setSelection} />}
               {/* Transporte */}
-              <div className="space-y-4">
+              {enabled('transportes') && <div className="space-y-4">
                 <h3 className="text-sm font-semibold border-b pb-2">Transporte</h3>
                 
                 <div className="flex items-center gap-2">
@@ -1048,10 +1078,9 @@ export function EventosList({
                     </div>
                   </div>
                 )}
-              </div>
+              </div>}
 
-              {/* Custos (apenas para provas/competições) */}
-              {isCompetitionEventType && (
+              {(eventComponents ? enabled('financeiro') && enabled('inscricoes') : isCompetitionEventType) && (
                 <div className="space-y-4">
                   <h3 className="text-sm font-semibold border-b pb-2">Custos de Inscrição</h3>
                   
@@ -1405,7 +1434,7 @@ export function EventosList({
 
               <div className={`space-y-1 ${canDelete ? 'pl-6' : ''}`}>
                 <div className="flex items-start justify-between gap-1.5">
-                  <h3 className="line-clamp-2 text-[13px] font-semibold leading-4">{event.titulo}</h3>
+                  <h3 className="line-clamp-2 text-[13px] font-semibold leading-4">{eventComponents ? <button type="button" className="text-left text-primary hover:underline" onClick={() => setDetail(event)}>{event.titulo}</button> : event.titulo}</h3>
                   <Badge className={`${getEventTypeClass(event.tipo)} text-xs`}>{getEventTypeLabel(event.tipo)}</Badge>
                 </div>
 
@@ -1446,7 +1475,7 @@ export function EventosList({
                     variant="ghost"
                     className="h-5 px-1"
                     onClick={() => {
-                      setEditingEvent(event);
+                      setEditingEvent(event); setSelection(existingKeys(event));
                       setFormData({
                         titulo: event.titulo,
                         descricao: event.descricao || '',
@@ -1523,7 +1552,7 @@ export function EventosList({
                         onCheckedChange={() => toggleEventSelection(event.id)}
                       />
                     </TableCell> : null}
-                    <TableCell label="Título" className="font-medium text-xs min-w-0 break-words">{event.titulo}</TableCell>
+                    <TableCell label="Título" className="font-medium text-xs min-w-0 break-words">{eventComponents ? <button type="button" className="text-left text-primary hover:underline" onClick={() => setDetail(event)}>{event.titulo}</button> : event.titulo}</TableCell>
                     <TableCell label="Data" className="text-xs">{format(new Date(event.data_inicio), 'dd/MM/yyyy', { locale: ptBR })}</TableCell>
                     <TableCell label="Local" className="text-xs min-w-0 break-words">{event.local || '-'}</TableCell>
                     <TableCell label="Tipo" className="text-xs">
@@ -1543,7 +1572,7 @@ export function EventosList({
                           size="sm"
                           className="h-7 w-7 p-0"
                           onClick={() => {
-                            setEditingEvent(event);
+                            setEditingEvent(event); setSelection(existingKeys(event));
                             setFormData({
                               titulo: event.titulo,
                               descricao: event.descricao || '',

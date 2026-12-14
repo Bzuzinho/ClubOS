@@ -1,3 +1,4 @@
+import { EventTemplatesPanel, type EventModels } from '@/Components/Configuracoes/EventTemplatesPanel';
 import { WintouchPanel, type WintouchStatus } from '@/Components/Configuracoes/WintouchPanel';
 import { ModuleTabsList } from '@/Components/layout/ModuleTabsList';
 import { lazy, Suspense, useState, useEffect, FormEventHandler } from 'react';
@@ -557,6 +558,7 @@ const buildOptions = (values: Array<{ value: string; label: string }>) => [
 ];
 
 interface Props {
+    eventComponents?: EventModels | null;
     wintouch?: WintouchStatus | null;
     userTypes: UserType[];
     ageGroups: AgeGroup[];
@@ -1358,6 +1360,7 @@ export default function SettingsIndex({
 
                         <TabsContent value="geral-tipos-evento" className={nestedScrollableTabContentClass}>
                         {currentGeneralTab === 'geral-tipos-evento' ? (
+                        <>
                         <Card>
                             <CardHeader className="pb-3">
                                 <CardTitle className="text-lg">Tipos de Evento</CardTitle>
@@ -1450,6 +1453,8 @@ export default function SettingsIndex({
                                 )}
                             </CardContent>
                         </Card>
+                        {page.props.eventComponents && <EventTemplatesPanel catalog={page.props.eventComponents} types={eventTypes} />}
+                        </>
                         ) : null}
                         </TabsContent>
 

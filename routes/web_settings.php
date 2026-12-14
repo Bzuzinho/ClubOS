@@ -7,6 +7,7 @@ use App\Http\Controllers\ConfiguracoesDesportivoController;
 use Illuminate\Support\Facades\Route;
 
 Route::middleware('module.access:configuracoes')->group(function () {
+    Route::put("/configuracoes/eventos/modelos", \App\Http\Controllers\EventComponentTemplatesController::class)->name("configuracoes.eventos.modelos");
     Route::get('/configuracoes', [ConfiguracoesController::class, 'index'])
         ->name('configuracoes');
     Route::get('/configuracoes/desportivo', [ConfiguracoesDesportivoController::class, 'index'])

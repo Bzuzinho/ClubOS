@@ -77,6 +77,8 @@ class ConfiguracoesController extends Controller
 
         $payload = [
             ...$this->buildIndexPayload($useDefaultCache),
+            'eventComponents' => app(\App\Services\AccessControl\AdministratorAuthority::class)->isAdministrator($request->user())
+                ? \App\Services\Eventos\EventComponentCatalog::payload() : null,
             'wintouch' => app(\App\Services\AccessControl\AdministratorAuthority::class)->isAdministrator($request->user())
                 ? \App\Services\Financeiro\Wintouch\WintouchSettings::status() : null,
             'monthlyFees' => Inertia::lazy(fn () => $this->buildFinanceiroPayload($useDefaultCache)['monthlyFees']),
