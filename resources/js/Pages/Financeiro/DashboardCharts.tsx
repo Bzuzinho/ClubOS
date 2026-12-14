@@ -114,7 +114,7 @@ export default function DashboardCharts({
 
       <div className="grid gap-2 sm:gap-3 grid-cols-1 lg:grid-cols-2">
         <Card className="p-2 sm:p-2.5">
-          <h3 className="font-semibold text-xs sm:text-sm mb-1.5">Evolução Mensal (últimos 6 meses)</h3>
+          <h3 className="font-semibold text-xs sm:text-sm mb-1.5">Evolução mensal do período</h3>
           <ChartMountGuard className="h-[180px] sm:h-[200px]">
             <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={180} initialDimension={{ width: 1, height: 180 }}>
               <LineChart data={monthlyData}>

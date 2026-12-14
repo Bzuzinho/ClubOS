@@ -1,3 +1,4 @@
+import { matchesPeriod, periodDate, useFinancePeriod } from './FinancePeriod';
 import { useEffect, useMemo, useState } from 'react';
 import { router } from '@inertiajs/react';
 import axios from 'axios';
@@ -60,8 +61,8 @@ export function FaturasTab({
   const [estadoFilter, setEstadoFilter] = useState<string>('all');
   const [viewMode, setViewMode] = useState<'card' | 'table'>('table');
   const [searchTerm, setSearchTerm] = useState('');
-  const [dateFrom, setDateFrom] = useState('');
-  const [dateTo, setDateTo] = useState('');
+  const period = useFinancePeriod();
+  const [dateBasis, setDateBasis] = useState('reference');
   const [manualUserPickerOpen, setManualUserPickerOpen] = useState(false);
   const [manualUserSearch, setManualUserSearch] = useState('');
   const toNumber = (value: unknown, fallback = 0): number => {
@@ -478,9 +479,12 @@ export function FaturasTab({
 
         if (!searchMatch) return false;
 
-        const invoiceDate = String(fatura.data_fatura || fatura.data_emissao || '').slice(0, 10);
-        if (dateFrom && invoiceDate && invoiceDate < dateFrom) return false;
-        if (dateTo && invoiceDate && invoiceDate > dateTo) return false;
+        const invoiceDate = dateBasis === 'paid' ? fatura.data_pagamento :
+          dateBasis === 'receipt' ? fatura.recibo_emitido_em :
+          dateBasis === 'due' ? fatura.data_vencimento :
+          dateBasis === 'issued' ? fatura.data_emissao :
+          (fatura.tipo === 'mensalidade' && fatura.mes) || fatura.data_fatura || fatura.data_emissao;
+        if ((dateBasis !== 'reference' && !invoiceDate) || !matchesPeriod(period, invoiceDate)) return false;
 
         const futureInvoice = isFutureInvoice(fatura) || !!fatura.oculta;
 
@@ -506,7 +510,7 @@ export function FaturasTab({
             return true;
         }
       });
-  }, [faturas, estadoFilter, showFutureInvoices, searchTerm, dateFrom, dateTo, users]);
+  }, [faturas, estadoFilter, showFutureInvoices, searchTerm, period, dateBasis, users]);
 
   const paymentInvoices = useMemo(() => {
     const ids = selectedFaturaId ? [selectedFaturaId] : Array.from(selectedFaturas);
@@ -1452,8 +1456,14 @@ export function FaturasTab({
             placeholder="Pesquisar utilizador"
             className="h-9"
           />
-          <Input type="date" value={dateFrom} onChange={(event) => setDateFrom(event.target.value)} className="h-9" aria-label="Data inicial" />
-          <Input type="date" value={dateTo} onChange={(event) => setDateTo(event.target.value)} className="h-9" aria-label="Data final" />
+          <select aria-label="Data de referência" value={dateBasis} className="h-9 max-w-full rounded-md border bg-background px-2 text-sm"
+            onChange={e=>{setSelectedFaturas(new Set());setDateBasis(e.target.value);}}>
+            <option value="reference">Mês de referência</option>
+            <option value="issued">Emissão</option>
+            <option value="due">Vencimento</option>
+            <option value="paid">Pagamento</option>
+            <option value="receipt">Recibo</option>
+          </select>
           <Select value={estadoFilter} onValueChange={setEstadoFilter}>
             <SelectTrigger className="w-full sm:w-[200px]">
               <SelectValue placeholder="Estado" />
@@ -1955,8 +1965,9 @@ export function FaturasTab({
                           <h3 className="font-semibold text-[12px] truncate">{userName}</h3>
                           <p className="text-[10px] text-muted-foreground">{getInvoiceTypeLabel(fatura.tipo)}</p>
                           {competenceLabel && (
-                            <p className="text-[10px] text-muted-foreground">Competencia: {competenceLabel}</p>
+                            <p className="text-[10px] text-muted-foreground">Ref. {competenceLabel}</p>
                           )}
+                          <p className="text-xs">Pagamento {periodDate(fatura.data_pagamento)} · Recibo {periodDate(fatura.recibo_emitido_em)}</p>
                           <div className="text-sm font-semibold text-primary mt-1">€{toNumber(fatura.valor_total).toFixed(2)}</div>
                           <div className="mt-2 grid grid-cols-2 gap-2 text-[10px] text-muted-foreground">
                             <div>
@@ -2080,7 +2091,7 @@ export function FaturasTab({
                             <div className="space-y-1">
                               <Badge variant="outline">{getInvoiceTypeLabel(fatura.tipo)}</Badge>
                               {competenceLabel && (
-                                <div className="text-[10px] text-muted-foreground">Comp. {competenceLabel}</div>
+                                <div className="text-[10px] text-muted-foreground">Ref. {competenceLabel}</div>
                               )}
                             </div>
                           </TableCell>
@@ -2092,7 +2103,10 @@ export function FaturasTab({
                           </TableCell>
                           <TableCell label="Vencimento" className="text-xs">{format(new Date(fatura.data_vencimento), 'dd/MM/yyyy')}</TableCell>
                           <TableCell label="Valor" className="font-semibold text-xs text-right">€{toNumber(fatura.valor_total).toFixed(2)}</TableCell>
-                          <TableCell label="Pago" className="text-xs text-right">€{paidAmount.toFixed(2)}</TableCell>
+                          <TableCell label="Pago" className="text-xs text-right">€{paidAmount.toFixed(2)}
+                            <div>Pagamento {periodDate(fatura.data_pagamento)}</div>
+                            <div>Recibo {periodDate(fatura.recibo_emitido_em)}</div>
+                          </TableCell>
                           <TableCell label="Em aberto" className="text-xs text-right">€{outstandingAmount.toFixed(2)}</TableCell>
                           <TableCell label="Estado" className="text-xs">{getEstadoBadge(fatura.estado_pagamento)}</TableCell>
                           <TableCell label="Conciliação bancária" className="text-xs">

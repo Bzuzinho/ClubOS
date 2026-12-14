@@ -55,6 +55,48 @@ class FinanceDashboardService
         ];
     }
 
+    public function period(?string $from, ?string $to): array
+    {
+        // Resolve duplicates before slicing. A legacy movement and its settlement can cross years.
+        $facts = $this->financialReportingFactService->paidFacts(null, null);
+        $opening = 0;
+        $selected = $facts->filter(function (array $fact) use ($from, $to, &$opening): bool {
+            $day = Carbon::parse($fact['paid_at'])->toDateString();
+            if ($from && $day < $from) {
+                $opening += (int) round($fact['amount'] * 100) * ($fact['type'] === 'receita' ? 1 : -1);
+
+                return false;
+            }
+
+            return !$to || $day <= $to;
+        });
+        $revenue = round($selected->where('type', 'receita')->sum('amount'), 2);
+        $expense = round($selected->where('type', 'despesa')->sum('amount'), 2);
+        $monthly = $selected->groupBy(fn (array $fact) => Carbon::parse($fact['paid_at'])->format('Y-m'));
+        if ($from && $to) {
+            for ($cursor = Carbon::parse($from)->startOfMonth(); $cursor->toDateString() <= $to; $cursor->addMonth()) {
+                $key = $cursor->format('Y-m');
+                if (!$monthly->has($key)) {
+                    $monthly->put($key, collect());
+                }
+            }
+        }
+
+        return [
+            'opening' => $opening / 100,
+            'closing' => round($opening / 100 + $revenue - $expense, 2),
+            'receitas_mes' => $revenue,
+            'despesas_mes' => $expense,
+            'distribuicao_por_tipo' => $this->buildDistributionByType($selected),
+            'receitas_despesas_por_centro_custo' => $this->buildCostCenterSummary($selected),
+            'evolucao_mensal_ultimos_6_meses' => $monthly->sortKeys()->map(fn ($rows, $key) => [
+                'mes' => $key,
+                'receitas' => round($rows->where('type', 'receita')->sum('amount'), 2),
+                'despesas' => round($rows->where('type', 'despesa')->sum('amount'), 2),
+            ])->values()->all(),
+        ];
+    }
+
     private function buildExpenseAlerts(Carbon $referenceDate): array
     {
         $expenseMovements = Movement::query()

@@ -1,3 +1,4 @@
+import { useFinancePeriod } from './FinancePeriod';
 import { useEffect, useMemo, useState } from 'react';
 import { Button } from '@/Components/ui/button';
 import { Card } from '@/Components/ui/card';
@@ -28,13 +29,10 @@ type ReportFilters = {
   origem_tipo: string;
 };
 
-const buildDefaultFilters = (): ReportFilters => {
-  const today = new Date();
-  const yearStart = new Date(today.getFullYear(), 0, 1);
-
+const buildDefaultFilters = (from:string,to:string): ReportFilters => {
   return {
-    data_inicio: yearStart.toISOString().slice(0, 10),
-    data_fim: today.toISOString().slice(0, 10),
+    data_inicio: from,
+    data_fim: to,
     centro_custo_id: 'all',
     user_id: 'all',
     tipo: 'all',
@@ -61,8 +59,10 @@ function parseJsonResponse(response: Response) {
 }
 
 export function RelatoriosTab({ centrosCusto, users, ageGroups }: RelatoriosTabProps) {
+  const period = useFinancePeriod();
+  const defaults = () => buildDefaultFilters(period.from,period.to);
   const [tipoRelatorio, setTipoRelatorio] = useState<TipoRelatorio>('escalao');
-  const [filters, setFilters] = useState<ReportFilters>(buildDefaultFilters);
+  const [filters, setFilters] = useState<ReportFilters>(defaults);
   const [escalaoFilter, setEscalaoFilter] = useState<string>('all');
   const [reportData, setReportData] = useState<FinanceReportResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -113,7 +113,7 @@ export function RelatoriosTab({ centrosCusto, users, ageGroups }: RelatoriosTabP
   };
 
   useEffect(() => {
-    void loadReportData(buildDefaultFilters());
+    void loadReportData(defaults());
   }, []);
 
   const relatorioEscalao = useMemo(() => {
@@ -163,7 +163,7 @@ export function RelatoriosTab({ centrosCusto, users, ageGroups }: RelatoriosTabP
   };
 
   const handleResetFilters = async () => {
-    const defaultFilters = buildDefaultFilters();
+    const defaultFilters = defaults();
     setFilters(defaultFilters);
     setEscalaoFilter('all');
     await loadReportData(defaultFilters);
@@ -215,16 +215,6 @@ export function RelatoriosTab({ centrosCusto, users, ageGroups }: RelatoriosTabP
                 <SelectItem value="atleta">Peso Financeiro por Atleta</SelectItem>
               </SelectContent>
             </Select>
-          </div>
-
-          <div className="space-y-0.5">
-            <Label className="text-xs">Data inicio</Label>
-            <Input className="h-7 text-xs" type="date" value={filters.data_inicio} onChange={(event) => setFilters((current) => ({ ...current, data_inicio: event.target.value }))} />
-          </div>
-
-          <div className="space-y-0.5">
-            <Label className="text-xs">Data fim</Label>
-            <Input className="h-7 text-xs" type="date" value={filters.data_fim} onChange={(event) => setFilters((current) => ({ ...current, data_fim: event.target.value }))} />
           </div>
 
           <div className="space-y-0.5">

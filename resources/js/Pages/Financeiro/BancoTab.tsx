@@ -1,3 +1,4 @@
+import { useFinancePeriod } from './FinancePeriod';
 import { useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
 import { router } from '@inertiajs/react';
 import { ExtratoBancario, LancamentoFinanceiro, Fatura, CentroCusto, User, Movimento, ConciliacaoMapa, BankReconciliationSuggestion } from './types';
@@ -98,9 +99,8 @@ export function BancoTab({
 
     return url.toString();
   };
-  const [fromDate, setFromDate] = useState('');
-  const [toDate, setToDate] = useState('');
-  const [period, setPeriod] = useState<{date_from:string; date_to:string} | null>(null);
+  const range = useFinancePeriod();
+  const period = useMemo(()=>({date_from:range.from,date_to:range.to,history:'1'}),[range]);
   const [history, setHistory] = useState<ExtratoBancario[]>([]);
   const [historyError, setHistoryError] = useState('');
   const [loadingPeriod, setLoadingPeriod] = useState(false);
@@ -115,17 +115,21 @@ export function BancoTab({
     setLoadingPeriod(true);
     setHistoryError('');
     setHistory([]);
-    fetch(buildRouteUrl('financeiro.bank-statements.period', undefined, period), {
-      headers: buildJsonHeaders(), signal: controller.signal, credentials: 'same-origin',
-    }).then(async response => {
-      const data = await response.json();
-      if (controller.signal.aborted) return;
-      if (!response.ok || !Array.isArray(data)) {
-        setHistoryError(data?.errors?.date_to?.[0] || 'Não foi possível consultar este período.');
-        return;
+    const load = async () => {
+      const records = new Map<string, ExtratoBancario>();
+      for (let page = 1; !controller.signal.aborted; page++) {
+        const response = await fetch(buildRouteUrl('financeiro.bank-statements.period', undefined, {...period,page:String(page)}), {
+          headers: buildJsonHeaders(), signal: controller.signal, credentials: 'same-origin',
+        });
+        if (!response.ok) throw Error();
+        const data: ExtratoBancario[] = await response.json();
+        if (!Array.isArray(data)) throw Error();
+        data.forEach(item=>records.set(item.id,item));
+        if (data.length < 1000) break;
       }
-      setHistory(data);
-    }).catch(() => {
+      if (!controller.signal.aborted) setHistory([...records.values()]);
+    };
+    void load().catch(() => {
       if (!controller.signal.aborted) setHistoryError('Erro ao consultar o extrato. Tente novamente.');
     }).finally(() => {
       if (!controller.signal.aborted) setLoadingPeriod(false);
@@ -1890,20 +1894,6 @@ export function BancoTab({
   return (
     <div className="space-y-6">
       <Card className="space-y-2 p-3 text-sm">
-        <form className="flex flex-wrap items-end gap-2" onSubmit={e=>{
-          e.preventDefault();
-          setHistory([]);
-          setAccount('');
-          setPeriod({date_from:fromDate,date_to:toDate});
-        }}>
-          <label>De<Input type="date" required value={fromDate} max={toDate || undefined} onChange={e=>setFromDate(e.target.value)}/></label>
-          <label>Até<Input type="date" required min={fromDate || undefined} value={toDate} onChange={e=>setToDate(e.target.value)}/></label>
-          <Button type="submit" disabled={loadingPeriod}>Consultar período</Button>
-          <Button type="button" variant="outline" onClick={()=>{
-            setPeriod(null); setLoadingPeriod(false); setHistoryError(''); setAccount(''); setDirection('all');
-            setFromDate(''); setToDate(''); setExtratoSearchTerm(''); setConciliadoFilter('all');
-          }}>Limpar filtros</Button>
-        </form>
         <div className="flex flex-wrap items-center gap-2">
           <select aria-label="Conta bancária" className="max-w-full rounded-md border bg-background p-2" value={account} onChange={e=>setAccount(e.target.value)}>
             <option value="">Todas as contas</option>
@@ -1912,9 +1902,12 @@ export function BancoTab({
           <select aria-label="Sentido do movimento" className="rounded-md border bg-background p-2" value={direction} onChange={e=>setDirection(e.target.value)}>
             <option value="all">Entradas e saídas</option><option value="in">Entradas</option><option value="out">Saídas</option>
           </select>
-          <span role="status">{loadingPeriod ? 'A consultar…' : historyError || (period ?
+          <Button type="button" variant="outline" onClick={()=>{
+            setAccount(''); setDirection('all'); setExtratoSearchTerm(''); setConciliadoFilter('all');
+          }}>Limpar filtros bancários</Button>
+          <span role="status">{loadingPeriod ? 'A consultar…' : historyError || (period.date_from ?
             period.date_from.split('-').reverse().join('/')+' a '+period.date_to.split('-').reverse().join('/') :
-            'Até 1 000 movimentos mais recentes') }</span>
+            'Todo o histórico') }</span>
         </div>
         {!historyError && !loadingPeriod && <p>Seleção atual · Entradas {(totals.incoming/100).toFixed(2)} € · Saídas {(totals.outgoing/100).toFixed(2)} €</p>}
       </Card>

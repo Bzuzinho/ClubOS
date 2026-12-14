@@ -1,3 +1,4 @@
+import { matchesPeriod, useFinancePeriod, lisbonToday } from './FinancePeriod';
 import { FormEvent, useEffect, useMemo, useState } from 'react';
 import { router } from '@inertiajs/react';
 import { Badge } from '@/Components/ui/badge';
@@ -219,7 +220,12 @@ function normalizeStatusFilter(status: string): FiscalDocumentRequestStatus | 'a
   }
 }
 
-export function FiscalDocumentsTab({ fiscalRequests }: FiscalDocumentsTabProps) {
+export function FiscalDocumentsTab({ fiscalRequests: allRequests }: FiscalDocumentsTabProps) {
+  const period = useFinancePeriod();
+  const fiscalRequests = useMemo(()=>allRequests.filter(r=>{
+    const value = r.issued_at || r.created_at;
+    return matchesPeriod(period, value && value.includes('T') ? lisbonToday(new Date(value)) : value);
+  }),[allRequests,period]);
   const [filters, setFilters] = useState<Filters>(DEFAULT_FILTERS);
   const [pagination, setPagination] = useState<PaginationMeta>(DEFAULT_PAGINATION);
   const [loading, setLoading] = useState(false);

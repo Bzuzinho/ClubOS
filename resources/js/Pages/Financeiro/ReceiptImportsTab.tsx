@@ -1,3 +1,4 @@
+import { useFinancePeriod, matchesPeriod } from './FinancePeriod';
 import { useEffect, useMemo, useState } from 'react';
 import { router } from '@inertiajs/react';
 import { toast } from 'sonner';
@@ -39,6 +40,7 @@ interface ReceiptImportsTabProps {
 interface FamilyOption { id: string; name: string; members: string[] }
 
 interface ReceiptImportResponse {
+  total_batches?: number;
   families?: FamilyOption[];
   batches: ReceiptImportBatch[];
   latest_batch_id?: string | null;
@@ -60,6 +62,9 @@ const displayStatusStyles: Record<string, string> = {
 const formatCurrency = (value?: number | null) => (value === null || value === undefined ? '-' : `€${value.toFixed(2)}`);
 
 export function ReceiptImportsTab({ canEdit }: ReceiptImportsTabProps) {
+  const period = useFinancePeriod();
+  const [batchPage, setBatchPage] = useState(1);
+  const [batchTotal, setBatchTotal] = useState(0);
   const [batches, setBatches] = useState<ReceiptImportBatch[]>([]);
   const [userOptions, setUserOptions] = useState<ReceiptImportUserOption[]>([]);
   const [families, setFamilies] = useState<FamilyOption[]>([]);
@@ -119,6 +124,7 @@ export function ReceiptImportsTab({ canEdit }: ReceiptImportsTabProps) {
   const visibleReceipts = useMemo(() => {
     const term = receiptSearch.trim().toLocaleLowerCase('pt-PT');
     return (selectedBatch?.items ?? []).filter(item => {
+      if (item.recibo_emitido_em && !matchesPeriod(period,item.recibo_emitido_em)) return false;
       const closed = ['duplicate', 'imported', 'failed'].includes(item.status);
       if (receiptFilter === 'review' && (closed || item.is_ready)) return false;
       if (receiptFilter === 'ready' && (closed || !item.is_ready)) return false;
@@ -128,7 +134,7 @@ export function ReceiptImportsTab({ canEdit }: ReceiptImportsTabProps) {
         item.extracted_nif, item.user?.nome_completo, item.recibo_emitido_em, item.bank_statement?.descricao]
         .some(value => value?.toLocaleLowerCase('pt-PT').includes(term));
     });
-  }, [selectedBatch, receiptFilter, receiptSearch]);
+  }, [selectedBatch, receiptFilter, receiptSearch, period]);
   const selectedItems = visibleReceipts.filter(item => selectedIds.includes(item.id));
   const selectedTotal = selectedItems.reduce((sum,item) => sum + Math.round(Number(item.valor || 0) * 100), 0) / 100;
 
@@ -177,7 +183,7 @@ export function ReceiptImportsTab({ canEdit }: ReceiptImportsTabProps) {
 
   useEffect(() => {
     void loadBatches(undefined, true);
-  }, []);
+  }, [batchPage]);
 
   useEffect(() => {
     if (!selectedBatchId && batches[0]) {
@@ -209,8 +215,10 @@ export function ReceiptImportsTab({ canEdit }: ReceiptImportsTabProps) {
 
     try {
       const url = new URL(route('financeiro.receipt-imports.index'), window.location.origin);
-      if (batchId) {
-        url.searchParams.set('batch_id', batchId);
+      url.searchParams.set('page',String(batchPage));
+      if (period.from) {
+        url.searchParams.set('from',period.from);
+        url.searchParams.set('to',period.to);
       }
       if (includeOptions) {
         url.searchParams.set('include_options', '1');
@@ -228,6 +236,7 @@ export function ReceiptImportsTab({ canEdit }: ReceiptImportsTabProps) {
 
       const payload = await response.json() as ReceiptImportResponse;
       setBatches(payload.batches ?? []);
+      setBatchTotal(payload.total_batches ?? 0);
       if (payload.families) setFamilies(payload.families);
       if (Array.isArray(payload.users)) {
         setUserOptions(payload.users);
@@ -235,9 +244,7 @@ export function ReceiptImportsTab({ canEdit }: ReceiptImportsTabProps) {
       if (Array.isArray(payload.invoices)) {
         setInvoiceOptions(payload.invoices);
       }
-      if (payload.latest_batch_id) {
-        setSelectedBatchId(payload.latest_batch_id);
-      }
+      setSelectedBatchId(payload.batches.some(b=>b.id===batchId) ? batchId! : payload.latest_batch_id || '');
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Erro ao carregar importacoes.');
     } finally {
@@ -322,7 +329,8 @@ export function ReceiptImportsTab({ canEdit }: ReceiptImportsTabProps) {
       setZipFile(null);
       setUsePendingDirectory(false);
       setPendingDirectory('private/imports/receipts/pending');
-      await loadBatches(payload.batch.id);
+      if (batchPage !== 1) setBatchPage(1);
+      else await loadBatches(payload.batch.id);
       toast.success('Importacao criada.');
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Erro ao criar a importacao.');
@@ -485,6 +493,11 @@ export function ReceiptImportsTab({ canEdit }: ReceiptImportsTabProps) {
           </div>
         </div>
 
+        {batchTotal>10 && <div className="flex items-center gap-2 text-sm">
+          <Button type="button" variant="outline" disabled={loading||batchPage===1} onClick={()=>setBatchPage(p=>p-1)}>Lotes anteriores</Button>
+          {batchPage} / {Math.ceil(batchTotal/10)}
+          <Button type="button" variant="outline" disabled={loading||batchPage*10>=batchTotal} onClick={()=>setBatchPage(p=>p+1)}>Mais lotes</Button>
+        </div>}
         {batches.length > 0 ? (
           <div className="grid gap-3 lg:grid-cols-3">
             {batches.map((batch) => (
@@ -507,7 +520,7 @@ export function ReceiptImportsTab({ canEdit }: ReceiptImportsTabProps) {
           </div>
         ) : (
           <div className="rounded-lg border border-dashed p-6 text-sm text-muted-foreground">
-            Nenhuma importação criada ainda.
+            Sem lotes para o período selecionado.
           </div>
         )}
       </Card>
@@ -568,7 +581,7 @@ export function ReceiptImportsTab({ canEdit }: ReceiptImportsTabProps) {
                   </TableCell>
                   <TableCell label="Recibo">
                     <div>{item.numero_recibo || '-'}</div>
-                    <div className="text-xs text-muted-foreground">{item.recibo_emitido_em || '-'}</div>
+                    <div className="text-xs text-muted-foreground">{item.recibo_emitido_em || 'Sem data · rever'}</div>
                     {item.extracted_period_label && <div className="text-xs">Período · {item.extracted_period_label}</div>}
                   </TableCell>
                   <TableCell label="Extraído">

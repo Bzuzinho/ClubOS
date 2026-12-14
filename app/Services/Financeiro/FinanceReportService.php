@@ -49,13 +49,22 @@ class FinanceReportService
         [$start, $end] = $this->resolveDateRange($filters);
 
         $monthlyInvoices = $this->queryService->visibleMonthlyInvoices($filters)
-            ->get(['id', 'user_id', 'centro_custo_id', 'valor_total', 'valor_pago', 'valor_em_aberto', 'estado_pagamento', 'data_pagamento', 'data_fatura']);
+            ->get(['id', 'user_id', 'centro_custo_id', 'valor_total', 'valor_pago', 'valor_em_aberto', 'estado_pagamento', 'data_pagamento', 'data_fatura', 'mes'])
+            ->filter(function ($invoice) use ($start, $end) {
+                $month = $invoice->mes;
+                if ($month && preg_match('/^\d{4}-\d{2}$/', $month)) {
+                    return (!$start || $month >= $start->format('Y-m')) && (!$end || $month <= $end->format('Y-m'));
+                }
+
+                return (!$start || $invoice->data_fatura >= $start) && (!$end || $invoice->data_fatura <= $end);
+            });
 
         $paidMonthlyInvoices = $this->queryService->paidMonthlyInvoices($start, $end, $filters)
             ->get(['id', 'user_id', 'centro_custo_id', 'valor_total', 'valor_pago', 'valor_em_aberto', 'data_pagamento', 'data_fatura']);
 
         $reportRows = $this->buildReportRows(
-            $this->financialReportingFactService->paidFacts($start, $end, $filters)
+            $this->financialReportingFactService->paidFacts(null, null, $filters)
+                ->filter(fn ($row) => (!$start || $row['paid_at'] >= $start) && (!$end || $row['paid_at'] <= $end))
         );
 
         return [
