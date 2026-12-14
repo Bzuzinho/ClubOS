@@ -25,3 +25,8 @@ Route::put('eventos/{event}/participantes/{user}', [EventosController::class, 'u
 Route::get('eventos-stats', [EventosController::class, 'stats'])
     ->middleware(['module.access:eventos', 'permission.access:eventos.resultados,view'])
     ->name('eventos.stats');
+
+Route::get('eventos/{event}/tarefas', [\App\Http\Controllers\EventWorkController::class, 'index'])
+    ->middleware(['module.access:eventos', 'permission.access:eventos.calendario,edit'])->name('eventos.tarefas.index');
+Route::post('eventos/{event}/tarefas', [\App\Http\Controllers\EventWorkController::class, 'store'])
+    ->middleware(['module.access:eventos', 'permission.access:eventos.calendario,edit'])->name('eventos.tarefas.store');

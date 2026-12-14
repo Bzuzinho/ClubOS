@@ -15,6 +15,9 @@ class UpdateEventRequest extends FormRequest
     public function rules(): array
     {
         return [
+            'componentes' => ['sometimes', 'array', 'list', 'max:17'],
+            'componentes.*' => ['string', 'distinct', \Illuminate\Validation\Rule::in(array_keys(\App\Services\Eventos\EventComponentCatalog::labels()))],
+            'confirmar_desativacao_financeiro' => ['sometimes', 'boolean'],
             'titulo' => ['required', 'string', 'max:255'],
             'descricao' => ['nullable', 'string'],
             'data_inicio' => ['required', 'date'],

@@ -1200,6 +1200,7 @@ Próximo passo imediato: validar H7a em dispositivos reais, incluindo entrega do
 
 | Data | Módulo | Desenvolvimento / análise | Evidência | Estado / pendências |
 |---|---|---|---|---|
+| 2026-12-14 | Eventos e Configurações | Modelos por tipo, 17 áreas opcionais, tarefas com prazo e responsável, proteção do histórico e dependências de taxas e transportes. | EventComponentCatalog, EventTemplatesPanel, EventWorkController, EventComponentsTest e 525 rotas. | Planeamento por área. Pendentes fichas de clubes externos, inscrições coletivas e ligação de documentos à edição. |
 | 2026-12-14 | Financeiro e Configurações | Índice cifrado das seis consultas comerciais, por empresa e recurso, com publicação apenas de leituras completas. | WintouchSyncTest, WintouchSyncPanel, 522 rotas e [manual](CLUBOS_AUTONOMIA.md) | Sem associação financeira ou emissão. Validar o primeiro ciclo real. |
 | 2026-12-14 | Publicação Wintouch | Antes da primeira ativação, testar cópia externa atual, configuração recuperada e hash dos PDF, sem rotação extra. | preflight-wintouch.sh, DisasterRecoveryContractTest | Falha interrompe antes da migração e da troca de versão. |
 | 2026-12-14 | Configurações e Financeiro | Administrador testa, substitui ou remove chave Wintouch cifrada. Uma tabela nova e uma rota PUT local. | WintouchSettingsTest, WintouchReadTest, WebRouteTopologyAuditTest e [manual](CLUBOS_AUTONOMIA.md) | Licença assumida pela Direção. Falta ativação real. |

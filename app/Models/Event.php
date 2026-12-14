@@ -17,6 +17,7 @@ class Event extends Model
 
 
     protected $fillable = [
+        'componentes',
         'titulo',
         'descricao',
         'data_inicio',
@@ -53,6 +54,7 @@ class Event extends Model
     ];
 
     protected $casts = [
+        'componentes' => 'array',
         'data_inicio' => 'date',
         'data_fim' => 'date',
         'transporte_necessario' => 'boolean',

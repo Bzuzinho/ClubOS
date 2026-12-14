@@ -49,6 +49,7 @@ class EventLifecycleService
      */
     public function create(array $data, array $ageGroupIds): Event
     {
+        $data = EventComponentCatalog::prepare($data);
         $data['publicos_alvo'] ??= $this->defaultAudiences($data, $ageGroupIds);
 
         return DB::transaction(function () use ($data, $ageGroupIds): Event {
@@ -69,7 +70,16 @@ class EventLifecycleService
         return DB::transaction(function () use ($event, $data, $ageGroupIds): Event {
             $lockedEvent = Event::query()->lockForUpdate()->findOrFail($event->id);
             $data = $this->preserveCompetitionOwnedProjectionFields($lockedEvent, $data);
+            $data = EventComponentCatalog::prepare($data, $lockedEvent);
             $this->guardAthleteAudienceRemoval($lockedEvent, $data);
+
+            $candidate = (clone $lockedEvent)->fill($data);
+            if ($candidate->isDirty('componentes') && ! array_diff(array_keys($candidate->getDirty()), ['componentes'])
+                && $lockedEvent->ageGroups()->pluck('age_groups.id')->sort()->values()->all() === collect($ageGroupIds)->sort()->values()->all()) {
+                $lockedEvent->update(['componentes' => $data['componentes']]);
+
+                return $lockedEvent->fresh(['ageGroups']);
+            }
 
             $this->deleteRecurringChildren($lockedEvent);
 
@@ -156,6 +166,9 @@ class EventLifecycleService
 
     private function deleteSingleEvent(Event $event): void
     {
+        if (DB::table('event_work_items')->where('event_id', $event->id)->exists()) {
+            throw ValidationException::withMessages(['titulo' => 'Existem tarefas associadas. Para preservar o histórico, cancele o evento em vez de o eliminar ou recriar.']);
+        }
         $event->convocationGroups()
             ->lockForUpdate()
             ->get()

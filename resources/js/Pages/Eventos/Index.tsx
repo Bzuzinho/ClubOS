@@ -241,6 +241,7 @@ export default function EventosIndex({
             {activeTab === 'eventos' ? (
               <Suspense fallback={<TabFallback />}>
                 <EventosList
+                  eventComponents={page.props.eventComponents as import('@/Components/Eventos/EventComponents').EventComponentsConfig | undefined}
                   events={eventos}
                   costCenters={costCenters}
                   eventTypes={eventTypes}

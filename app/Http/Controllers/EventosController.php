@@ -55,6 +55,7 @@ class EventosController extends Controller
 
         return Inertia::render('Eventos/Index', [
             ...$basePayload,
+            'eventComponents' => \App\Services\Eventos\EventComponentCatalog::payload(),
             'permissions' => $permissions,
             'users' => Inertia::lazy(function () use ($permissions, $useDefaultCache) {
                 abort_unless($permissions['convocatorias'] || $permissions['resultados'], 403);
@@ -161,7 +162,7 @@ class EventosController extends Controller
                 'observacoes', 'convocatoria_ficheiro', 'regulamento_ficheiro',
                 'recorrente', 'recorrencia_data_inicio', 'recorrencia_data_fim',
                 'recorrencia_dias_semana', 'evento_pai_id', 'criado_por',
-                'created_at', 'tipo_config_id', 'centro_custo_id'
+                'created_at', 'tipo_config_id', 'centro_custo_id', 'componentes'
             )
             ->orderBy('data_inicio', 'desc')
             ->get()
