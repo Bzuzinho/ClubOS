@@ -1,3 +1,4 @@
+import { useFinancePeriod } from './FinancePeriod';
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { Card } from '@/Components/ui/card';
 import { FinanceDashboardData } from './types';
@@ -9,7 +10,20 @@ interface DashboardTabProps {
   dashboardData: FinanceDashboardData;
 }
 
-export function DashboardTab({ dashboardData }: DashboardTabProps) {
+export function DashboardTab({ dashboardData: global }: DashboardTabProps) {
+  const period = useFinancePeriod();
+  const [slice, setSlice] = useState<Partial<FinanceDashboardData> & {opening:number;closing:number}>();
+  const [failed, setFailed] = useState(false);
+  useEffect(()=>{
+    const controller=new AbortController();
+    const params=new URLSearchParams({from:period.from,to:period.to});
+    fetch(route('financeiro.period-dashboard')+'?'+params, {signal:controller.signal,headers:{Accept:'application/json'}})
+      .then(response=>{if(!response.ok) throw Error(); return response.json();})
+      .then(data=>{if(!controller.signal.aborted) setSlice(data);})
+      .catch(()=>{if(!controller.signal.aborted) setFailed(true);});
+    return ()=>controller.abort();
+  },[period,global]);
+  const dashboardData={...global,...slice};
   const [showCharts, setShowCharts] = useState(false);
 
   useEffect(() => {
@@ -26,6 +40,8 @@ export function DashboardTab({ dashboardData }: DashboardTabProps) {
     return () => globalThis.clearTimeout(timeoutId);
   }, []);
 
+  if (failed) return <p role="alert">Não foi possível consultar os valores deste período. Volte a aplicar o filtro.</p>;
+  if (!slice) return <p role="status">A calcular o período…</p>;
   const normalizedDashboard = {
     totalGeral: Number(dashboardData?.total_geral ?? 0),
     receitasMes: Number(dashboardData?.receitas_mes ?? 0),
@@ -71,18 +87,18 @@ export function DashboardTab({ dashboardData }: DashboardTabProps) {
   const saldoCard = (
     <Card className="h-full p-2 sm:p-2.5">
       <div className="mb-1 flex items-center justify-between">
-        <h3 className="text-xs font-semibold sm:text-sm">Saldo Atual</h3>
+        <h3 className="text-xs font-semibold sm:text-sm">Saldo dos movimentos registados</h3>
         <Wallet size={16} className="text-primary" />
       </div>
       <div className="space-y-1.5">
         <div className="flex items-center justify-between rounded-lg bg-muted/50 p-1.5">
-          <span className="text-xs font-medium">Saldo Total</span>
-          <span className={`text-base font-bold sm:text-lg ${normalizedDashboard.totalGeral >= 0 ? 'text-green-600' : 'text-red-600'}`}>
-            €{normalizedDashboard.totalGeral.toFixed(2)}
+          <span className="text-xs font-medium">Saldo inicial dos registos pagos</span>
+          <span className={`text-base font-bold sm:text-lg ${slice.opening >= 0 ? 'text-green-600' : 'text-red-600'}`}>
+            €{slice.opening.toFixed(2)}
           </span>
         </div>
         <div className="flex items-center justify-between rounded-lg bg-muted/50 p-1.5">
-          <span className="text-xs font-medium">Saldo do Mês</span>
+          <span className="text-xs font-medium">Variação</span>
           <span className={`text-base font-bold sm:text-lg ${saldoMes >= 0 ? 'text-green-600' : 'text-red-600'}`}>
             €{saldoMes.toFixed(2)}
           </span>
@@ -111,9 +127,9 @@ export function DashboardTab({ dashboardData }: DashboardTabProps) {
         <Card className="p-2 sm:p-3">
           <div className="flex items-start justify-between gap-1">
             <div className="min-w-0 flex-1">
-              <p className="text-xs text-muted-foreground font-medium leading-tight">Total Geral</p>
+              <p className="text-xs text-muted-foreground font-medium leading-tight">Saldo no fim do período</p>
               <p className="text-lg sm:text-xl font-bold text-primary mt-0.5 truncate">
-                €{normalizedDashboard.totalGeral.toFixed(2)}
+                €{slice.closing.toFixed(2)}
               </p>
             </div>
             <div className="p-1.5 rounded-lg bg-primary/10 flex-shrink-0">
@@ -125,7 +141,7 @@ export function DashboardTab({ dashboardData }: DashboardTabProps) {
         <Card className="p-2 sm:p-3">
           <div className="flex items-start justify-between gap-1">
             <div className="min-w-0 flex-1">
-              <p className="text-xs text-muted-foreground font-medium leading-tight">Receitas Mês</p>
+              <p className="text-xs text-muted-foreground font-medium leading-tight">Receitas do período</p>
               <p className="text-lg sm:text-xl font-bold text-green-600 mt-0.5 truncate">
                 €{normalizedDashboard.receitasMes.toFixed(2)}
               </p>
@@ -139,7 +155,7 @@ export function DashboardTab({ dashboardData }: DashboardTabProps) {
         <Card className="p-2 sm:p-3">
           <div className="flex items-start justify-between gap-1">
             <div className="min-w-0 flex-1">
-              <p className="text-xs text-muted-foreground font-medium leading-tight">Mensalidades Vencidas</p>
+              <p className="text-xs text-muted-foreground font-medium leading-tight">Mensalidades vencidas · global</p>
               <p className="text-lg sm:text-xl font-bold text-red-600 mt-0.5 truncate">
                 €{normalizedDashboard.mensalidadesVencidas.toFixed(2)}
               </p>
@@ -153,7 +169,7 @@ export function DashboardTab({ dashboardData }: DashboardTabProps) {
         <Card className="p-2 sm:p-3">
           <div className="flex items-start justify-between gap-1">
             <div className="min-w-0 flex-1">
-              <p className="text-xs text-muted-foreground font-medium leading-tight">Pendentes</p>
+              <p className="text-xs text-muted-foreground font-medium leading-tight">Pendentes globais</p>
               <p className="text-lg sm:text-xl font-bold text-orange-600 mt-0.5 truncate">
                 €{normalizedDashboard.movimentosPendentes.toFixed(2)}
               </p>
@@ -167,7 +183,7 @@ export function DashboardTab({ dashboardData }: DashboardTabProps) {
         <Card className="p-2 sm:p-3">
           <div className="flex items-start justify-between gap-1">
             <div className="min-w-0 flex-1">
-              <p className="text-xs text-muted-foreground font-medium leading-tight">Despesas Mês</p>
+              <p className="text-xs text-muted-foreground font-medium leading-tight">Despesas do período</p>
               <p className="text-lg sm:text-xl font-bold text-red-600 mt-0.5 truncate">
                 €{normalizedDashboard.despesasMes.toFixed(2)}
               </p>

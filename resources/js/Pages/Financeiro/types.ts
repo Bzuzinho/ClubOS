@@ -35,6 +35,7 @@ export interface Fatura {
   oculta?: boolean;
   estado_pagamento: 'pendente' | 'pago' | 'vencido' | 'parcial' | 'cancelado';
   data_pagamento?: string | null;
+  recibo_emitido_em?: string | null;
   numero_recibo?: string | null;
   referencia_pagamento?: string | null;
   metodo_pagamento?: string | null;

@@ -105,29 +105,7 @@ class FinanceiroController extends Controller
         ]);
 
         try {
-            $faturas = Cache::remember('financeiro:faturas', 60, fn () =>
-                $this->invoiceFinancialSnapshotQuery()
-                    ->with(['user:id,name', 'user.dadosPessoais'])
-                    ->withExists([
-                        'fiscalDocumentRequests as has_fiscal_document_request',
-                        'fiscalDocumentRequests as has_registered_fiscal_document' => function ($query): void {
-                            $query
-                                ->whereNotNull('external_document_number')
-                                ->where('external_document_number', '!=', '');
-                        },
-                    ])
-                    ->orderBy('data_emissao', 'desc')
-                    ->limit(1000)
-                    ->get()
-                    ->map(function ($fatura) {
-                        $fatura = $this->normalizeInvoiceFinancialAmounts($fatura);
-                        $fatura->valor_total = (float) $fatura->valor_total;
-                        $fatura->owner_name = $fatura->user
-                            ? $this->memberFiscalDataResolver->resolve($fatura->user)['nome']
-                            : null;
-
-                        return $fatura;
-                    })
+            $faturas = Cache::remember('financeiro:faturas', 60, fn () => $this->invoiceRows()
             );
         } catch (\Exception $e) {
             \Log::error('FinanceiroController::index - Faturas query failed: ' . $e->getMessage());
@@ -139,8 +117,7 @@ class FinanceiroController extends Controller
             ->values();
 
         try {
-            $faturaItens = Cache::remember('financeiro:fatura_itens', 60, fn () =>
-                InvoiceItem::orderBy('created_at', 'desc')->limit(3000)->get()
+            $faturaItens = Cache::remember('financeiro:fatura_itens', 60, fn () => $this->invoiceLines()
             );
         } catch (\Exception $e) {
             \Log::error('FinanceiroController::index - FaturaItens query failed: ' . $e->getMessage());
@@ -148,13 +125,7 @@ class FinanceiroController extends Controller
         }
 
         try {
-            $movimentos = Cache::remember('financeiro:movimentos', 60, fn () =>
-                Movement::with(['user:id,name,nome_completo', 'user.dadosPessoais:id,user_id,nome_completo'])
-                    ->orderBy('data_emissao', 'desc')->limit(1000)->get()->map(function ($movimento) {
-                    $movimento->valor_total = (float) $movimento->valor_total;
-
-                    return $this->decorateMovementForResponse($movimento);
-                })
+            $movimentos = Cache::remember('financeiro:movimentos', 60, fn () => $this->movementRows()
             );
         } catch (\Exception $e) {
             \Log::error('FinanceiroController::index - Movimentos query failed: ' . $e->getMessage());
@@ -162,8 +133,7 @@ class FinanceiroController extends Controller
         }
 
         try {
-            $movimentoItens = Cache::remember('financeiro:movimento_itens', 60, fn () =>
-                MovementItem::orderBy('created_at', 'desc')->limit(3000)->get()
+            $movimentoItens = Cache::remember('financeiro:movimento_itens', 60, fn () => $this->movementLines()
             );
         } catch (\Exception $e) {
             \Log::error('FinanceiroController::index - MovimentoItens query failed: ' . $e->getMessage());
@@ -171,19 +141,7 @@ class FinanceiroController extends Controller
         }
 
         try {
-            $lancamentos = Cache::remember('financeiro:lancamentos', 60, fn () =>
-                FinancialEntry::with([
-                    'bankStatement:id,conciliado,conciliacao_status',
-                    'usuario:id,name,nome_completo',
-                    'usuario.dadosPessoais:id,user_id,nome_completo',
-                ])
-                    ->orderBy('data', 'desc')
-                    ->limit(1000)
-                    ->get()
-                    ->map(function ($lancamento) {
-                    $lancamento->valor = (float) $lancamento->valor;
-                    return $lancamento;
-                })
+            $lancamentos = Cache::remember('financeiro:lancamentos', 60, fn () => $this->entryRows()
             );
         } catch (\Exception $e) {
             \Log::error('FinanceiroController::index - Lancamentos query failed: ' . $e->getMessage());
@@ -384,7 +342,69 @@ class FinanceiroController extends Controller
         ];
     }
 
-    private function buildFiscalRequestsPayload(): Collection
+    private function invoiceRows(bool $full = false): Collection
+    {
+        return $this->invoiceFinancialSnapshotQuery()
+                ->with(['user:id,name', 'user.dadosPessoais'])
+                ->withExists([
+                    'fiscalDocumentRequests as has_fiscal_document_request',
+                    'fiscalDocumentRequests as has_registered_fiscal_document' => function ($query): void {
+                        $query
+                            ->whereNotNull('external_document_number')
+                            ->where('external_document_number', '!=', '');
+                    },
+                ])
+                ->orderBy('data_emissao', 'desc')
+                ->when(!$full, fn ($query) => $query->limit(1000))
+                ->get()
+                ->map(function ($fatura) {
+                    $fatura = $this->normalizeInvoiceFinancialAmounts($fatura);
+                    $fatura->valor_total = (float) $fatura->valor_total;
+                    $fatura->owner_name = $fatura->user
+                        ? $this->memberFiscalDataResolver->resolve($fatura->user)['nome']
+                        : null;
+
+                    return $fatura;
+                });
+    }
+
+    private function invoiceLines(bool $full = false): Collection
+    {
+        return InvoiceItem::orderBy('created_at', 'desc')->when(!$full, fn ($query) => $query->limit(3000))->get();
+    }
+
+    private function movementRows(bool $full = false): Collection
+    {
+        return Movement::with(['user:id,name,nome_completo', 'user.dadosPessoais:id,user_id,nome_completo'])
+                ->orderBy('data_emissao', 'desc')->when(!$full, fn ($query) => $query->limit(1000))->get()->map(function ($movimento) {
+                $movimento->valor_total = (float) $movimento->valor_total;
+
+                return $this->decorateMovementForResponse($movimento);
+            });
+    }
+
+    private function movementLines(bool $full = false): Collection
+    {
+        return MovementItem::orderBy('created_at', 'desc')->when(!$full, fn ($query) => $query->limit(3000))->get();
+    }
+
+    private function entryRows(bool $full = false): Collection
+    {
+        return FinancialEntry::with([
+                'bankStatement:id,conciliado,conciliacao_status',
+                'usuario:id,name,nome_completo',
+                'usuario.dadosPessoais:id,user_id,nome_completo',
+            ])
+                ->orderBy('data', 'desc')
+                ->when(!$full, fn ($query) => $query->limit(1000))
+                ->get()
+                ->map(function ($lancamento) {
+                $lancamento->valor = (float) $lancamento->valor;
+                return $lancamento;
+            });
+    }
+
+    private function buildFiscalRequestsPayload(bool $full = false): Collection
     {
         return FiscalDocumentRequest::query()
             ->with([
@@ -403,7 +423,7 @@ class FinanceiroController extends Controller
                     });
             })
             ->latest('created_at')
-            ->limit(1000)
+            ->when(!$full, fn ($query) => $query->limit(1000))
             ->get();
     }
 
@@ -1915,18 +1935,51 @@ class FinanceiroController extends Controller
             });
     }
 
-    public function statementPeriod(Request $request): JsonResponse
+    public function periodDashboard(Request $request): JsonResponse
     {
-        $dates = $request->validate([
-            'date_from' => 'required|date_format:Y-m-d',
-            'date_to' => 'required|date_format:Y-m-d|after_or_equal:date_from',
+        if ($request->has('section')) {
+            $section = $request->validate(['section' => ['required', 'in:invoices,movements,fiscal']])['section'];
+            if ($section === 'movements') {
+                $movimentos = $this->movementRows(true);
+                $lancamentos = $this->entryRows(true);
+                $payload = [
+                    'movimentos' => $movimentos,
+                    'lancamentos' => $lancamentos,
+                    'movimentoItens' => $this->movementLines(true),
+                    'movimentosFinanceiros' => $this->buildFinancialMovementsPayload($movimentos, $lancamentos),
+                ];
+            } elseif ($section === 'invoices') {
+                $payload = ['faturas' => $this->invoiceRows(true), 'faturaItens' => $this->invoiceLines(true)];
+            } else {
+                $payload = ['fiscalRequests' => $this->buildFiscalRequestsPayload(true)];
+            }
+
+            return response()->json($payload)->header('Cache-Control', 'private, no-store');
+        }
+
+        $range = $request->validate([
+            'from' => ['nullable', 'required_with:to', 'date_format:Y-m-d'],
+            'to' => ['nullable', 'required_with:from', 'date_format:Y-m-d', 'after_or_equal:from'],
         ]);
 
-        return response()->json($this->statementWindow($dates['date_from'], $dates['date_to']))
+        return response()->json($this->financeDashboardService->period($range['from'] ?? null, $range['to'] ?? null))
             ->header('Cache-Control', 'private, no-store');
     }
 
-    private function statementWindow(?string $from = null, ?string $to = null): Collection
+    public function statementPeriod(Request $request): JsonResponse
+    {
+        $dates = $request->validate([
+            'history' => ['sometimes', 'boolean'],
+            'page' => ['sometimes', 'integer', 'min:1', 'max:100000'],
+            'date_from' => ['nullable', 'required_unless:history,1', 'required_with:date_to', 'date_format:Y-m-d'],
+            'date_to' => ['nullable', 'required_unless:history,1', 'required_with:date_from', 'date_format:Y-m-d', 'after_or_equal:date_from'],
+        ]);
+
+        return response()->json($this->statementWindow($dates['date_from'] ?? null, $dates['date_to'] ?? null, $dates['page'] ?? null))
+            ->header('Cache-Control', 'private, no-store');
+    }
+
+    private function statementWindow(?string $from = null, ?string $to = null, ?int $page = null): Collection
     {
         $statements = BankStatement::query()
             ->with([
@@ -1939,7 +1992,8 @@ class FinanceiroController extends Controller
             ->when($from, fn ($q) => $q->whereDate('data_movimento', '>=', $from))
             ->when($to, fn ($q) => $q->whereDate('data_movimento', '<=', $to))
             ->orderByDesc('data_movimento')->orderByDesc('created_at')->orderByDesc('id')
-            ->limit($from ? 1001 : 1000)
+            ->offset((($page ?? 1) - 1) * 1000)
+            ->limit($from && !$page ? 1001 : 1000)
             ->get();
 
         if ($statements->count() > 1000) {

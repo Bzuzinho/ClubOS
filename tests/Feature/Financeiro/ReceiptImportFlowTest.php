@@ -50,6 +50,19 @@ class ReceiptImportFlowTest extends TestCase
         $this->assertDatabaseCount('bank_transaction_allocations', 0);
     }
 
+    public function test_receipt_history_filters_batches_by_issue_day_inclusive(): void
+    {
+        $this->actingAs($admin = User::factory()->admin()->create());
+        $this->bindExtractor(['period.pdf' => "Recibo N RC-555\nData 01/09/2026\nValor 50,00 EUR"]);
+        app(ReceiptImportService::class)->createBatchFromPayloads([
+            ['name' => 'period.pdf', 'contents' => 'PERIOD'],
+        ], $admin);
+        $url = route('financeiro.receipt-imports.index');
+        $this->getJson($url.'?from=2026-09-01&to=2026-09-01')->assertOk()->assertJsonPath('total_batches', 1);
+        $this->getJson($url.'?from=2026-08-01&to=2026-08-31')->assertOk()->assertJsonPath('total_batches', 0);
+        $this->getJson($url.'?page=2')->assertOk()->assertJsonCount(0, 'batches');
+    }
+
     public function test_it_marks_duplicate_items_by_file_hash_and_receipt_number(): void
     {
         $admin = User::factory()->admin()->create();

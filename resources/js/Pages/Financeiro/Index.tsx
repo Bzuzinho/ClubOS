@@ -1,3 +1,4 @@
+import { FinancePeriodContext, financePeriod, PeriodPicker } from './FinancePeriod';
 import { Head, usePage } from '@inertiajs/react';
 import { Suspense, lazy, useEffect, useState } from 'react';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
@@ -108,6 +109,8 @@ export default function FinanceiroIndex({
     || accessPermissions.some((permission) => permission.permission_node_id === 'financeiro.importacao_recibos' && permission.can_view);
   const canEditReceiptImports = page.props.auth?.user?.perfil === 'admin'
     || accessPermissions.some((permission) => permission.permission_node_id === 'financeiro.importacao_recibos' && permission.can_edit);
+  const [revision, revise] = useState(0);
+  const [period, applyPeriod] = useState(() => financePeriod('recovery'));
   const [activeTab, setActiveTab] = useUrlTab(FINANCE_TABS, 'dashboard');
   const [faturasState, setFaturas] = useState<Fatura[]>(faturas || []);
   const [mensalidadesFaturasState, setMensalidadesFaturas] = useState<Fatura[]>(mensalidadesFaturas || []);
@@ -165,6 +168,48 @@ export default function FinanceiroIndex({
       setActiveTab('dashboard');
     }
   }, [activeTab, hasReceiptImportViewPermission, setActiveTab]);
+
+  const [fiscalRows, setFiscalRows] = useState(fiscalRequests);
+  useEffect(() => setFiscalRows(fiscalRequests), [fiscalRequests]);
+  const [historyStatus, setHistoryStatus] = useState('');
+  useEffect(() => {
+    const controller = new AbortController();
+    const sections: string[] = [];
+    const operational = ['mensalidades', 'movimentos', 'banco'].includes(activeTab);
+    if (operational && (faturas?.length >= 1000 || faturaItens?.length >= 3000)) sections.push('invoices');
+    if (operational && (movimentos?.length >= 1000 || movimentoItens?.length >= 3000 || lancamentos?.length >= 1000)) sections.push('movements');
+    if (activeTab === 'emissao-fiscal' && fiscalRequests?.length >= 1000) sections.push('fiscal');
+    if (!sections.length) {
+      setHistoryStatus('');
+      return;
+    }
+    setHistoryStatus('A carregar o histórico completo…');
+    Promise.all(sections.map(async section => {
+      const response = await fetch(route('financeiro.period-dashboard')+'?section='+section, {
+        signal: controller.signal, headers: {Accept:'application/json'},
+      });
+      if (!response.ok) throw Error();
+      return response.json() as Promise<Partial<Props>>;
+    })).then(results => {
+      if (controller.signal.aborted) return;
+      for (const data of results) {
+        if (data.faturas) {
+          setFaturas(data.faturas);
+          setMensalidadesFaturas(data.faturas.filter(row => row.tipo === 'mensalidade'));
+        }
+        if (data.faturaItens) setFaturaItens(data.faturaItens);
+        if (data.movimentos) setMovimentos(data.movimentos);
+        if (data.movimentosFinanceiros) setMovimentosFinanceiros(data.movimentosFinanceiros);
+        if (data.movimentoItens) setMovimentoItens(data.movimentoItens);
+        if (data.lancamentos) setLancamentos(data.lancamentos);
+        if (data.fiscalRequests) setFiscalRows(data.fiscalRequests);
+      }
+      setHistoryStatus('');
+    }).catch(() => {
+      if (!controller.signal.aborted) setHistoryStatus('Histórico incompleto. Volte a aplicar o período para tentar novamente.');
+    });
+    return () => controller.abort();
+  }, [activeTab, revision, faturas, faturaItens, movimentos, movimentoItens, lancamentos, fiscalRequests]);
 
   const updateFaturasState = (updater: React.SetStateAction<Fatura[]>) => {
     setFaturas((current) => {
@@ -225,6 +270,9 @@ export default function FinanceiroIndex({
               </TabsTrigger>
           </ModuleTabsList>
 
+          <PeriodPicker period={period} apply={next=>{applyPeriod(next); revise(n=>n+1);}} tab={activeTab}/>
+          {historyStatus ? <p role="status">{historyStatus}</p> : (
+          <FinancePeriodContext.Provider key={revision+period.mode+period.from+period.to} value={period}>
           <TabsContent value="dashboard" className={moduleTabbedContentClass}>
             {activeTab === 'dashboard' ? (
               <Suspense fallback={<TabFallback />}>
@@ -327,10 +375,11 @@ export default function FinanceiroIndex({
           <TabsContent value="emissao-fiscal" className={moduleTabbedContentClass}>
             {activeTab === 'emissao-fiscal' ? (
               <Suspense fallback={<TabFallback />}>
-                <FiscalDocumentsTab fiscalRequests={fiscalRequests || []} />
+                <FiscalDocumentsTab fiscalRequests={fiscalRows || []} />
               </Suspense>
             ) : null}
           </TabsContent>
+          </FinancePeriodContext.Provider>)}
         </Tabs>
       </div>
     </AuthenticatedLayout>

@@ -34,6 +34,9 @@ class ReceiptImportController extends Controller
 
         $data = $request->validate([
             'status' => ['nullable', 'string', 'max:30'],
+            'page' => ['sometimes', 'integer', 'min:1', 'max:100000'],
+            'from' => ['nullable', 'required_with:to', 'date_format:Y-m-d'],
+            'to' => ['nullable', 'required_with:from', 'date_format:Y-m-d', 'after_or_equal:from'],
             'batch_id' => ['nullable', 'uuid', 'exists:receipt_import_batches,id'],
             'paid_user_id' => ['sometimes', 'uuid'],
             'include_options' => ['nullable', 'boolean'],
@@ -55,18 +58,26 @@ class ReceiptImportController extends Controller
                 'items.bankStatement:id,data_movimento,descricao,valor,conciliado,valor_conciliado,valor_por_conciliar,conciliacao_status,conta',
             ])
             ->when(!empty($data['status']), fn ($query) => $query->where('status', $data['status']))
-            ->orderByDesc('created_at');
+            ->orderByDesc('created_at')->orderByDesc('id');
 
         if (!empty($data['batch_id'])) {
             $query->whereKey($data['batch_id']);
         } else {
-            $query->limit(10);
+            if (isset($data['from'], $data['to'])) {
+                $query->whereHas('items', fn ($items) => $items->where(fn ($q) => $q
+                    ->whereNull('recibo_emitido_em')
+                    ->orWhere(fn ($d) => $d->whereDate('recibo_emitido_em', '>=', $data['from'])
+                        ->whereDate('recibo_emitido_em', '<=', $data['to']))));
+            }
+            $totalBatches = (clone $query)->count();
+            $query->forPage($data['page'] ?? 1, 10);
         }
 
         $batches = $query->get()->map(fn (ReceiptImportBatch $batch) => $this->serializeBatch($batch));
 
         $payload = [
             'batches' => $batches,
+            'total_batches' => $totalBatches ?? $batches->count(),
             'latest_batch_id' => $batches->first()['id'] ?? null,
         ];
 

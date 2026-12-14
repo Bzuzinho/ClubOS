@@ -1,3 +1,4 @@
+import { matchesPeriod, useFinancePeriod } from './FinancePeriod';
 import { useEffect, useMemo, useState } from 'react';
 import { router, usePage } from '@inertiajs/react';
 import { Movimento, MovimentoFinanceiro, MovimentoItem, User, Supplier, CentroCusto, Product, LancamentoFinanceiro, PaymentMethod, ExtratoBancario } from './types';
@@ -50,7 +51,8 @@ export function MovimentosTab({
   const { props } = usePage<{ paymentMethods?: PaymentMethod[]; extratos?: ExtratoBancario[] }>();
   const { defaultFinancialEntityName } = useClubSettings();
   const allMovimentos = movimentos || [];
-  const displayedMovimentos = movimentosFinanceiros || [];
+  const period = useFinancePeriod();
+  const displayedMovimentos = useMemo(() => (movimentosFinanceiros || []).filter(m => matchesPeriod(period, m.data_emissao)), [period, movimentosFinanceiros]);
   const paymentMethods = props.paymentMethods || [];
   const extratos = props.extratos || [];
   const toNumber = (value: unknown, fallback = 0): number => {
