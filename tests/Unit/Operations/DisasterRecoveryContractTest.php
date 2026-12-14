@@ -28,6 +28,17 @@ final class DisasterRecoveryContractTest extends TestCase
         $this->root = dirname(__DIR__, 3);
     }
 
+    public function test_first_wintouch_release_requires_verified_restore_before_migrations(): void
+    {
+        $deploy = $this->read('bin/remote-deploy-backend.sh');
+        $this->assertStringContainsString('preflight-wintouch.sh', $deploy);
+        $this->assertLessThan(strpos($deploy, 'migrate --force'), strpos($deploy, 'preflight-wintouch.sh'));
+        $script = $this->read('scripts/ops/dr/preflight-wintouch.sh');
+        foreach (['backup-local-postgres.sh', 'backup-offsite.sh', 'restore-test-offsite.sh', 'receipt_rows_verified', 'receipt_pdf_count', 'object##*/', 'source_dump='] as $required) {
+            $this->assertStringContainsString($required, $script);
+        }
+    }
+
     public function test_local_backup_requires_postgresql_17_and_validates_restore_catalogue(): void
     {
         $script = $this->read('scripts/ops/database/backup-local-postgres.sh');

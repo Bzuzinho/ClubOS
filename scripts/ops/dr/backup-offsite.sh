@@ -136,9 +136,11 @@ apply_retention() {
     done
 }
 
-apply_retention daily "${DR_RETENTION_DAILY}"
-apply_retention weekly "${DR_RETENTION_WEEKLY}"
-apply_retention monthly "${DR_RETENTION_MONTHLY}"
+if [[ "${DR_PREDEPLOY:-0}" != 1 ]]; then
+    apply_retention daily "${DR_RETENTION_DAILY}"
+    apply_retention weekly "${DR_RETENTION_WEEKLY}"
+    apply_retention monthly "${DR_RETENTION_MONTHLY}"
+fi
 
 dr_state_write last-offsite-success \
     "receipt_pdf_count=${RECEIPT_COUNT}" \

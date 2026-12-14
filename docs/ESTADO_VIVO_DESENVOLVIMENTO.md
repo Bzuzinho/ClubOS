@@ -1200,6 +1200,7 @@ Próximo passo imediato: validar H7a em dispositivos reais, incluindo entrega do
 
 | Data | Módulo | Desenvolvimento / análise | Evidência | Estado / pendências |
 |---|---|---|---|---|
+| 2026-12-14 | Publicação Wintouch | Antes da primeira ativação, testar cópia externa atual, configuração recuperada e hash dos PDF, sem rotação extra. | preflight-wintouch.sh, DisasterRecoveryContractTest | Falha interrompe antes da migração e da troca de versão. |
 | 2026-12-14 | Configurações e Financeiro | Administrador testa, substitui ou remove chave Wintouch cifrada. Uma tabela nova e uma rota PUT local. | WintouchSettingsTest, WintouchReadTest, WebRouteTopologyAuditTest e [manual](CLUBOS_AUTONOMIA.md) | Licença assumida pela Direção. Falta ativação real. |
 | 2026-12-14 | Dependências | Atualização isolada de predis/predis 3.8.0 para 3.8.1 após aviso PKSA-2579-w4mt-p2q2. | composer.lock | Sem alteração ao limite de segurança da CI. |
 | 2026-12-14 | Financeiro 91% → 91% | Diagnóstico opcional Wintouch por GET, sem alterar a emissão manual. | WintouchReadClient, WintouchCheckCommand, WintouchReadTest e [manual](CLUBOS_AUTONOMIA.md) | Simulado. Aguardar substituição da chave, licença e teste autorizado. |

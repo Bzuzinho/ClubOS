@@ -64,6 +64,9 @@ dr_require_file "${EXTRACT_DIR}/manifest.txt"
 dr_require_file "${EXTRACT_DIR}/database/database.dump"
 dr_require_file "${EXTRACT_DIR}/database/database.dump.sha256"
 dr_require_file "${EXTRACT_DIR}/application/.env"
+if [[ "${DR_PREDEPLOY:-0}" == 1 ]]; then
+    cmp -s "${EXTRACT_DIR}/application/.env" "${DR_APP_DIR}/.env" || dr_die 'Configuração recuperada divergente'
+fi
 
 (
     cd "${EXTRACT_DIR}/database"
