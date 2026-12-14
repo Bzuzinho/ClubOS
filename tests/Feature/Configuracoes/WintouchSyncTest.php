@@ -127,6 +127,62 @@ final class WintouchSyncTest extends TestCase
         self::assertSame(1, \App\Models\Invoice::count());
     }
 
+    public function test_receipt_cross_check_reuses_the_bank_engine_and_only_confirms_unique_matches(): void
+    {
+        $entity = (string) Str::uuid();
+        $type = (string) Str::uuid();
+        $doc = ['ID' => (string) Str::uuid(), 'EntityID' => $entity, 'DocumentTypeID' => $type,
+            'DocumentSerieID' => (string) Str::uuid(), 'DocumentNumber' => '1681', 'Date' => '2026-09-11'];
+        \App\Models\DadosPessoais::updateOrCreate(['user_id' => auth()->id()], ['nome_completo' => 'Exemplo Teste', 'nif' => '123456789']);
+        Http::fake(fn ($request) => Http::response(match (true) {
+            str_contains($request->url(), '/entities') => [['ID' => $entity, 'IsClient' => true, 'Name' => 'Exemplo Teste', 'VATNumber' => '123456789']],
+            str_contains($request->url(), '/document_types') => [['ID' => $type, 'Code' => 'FATREC']],
+            str_contains($request->url(), '/product_documents/') => $doc + [
+                'Payments' => [['Amount' => 90]], 'ProductDocumentDetails' => [['Name' => 'Mensalidade setembro 2026']],
+            ],
+            str_contains($request->url(), '/product_documents') => [$doc],
+            default => [],
+        }));
+        foreach (WintouchReadClient::RESOURCES as $resource) {
+            $this->postJson($this->url, compact('resource') + ['offset' => 0])->assertOk();
+        }
+        $bank = \App\Models\BankStatement::create(['conta' => 'TEST', 'data_movimento' => '2026-09-14',
+            'descricao' => 'TRF DE EXEMPLO TESTE', 'valor' => 90, 'saldo' => 90, 'conciliado' => false,
+            'valor_conciliado' => 0, 'valor_por_conciliar' => 90, 'conciliacao_status' => 'unreconciled']);
+        $period = ['from' => '2026-09-01', 'to' => '2026-12-14'];
+        $url = route('financeiro.receipt-imports.index', $period + ['observe' => 1, 'cross' => 1]);
+        $run = $this->getJson($url)->assertOk()->assertJsonPath('refresh.0', $doc['ID'])->json('run');
+        $this->postJson($this->url, ['detail' => $doc['ID'], 'run' => $run])->assertOk();
+        $this->getJson($url)->assertJsonPath('rows.0.reason', 'Sem mensalidade no agregado · 2026-09');
+        $this->assertDatabaseCount('invoices', 0);
+        $fee = \App\Models\Invoice::create([
+            'user_id' => auth()->id(), 'tipo' => 'mensalidade', 'mes' => '2026-09', 'oculta' => false,
+            'data_fatura' => '2026-09-01', 'data_emissao' => '2026-09-01',
+            'data_vencimento' => '2026-09-14', 'valor_total' => 90, 'valor_em_aberto' => 90, 'valor_pago' => 0,
+            'estado_pagamento' => 'pendente',
+        ]);
+        $review = $this->getJson($url)->assertOk()->assertJsonPath('rows.0.reason', null)
+            ->assertJsonPath('rows.0.plan.bank', $bank->id);
+        $this->assertDatabaseCount('payments', 0);
+        $data = $period + ['run' => $run, 'fingerprint' => $review->json('fingerprint')];
+        $apply = route('financeiro.bank-reconciliation-suggestions.confirm-receipts');
+        $duplicate = $bank->replicate();
+        $duplicate->referencia = 'another';
+        $duplicate->save();
+        $this->postJson($apply, $data)->assertStatus(409);
+        $this->assertDatabaseCount('payments', 0);
+        $duplicate->delete();
+        $this->postJson($apply, $data)->assertOk()->assertJsonPath('settled', 1);
+        $this->assertDatabaseHas('invoices', ['numero_recibo' => '1681', 'estado_pagamento' => 'pago']);
+        $this->assertDatabaseHas('fiscal_document_requests', ['external_document_id' => $doc['ID'], 'status' => 'issued']);
+        self::assertTrue($bank->refresh()->conciliado);
+        $this->postJson($apply, $data)->assertStatus(409);
+        $this->assertDatabaseCount('payments', 1);
+        foreach (Http::recorded() as [$request]) {
+            self::assertSame('GET', $request->method());
+        }
+    }
+
     public function test_all_resources_use_get_and_repeated_runs_replace_only_the_completed_index(): void
     {
         $row = ['ID' => (string) Str::uuid(), 'Name' => 'TestName', 'IsClient' => true, 'DocumentTypeID' => (string) Str::uuid(), 'Notes' => 'private'];

@@ -1,0 +1,186 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Services\Financeiro\Wintouch;
+
+use App\Models\BankStatement;
+use App\Models\FiscalDocumentRequest;
+use App\Models\Invoice;
+use App\Services\Financeiro\BankDescriptionParser;
+use Illuminate\Support\Carbon;
+
+final class ReceiptCrossCheck
+{
+    /** Attach independent document evidence to the bank engine. No posting in this pass. */
+    public function analyse(array $report, ?string $from, ?string $to): array
+    {
+        $parser = app(BankDescriptionParser::class);
+        $paid = FiscalDocumentRequest::withTrashed()->whereNotNull('external_document_id')
+            ->pluck('status', 'external_document_id');
+        $fees = Invoice::where('tipo', 'mensalidade')->with(['user:id,name', 'fiscalDocumentRequests'])
+            ->get()->groupBy(fn ($fee) => $fee->user_id.'|'.$fee->mes);
+        $bank = BankStatement::where('valor', '>', 0)
+            ->when($from, fn ($q) => $q->whereDate('data_movimento', '>=', Carbon::parse($from)->subDays(31))
+                ->whereDate('data_movimento', '<=', Carbon::parse($to)->addDays(31)))
+            ->with(['suggestions', 'payments'])->get();
+        $payers = $bank->mapWithKeys(fn ($s) => [$s->id => $parser->normalizeAlias(
+            $parser->extractAliasAfterDe((string) $s->descricao) ?? $s->descricao
+        )]);
+        $rows = [];
+        $claims = [];
+        $refresh = [];
+        foreach ($report['documents'] as $d) {
+            if ($d['resource'] !== 'product_documents') {
+                continue;
+            }
+            $id = $d['id'];
+            $isReceipt = in_array(strtoupper((string) $d['type']), ['FATREC', 'FR'], true);
+            $fresh = $d['detailAt'] && $d['detailAt'] >= now()->subMinutes(30)->timestamp;
+            $registered = $paid->has($id);
+            if ($isReceipt && !$fresh && !$registered && !$d['category']) {
+                $refresh[] = $id;
+            }
+            $names = collect([$d['client'], ...$d['holders']])->map(fn ($n) => $parser->normalizeAlias($n))
+                ->filter(fn ($n) => str_contains($n, ' '));
+            $owners = array_unique([...$d['owners'], ...$d['relatedIds']]);
+            $matches = [];
+            $exact = [];
+            $months = collect($d['lines'])->flatMap(fn ($line) => DocumentObservation::months($line))->unique()->values();
+            $targets = [];
+            $missing = [];
+            $multiple = false;
+            foreach ($months as $month) {
+                $options = collect($owners)->flatMap(fn ($owner) => $fees->get($owner.'|'.$month, collect()));
+                if ($options->count() !== 1) {
+                    $multiple = $multiple || $options->count() > 1;
+                    $missing[] = $month;
+                } else {
+                    $targets[] = $options->first();
+                }
+            }
+            if ($d['date'] && !$registered && $isReceipt && !$d['category']) {
+                $date = Carbon::parse($d['date'])->startOfDay();
+                foreach ($bank as $s) {
+                    $days = abs($s->data_movimento->diffInDays($date, false));
+                    if ($days > 31) {
+                        continue;
+                    }
+                    $direct = $names->containsStrict($payers[$s->id]);
+                    $suggested = $s->suggestions->where('status', 'suggested')->whereIn('user_id', $owners)->isNotEmpty();
+                    if (!$direct && !$suggested) {
+                        continue;
+                    }
+                    $cents = (int) round($s->valor * 100);
+                    $equal = $d['paymentCents'] === $cents;
+                    $matches[] = ['id' => $s->id, 'date' => $s->data_movimento->toDateString(),
+                        'description' => $s->descricao, 'cents' => $cents, 'equal' => $equal,
+                        'evidence' => $direct ? 'Nome do ordenante' : 'Sugestão bancária',
+                        'reconciled' => (bool) $s->conciliado];
+                    if ($equal || $d['paymentCents'] === null) {
+                        $claims['bank'.$s->id][] = $id;
+                    }
+                    if ($direct && $equal && $days <= 7 && (int) round($s->valor_conciliado * 100) === 0 && (int) round($s->availableForReceipt() * 100) === $cents
+                        && !$s->payments->contains('status', 'confirmed') && !$s->suggestions->contains('status', 'rejected')) {
+                        $exact[] = $s;
+                    }
+                }
+            }
+            $ids = collect($targets)->pluck('id')->sort()->values()->all();
+            $total = collect($targets)->sum(fn ($f) => (int) round($f->valor_em_aberto * 100));
+            $ineligible = collect($targets)->contains(fn ($f) => $f->oculta || $f->valor_pago > 0
+                || !in_array($f->estado_pagamento, ['pendente', 'vencido'], true)
+                || $f->numero_recibo || $f->receipt_import_item_id || $f->recibo_emitido_em || $f->recibo_pdf_path
+                || $f->fiscalDocumentRequests->isNotEmpty() || !in_array($f->user_id, $d['owners'], true));
+            $conflict = count($exact) === 1 && $exact[0]->suggestions->where('status', 'suggested')
+                ->contains(fn ($s) => collect($s->suggested_allocations)->pluck('invoice_id')->sort()->values()->all() !== $ids);
+            if (!$registered && $isReceipt && !$d['category']) {
+                foreach ($ids as $invoice) {
+                    $claims['fee'.$invoice][] = $id;
+                }
+            }
+            $reason = match (true) {
+                $registered => $paid[$id] === 'issued' ? 'Registado no ClubOS' : 'Verificar estado fiscal anterior',
+                (bool) $d['category'] => 'Evento · '.$d['category'],
+                !$isReceipt => 'Outro documento comercial',
+                !$d['date'] || !$d['number'] => 'Verificar data ou número',
+                !$fresh => 'Falta obter o detalhe individual',
+                $d['blocked'] => 'Verificar anulação ou linhas incompletas',
+                $d['status'] !== 'review' => 'Verificar recibo existente ou número repetido',
+                !$d['paymentCents'] => 'Valor não confirmado pela Wintouch',
+                count($d['owners']) !== 1 => 'Confirmar titular pelo NIF',
+                !$months->count() => 'Mês não identificado no recibo',
+                $multiple => 'Várias mensalidades no agregado',
+                count($missing) > 0 => 'Sem mensalidade no agregado · '.implode(', ', $missing),
+                $ineligible => 'Verificar titular, saldo ou documento anterior',
+                count($ids) !== $months->count() || $months->contains(fn ($m) => substr($m, 5) === '08' || $m > substr($d['date'], 0, 7)) => 'Verificar período de referência',
+                !$matches => 'Sem transferência identificada em 31 dias',
+                count(array_filter($matches, fn ($m) => $m['equal'])) !== 1 || count($exact) !== 1 || $conflict => 'Verificar transferência, valor ou sugestão anterior',
+                $total !== $d['paymentCents'] => 'Saldo das mensalidades difere do recibo',
+                count($d['lines']) !== $months->count() || collect($d['lines'])->contains(fn ($line) => count(DocumentObservation::months($line)) !== 1)
+                    => 'Verificar linhas mistas ou agrupadas',
+                !app(\App\Services\Financeiro\BankReconciliationSuggestionService::class)
+                    ->receiptCandidate($exact[0], collect($targets)) => 'O motor bancário requer revisão',
+                default => null,
+            };
+            $rows[$id] = [
+                'id' => $id, 'series' => $d['series'], 'type' => $d['type'], 'number' => $d['number'], 'date' => $d['date'],
+                'client' => $d['client'], 'cents' => $d['paymentCents'], 'lines' => $d['lines'],
+                'matches' => $matches, 'reason' => $reason, 'months' => $months->all(),
+                'fees' => collect($targets)->map(fn ($f) => ['name' => $f->user?->name, 'month' => $f->mes,
+                    'status' => $f->estado_pagamento, 'cents' => (int) round($f->valor_em_aberto * 100)])->all(),
+                'plan' => $reason === null ? ['bank' => $exact[0]->id, 'invoices' => $ids, 'amount' => $total] : null,
+            ];
+        }
+        foreach ($claims as $group) {
+            if (count($group) > 1) {
+                foreach ($group as $id) {
+                    if ($rows[$id]['plan']) {
+                        $rows[$id]['plan'] = null;
+                        $rows[$id]['reason'] = 'Mais de um recibo para a mesma transferência ou mensalidade';
+                    }
+                }
+            }
+        }
+
+        $plans = collect($rows)->whereNotNull('plan')->sortKeys();
+        $fingerprint = hash('sha256', json_encode($plans->all(), JSON_THROW_ON_ERROR));
+
+        return ['fingerprint' => $fingerprint, 'rows' => array_values($rows), 'run' => $report['documentRun'], 'refresh' => $refresh];
+    }
+
+    public function apply(array $data, \App\Models\User $actor): array
+    {
+        return \Illuminate\Support\Facades\DB::transaction(function () use ($data, $actor) {
+            \Illuminate\Support\Facades\DB::table('wintouch_settings')->lockForUpdate()->find(1);
+            $snapshot = app(DocumentObservation::class)->report($data['from'], $data['to']);
+            abort_unless($snapshot['documentRun'] === $data['run'], 409, 'O índice mudou. Atualize a análise.');
+            $preview = $this->analyse($snapshot, $data['from'], $data['to']);
+            $batch = collect($preview['rows'])->whereNotNull('plan');
+            abort_if($batch->isEmpty() || $preview['refresh'], 409, 'A análise precisa de ser atualizada.');
+            $banks = BankStatement::whereIn('id', $batch->pluck('plan.bank'))->orderBy('id')->lockForUpdate()->get()->keyBy('id');
+            $fees = Invoice::whereIn('id', $batch->pluck('plan.invoices')->flatten())->orderBy('id')->lockForUpdate()->get()->keyBy('id');
+            $check = $this->analyse(app(DocumentObservation::class)->report($data['from'], $data['to']), $data['from'], $data['to']);
+            abort_unless(!$check['refresh'] && hash_equals($check['fingerprint'], $data['fingerprint'])
+                && hash_equals($preview['fingerprint'], $check['fingerprint']), 409, 'Os dados mudaram. Atualize a análise.');
+            foreach ($batch as $row) {
+                $bank = $banks->get($row['plan']['bank']);
+                $targets = $fees->only($row['plan']['invoices']);
+                abort_unless($bank && count($targets) === count($row['plan']['invoices'])
+                    && app(\App\Services\Financeiro\BankReconciliationSuggestionService::class)
+                        ->receiptCandidate($bank, $targets, $actor, $row['number']), 409);
+                foreach ($targets as $fee) {
+                    $request = $fee->fiscalDocumentRequests()->sole();
+                    abort_unless($fee->fresh()->estado_pagamento === 'pago' && $bank->fresh()->conciliado, 409);
+                    app(\App\Services\Financeiro\FiscalDocumentRequestService::class)->markIssued($request, [
+                        'external_document_number' => $row['number'], 'external_document_id' => $row['id'],
+                        'external_series' => $row['series'], 'issued_at' => $row['date'],
+                        'document_type' => FiscalDocumentRequest::DOCUMENT_TYPE_INVOICE_RECEIPT,
+                    ], $actor->id);
+                }
+            }
+
+            return ['confirmed' => $batch->count(), 'settled' => $fees->count()];
+        });
+    }
+}

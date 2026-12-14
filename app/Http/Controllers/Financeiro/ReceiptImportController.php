@@ -34,6 +34,7 @@ class ReceiptImportController extends Controller
 
         $data = $request->validate([
             'recovery' => ['sometimes', 'boolean'],
+            'cross' => ['sometimes', 'boolean'],
             'observe' => ['sometimes', 'boolean'],
             'status' => ['nullable', 'string', 'max:30'],
             'page' => ['sometimes', 'integer', 'min:1', 'max:100000'],
@@ -51,6 +52,17 @@ class ReceiptImportController extends Controller
                 : \App\Services\Financeiro\Wintouch\DocumentObservation::class;
             $report = app($service)
                 ->report($data['from'] ?? null, $data['to'] ?? null);
+
+            if (!empty($data['cross']) && !empty($data['observe']) && empty($data['recovery'])) {
+                $report = app(\App\Services\Financeiro\Wintouch\ReceiptCrossCheck::class)
+                    ->analyse($report, $data['from'] ?? null, $data['to'] ?? null);
+                $matched = collect($report['rows'])->whereNotNull('plan')->pluck('plan.bank');
+                $recovery = app(\App\Services\Financeiro\RecoveryObservation::class)
+                    ->report($data['from'] ?? null, $data['to'] ?? null);
+                $report['pending'] = collect($recovery['items'])
+                    ->reject(fn ($item) => $item['kind'] === 'bank' && $matched->contains($item['id']))
+                    ->values();
+            }
 
             return response()->json($report)->header('Cache-Control', 'private, no-store');
         }

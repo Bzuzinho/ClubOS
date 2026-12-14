@@ -114,6 +114,22 @@ class BankReconciliationSuggestionController extends Controller
         ]);
     }
 
+    public function applyReceipts(Request $request): JsonResponse
+    {
+        abort_unless(app(\App\Services\AccessControl\AdministratorAuthority::class)->isAdministrator($request->user()), 403);
+        $data = $request->validate([
+            'from' => 'required|date_format:Y-m-d', 'to' => 'required|date_format:Y-m-d|after_or_equal:from',
+            'run' => 'required|uuid', 'fingerprint' => 'required|string|size:64',
+        ]);
+        $result = app(\App\Services\Financeiro\Wintouch\ReceiptCrossCheck::class)->apply($data, $request->user());
+        $this->invalidateFinanceiroSuggestionCaches();
+        foreach (['faturas', 'fiscal_requests', 'conciliacoes', 'lancamentos'] as $key) {
+            Cache::forget('financeiro:'.$key);
+        }
+
+        return response()->json($result);
+    }
+
     public function generate(Request $request): JsonResponse
     {
         $data = $request->validate([
