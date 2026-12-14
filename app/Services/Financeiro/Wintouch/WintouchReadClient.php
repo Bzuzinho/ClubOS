@@ -23,6 +23,20 @@ final class WintouchReadClient
     /** @return list<array<string,mixed>> */
     public function page(string $resource, int $limit = 25, int $skip = 0): array
     {
+        return $this->read($resource, $limit, $skip, null);
+    }
+
+    public function document(string $id): array
+    {
+        if (! Str::isUuid($id)) {
+            throw new RuntimeException('Identificador inválido.');
+        }
+
+        return $this->read('product_documents', 1, 0, $id);
+    }
+
+    private function read(string $resource, int $limit, int $skip, ?string $document): array
+    {
         $config = $this->override ?? WintouchSettings::configuration();
         if (($config['enabled'] ?? false) !== true) {
             throw new RuntimeException('Consulta Wintouch desativada.');
@@ -54,7 +68,7 @@ final class WintouchReadClient
         try {
             $response = Http::acceptJson()->asJson()->withToken($token, $scheme)
                 ->withHeaders($headers)->withoutRedirecting()->connectTimeout(4)->timeout(12)
-                ->get("https://gateway.wintouchcloud.com/api/{$version}/{$resource}", compact('limit', 'skip'));
+                ->get("https://gateway.wintouchcloud.com/api/{$version}/{$resource}".($document ? "/".$document : ""), $document ? [] : compact('limit', 'skip'));
         } catch (Throwable) {
             throw new RuntimeException('Não foi possível contactar o Wintouch.');
         }
@@ -64,6 +78,14 @@ final class WintouchReadClient
         }
 
         $rows = json_decode($response->body());
+        if ($document) {
+            if (! is_object($rows) || strtolower((string) ($rows->ID ?? '')) !== strtolower($document)) {
+                throw new RuntimeException('O documento devolvido não corresponde ao pedido.');
+            }
+
+            return json_decode($response->body(), true, flags: JSON_THROW_ON_ERROR);
+        }
+
         if (! is_array($rows) || count($rows) > $limit) {
             throw new RuntimeException('Formato ou dimensão inesperados na resposta Wintouch.');
         }

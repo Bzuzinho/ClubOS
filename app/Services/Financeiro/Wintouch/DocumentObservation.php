@@ -22,6 +22,9 @@ final class DocumentObservation
             $run = DB::table('wintouch_sync_runs')->where($scope)->where('resource', $resource)
                 ->whereNotNull('completed_at')->latest('completed_at')->first();
             abort_unless($run, 409);
+            if ($resource === 'product_documents') {
+                $documentRun = $run->id;
+            }
             $dates[$resource] = $run->completed_at;
             $rows = DB::table('wintouch_sync_rows')->where('run_id', $run->id)->pluck('encrypted_data', 'remote_id');
             abort_unless($rows->count() === (int) $run->stored, 409);
@@ -64,10 +67,15 @@ final class DocumentObservation
                 if (\Illuminate\Support\Str::isUuid($series)) {
                     $series = null;
                 }
+                $detailAt = $row['detail_at'] ?? null;
+                $blocked = $row['detail_blocked'] ?? false;
                 $lines = $row['lines'] ?? [];
                 $paymentCents = $row['payment_cents'] ?? null;
                 $taxId = self::taxId($index['entities'][strtolower((string) ($row['EntityID'] ?? ''))]['VATNumber'] ?? null);
                 $people = $taxId ? $identities->get($taxId, collect()) : collect();
+                $owners = $people->pluck('user_id')->all();
+                $relatedIds = $byPerson->only($owners)->flatten(1)->flatMap(fn ($member) =>
+                    $families->get($member->familia_id)->pluck('user_id'))->unique()->values()->all();
                 $holders = $people->pluck('name')->values()->all();
                 $references = [];
                 if ($date && ! $category) {
@@ -96,7 +104,7 @@ final class DocumentObservation
                 $candidates = $matches->map(fn ($fee) => [
                     'name' => $fee->user?->name, 'month' => $fee->mes,
                 ])->values()->all();
-                $documents[] = compact('lines', 'paymentCents', 'holders', 'references', 'resource', 'id', 'date', 'number', 'type', 'series', 'client', 'category', 'candidates', 'key');
+                $documents[] = compact('detailAt', 'blocked', 'owners', 'relatedIds', 'lines', 'paymentCents', 'holders', 'references', 'resource', 'id', 'date', 'number', 'type', 'series', 'client', 'category', 'candidates', 'key');
             }
         }
         // Equal numbers across series or resources are ambiguous, never automatic settlements.
@@ -115,7 +123,7 @@ final class DocumentObservation
         }
         unset($doc);
 
-        return compact('dates', 'documents');
+        return compact('dates', 'documents', 'documentRun');
     }
 
     private static function taxId(?string $value): ?string

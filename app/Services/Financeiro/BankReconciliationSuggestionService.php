@@ -299,6 +299,32 @@ class BankReconciliationSuggestionService
         return !$this->shouldReuseExistingSuggestions($existingSuggestions);
     }
 
+    /** Use the same scoring, conflicts and confirmation path as other bank suggestions. */
+    public function receiptCandidate(BankStatement $bank, Collection $fees, ?User $actor = null, ?string $number = null): bool
+    {
+        $owner = $fees->first()->user_id;
+        $context = ['user_id' => $owner, 'matched_name' => true,
+            'has_equal_receipt_movement' => $this->hasEqualOpenReceiptMovementForContext(
+                $owner, $this->resolveFamilyId($owner), (float) $bank->valor
+            )];
+        $candidates = $fees->map(fn ($fee) => [
+            'invoice' => $fee, 'amount' => (float) $fee->valor_em_aberto,
+            'open_amount' => (float) $fee->valor_em_aberto, 'reason' => 'Wintouch · '.$fee->mes,
+        ])->all();
+        $score = $this->calculateScore($bank, $candidates, $context);
+        if ($score['score'] !== 100) {
+            return false;
+        }
+        if ($actor) {
+            $score['matched_rules'][] = 'wintouch_document';
+            $score['explanation'] .= ' Wintouch · '.$number;
+            $suggestion = $this->buildSuggestion($bank, $candidates, $context, $score);
+            $this->confirmSuggestion($suggestion, $actor);
+        }
+
+        return true;
+    }
+
     public function buildSuggestion(BankStatement $bankStatement, array $candidateInvoices, array $matchedRules, ?array $scoreData = null): BankReconciliationSuggestion
     {
         $allocations = array_map(function (array $candidate): array {

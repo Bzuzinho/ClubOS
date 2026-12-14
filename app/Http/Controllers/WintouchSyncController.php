@@ -17,6 +17,12 @@ final class WintouchSyncController extends Controller
     {
         abort_unless($authority->isAdministrator($request->user()), 403);
         abort_unless($request->isJson() && $request->expectsJson(), 415);
+        if ($request->has('detail')) {
+            $data = $request->validate(['detail' => 'required|uuid', 'run' => 'required|uuid']);
+
+            return response()->json(app(\App\Services\Financeiro\Wintouch\ReceiptEvidence::class)
+                ->refresh($data['detail'], $data['run']));
+        }
         $data = $request->validate([
             'resource' => ['required', 'string', Rule::in(WintouchReadClient::RESOURCES)],
             'run' => 'nullable|uuid',

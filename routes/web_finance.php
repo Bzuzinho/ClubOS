@@ -94,6 +94,10 @@ Route::prefix('financeiro')->name('financeiro.')->middleware('module.access:fina
         ->middleware('permission.access:financeiro.dashboard,edit')
         ->whereUuid('bankStatement')
         ->name('bank-statements.generate-suggestions');
+    Route::post('bank-reconciliation-suggestions/confirm-receipts', [BankReconciliationSuggestionController::class, 'applyReceipts'])
+        ->middleware('permission.access:financeiro.dashboard,edit')
+        ->middleware('permission.access:financeiro.importacao_recibos,edit')
+        ->name('bank-reconciliation-suggestions.confirm-receipts');
     Route::post('bank-reconciliation-suggestions/generate', [BankReconciliationSuggestionController::class, 'generate'])
         ->middleware('permission.access:financeiro.dashboard,edit')
         ->name('bank-reconciliation-suggestions.generate');
