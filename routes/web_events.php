@@ -30,3 +30,12 @@ Route::get('eventos/{event}/tarefas', [\App\Http\Controllers\EventWorkController
     ->middleware(['module.access:eventos', 'permission.access:eventos.calendario,edit'])->name('eventos.tarefas.index');
 Route::post('eventos/{event}/tarefas', [\App\Http\Controllers\EventWorkController::class, 'store'])
     ->middleware(['module.access:eventos', 'permission.access:eventos.calendario,edit'])->name('eventos.tarefas.store');
+
+Route::get('eventos/{event}/externos', [\App\Http\Controllers\ExternalEntryController::class, 'index'])
+    ->middleware(['module.access:eventos', 'permission.access:eventos.calendario,edit'])->name('eventos.externos.index');
+Route::post('eventos/{event}/externos', [\App\Http\Controllers\ExternalEntryController::class, 'store'])
+    ->middleware(['module.access:eventos', 'permission.access:eventos.calendario,edit'])->name('eventos.externos.store');
+Route::get('eventos/{event}/documentos-externos', [\App\Http\Controllers\EventDocumentController::class, 'index'])
+    ->middleware(['module.access:eventos', 'permission.access:eventos.calendario,edit'])->name('eventos.documentos-externos.index');
+Route::post('eventos/{event}/documentos-externos', [\App\Http\Controllers\EventDocumentController::class, 'store'])
+    ->middleware(['module.access:eventos', 'permission.access:eventos.calendario,edit'])->name('eventos.documentos-externos.store');

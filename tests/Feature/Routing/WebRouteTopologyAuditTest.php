@@ -208,7 +208,7 @@ final class WebRouteTopologyAuditTest extends TestCase
         $eventRoutes = File::get(base_path('routes/web_events.php'));
 
         $this->assertTrue($routeFiles['routes/web_events.php']['loaded']);
-        $this->assertSame(7, $routeFiles['routes/web_events.php']['route_call_count']);
+        $this->assertSame(11, $routeFiles['routes/web_events.php']['route_call_count']);
         $this->assertStringContainsString("require __DIR__.'/web_events.php';", $webRoutes);
         $this->assertStringNotContainsString('EventosController::class', $webRoutes);
         $this->assertStringContainsString("Route::resource('eventos', EventosController::class)", $eventRoutes);
