@@ -26,6 +26,8 @@ interface ReceiptImportInvoiceOption {
   tipo: string;
   mes?: string | null;
   valor_total: number;
+  data_pagamento?: string | null;
+  numero_recibo?: string | null;
   valor_em_aberto?: number | null;
   estado_pagamento: string;
 }
@@ -34,7 +36,10 @@ interface ReceiptImportsTabProps {
   canEdit: boolean;
 }
 
+interface FamilyOption { id: string; name: string; members: string[] }
+
 interface ReceiptImportResponse {
+  families?: FamilyOption[];
   batches: ReceiptImportBatch[];
   latest_batch_id?: string | null;
   users?: ReceiptImportUserOption[];
@@ -57,6 +62,7 @@ const formatCurrency = (value?: number | null) => (value === null || value === u
 export function ReceiptImportsTab({ canEdit }: ReceiptImportsTabProps) {
   const [batches, setBatches] = useState<ReceiptImportBatch[]>([]);
   const [userOptions, setUserOptions] = useState<ReceiptImportUserOption[]>([]);
+  const [families, setFamilies] = useState<FamilyOption[]>([]);
   const [invoiceOptions, setInvoiceOptions] = useState<ReceiptImportInvoiceOption[]>([]);
   const [selectedBatchId, setSelectedBatchId] = useState<string>('');
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -74,9 +80,15 @@ export function ReceiptImportsTab({ canEdit }: ReceiptImportsTabProps) {
   const [usePendingDirectory, setUsePendingDirectory] = useState(false);
   const [pendingDirectory, setPendingDirectory] = useState('private/imports/receipts/pending');
   const [uploadOpen, setUploadOpen] = useState(false);
+  const [reviewedAmount, setReviewedAmount] = useState('');
+  const [paidOptions, setPaidOptions] = useState<ReceiptImportInvoiceOption[]>([]);
+  const [paidLoading, setPaidLoading] = useState(false);
   const [editForm, setEditForm] = useState({
+    link_paid: false,
+    family_id: '',
+    amounts: {} as Record<string, string>,
     user_id: '',
-    invoice_id: '',
+    invoice_ids: [] as string[],
     bank_statement_id: '',
     numero_recibo: '',
     recibo_emitido_em: '',
@@ -103,14 +115,48 @@ export function ReceiptImportsTab({ canEdit }: ReceiptImportsTabProps) {
     [selectedBatch, selectedIds],
   );
 
+  useEffect(() => {
+    setPaidOptions([]);
+    setPaidLoading(false);
+    if (!editOpen || !editForm.link_paid || !editForm.user_id) return;
+    const controller = new AbortController();
+    const url = new URL(route('financeiro.receipt-imports.index'), window.location.origin);
+    url.searchParams.set('paid_user_id', editForm.user_id);
+    setPaidLoading(true);
+    void fetch(url.toString(), { headers: { Accept: 'application/json' }, signal: controller.signal })
+      .then(async response => {
+        if (!response.ok) throw new Error();
+        const data = await response.json();
+        if (!controller.signal.aborted) setPaidOptions(data.invoices);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) toast.error('Não foi possível consultar pagamentos. Verifique a permissão de edição financeira.');
+      })
+      .finally(() => { if (!controller.signal.aborted) setPaidLoading(false); });
+    return () => controller.abort();
+  }, [editForm.link_paid, editForm.user_id, editOpen]);
+
   const filteredInvoices = useMemo(() => {
     if (!editForm.user_id) return [];
 
+    if (editForm.link_paid) return paidOptions.filter(invoice => invoice.user_id === editForm.user_id);
+    const family = families.find(row => row.id === editForm.family_id && row.members.includes(editForm.user_id));
     return invoiceOptions.filter((invoice) => (
-      invoice.user_id === editForm.user_id
+      (family ? family.members.includes(invoice.user_id) : invoice.user_id === editForm.user_id)
       && ['pendente', 'vencido', 'parcial'].includes(invoice.estado_pagamento)
     ));
-  }, [editForm.user_id, invoiceOptions]);
+  }, [editForm.user_id, editForm.link_paid, paidOptions, invoiceOptions, editForm.family_id, families]);
+
+  const lineAmount = (invoice: ReceiptImportInvoiceOption) => String(editForm.amounts[invoice.id]
+    ?? invoice.valor_em_aberto ?? invoice.valor_total).replace(',', '.');
+  const selectedLines = filteredInvoices.filter(invoice => editForm.invoice_ids.includes(invoice.id));
+  const selectedCents = selectedLines.reduce((sum, invoice) => sum + Math.round(Number(lineAmount(invoice)) * 100), 0);
+  const targetCents = Math.round(Number(editItem?.valor ?? reviewedAmount.replace(',', '.')) * 100);
+  const invalidSplit = !editForm.link_paid && editForm.invoice_ids.length > 0 && (
+    selectedLines.length !== editForm.invoice_ids.length || selectedCents !== targetCents ||
+    selectedLines.some(invoice => !/^\d+(?:\.\d{1,2})?$/.test(lineAmount(invoice)) ||
+      Number(lineAmount(invoice)) <= 0 || Number(lineAmount(invoice)) > (invoice.valor_em_aberto ?? invoice.valor_total))
+  );
 
   useEffect(() => {
     void loadBatches(undefined, true);
@@ -158,6 +204,7 @@ export function ReceiptImportsTab({ canEdit }: ReceiptImportsTabProps) {
 
       const payload = await response.json() as ReceiptImportResponse;
       setBatches(payload.batches ?? []);
+      if (payload.families) setFamilies(payload.families);
       if (Array.isArray(payload.users)) {
         setUserOptions(payload.users);
       }
@@ -185,7 +232,7 @@ export function ReceiptImportsTab({ canEdit }: ReceiptImportsTabProps) {
         url.searchParams.set('search', search.trim());
       }
       if (currentItem?.valor) {
-        url.searchParams.set('amount', String(currentItem.valor));
+        url.searchParams.set('minimum_available', String(currentItem.valor));
       }
 
       const response = await fetch(url.toString(), {
@@ -210,7 +257,7 @@ export function ReceiptImportsTab({ canEdit }: ReceiptImportsTabProps) {
   const handleCreateBatch = async () => {
     if (!canEdit) return;
     if (!usePendingDirectory && !zipFile) {
-      toast.error('Selecione um ZIP ou escolha a pasta pendente.');
+      toast.error('Selecione um PDF ou ZIP ou escolha a pasta pendente.');
       return;
     }
 
@@ -219,7 +266,7 @@ export function ReceiptImportsTab({ canEdit }: ReceiptImportsTabProps) {
     try {
       const formData = new FormData();
       if (zipFile) {
-        formData.append('zip_file', zipFile);
+        formData.append(zipFile.name.toLowerCase().endsWith('.pdf') ? 'pdf_file' : 'zip_file', zipFile);
       }
       formData.append('use_pending_directory', usePendingDirectory ? '1' : '0');
       formData.append('pending_directory', pendingDirectory);
@@ -254,14 +301,18 @@ export function ReceiptImportsTab({ canEdit }: ReceiptImportsTabProps) {
   };
 
   const openEditDialog = (item: ReceiptImportItem) => {
+    setReviewedAmount('');
     setEditItem(item);
     setEditForm({
+      link_paid: !!item.link_paid,
+      family_id: item.family_id ?? '',
+      amounts: item.amounts ?? {},
       user_id: item.user_id ?? '',
-      invoice_id: item.invoice_id ?? '',
+      invoice_ids: item.invoice_ids ?? (item.invoice_id ? [item.invoice_id] : []),
       bank_statement_id: item.bank_statement_id ?? '',
       numero_recibo: item.numero_recibo ?? '',
       recibo_emitido_em: item.recibo_emitido_em ?? '',
-      notes: '',
+      notes: item.notes ?? '',
     });
     setEditOpen(true);
   };
@@ -277,11 +328,15 @@ export function ReceiptImportsTab({ canEdit }: ReceiptImportsTabProps) {
           'Content-Type': 'application/json',
         },
         credentials: 'same-origin',
-        body: JSON.stringify(editForm),
+        body: JSON.stringify({
+          ...editForm,
+          amounts: editForm.link_paid ? {} : Object.fromEntries(selectedLines.map(invoice => [invoice.id, lineAmount(invoice)])),
+          ...(editItem.valor == null && reviewedAmount ? { reviewed_amount: reviewedAmount.replace(',', '.') } : {}),
+        }),
       });
 
       if (!response.ok) {
-        throw new Error('Erro ao atualizar o item.');
+        throw new Error((await response.json().catch(() => null))?.message ?? 'Erro ao atualizar o item.');
       }
 
       await loadBatches(selectedBatchId);
@@ -299,10 +354,14 @@ export function ReceiptImportsTab({ canEdit }: ReceiptImportsTabProps) {
 
     const invalidItem = selectedItems.find((item) => !item.is_ready);
     if (invalidItem) {
-      toast.error('Existem itens selecionados sem utilizador, fatura, recibo ou movimento bancario.');
+      toast.error('Reveja o titular, o total, a operação, a data do recibo e, para novas liquidações, o banco.');
       return;
     }
 
+    const linkIds = selectedItems.filter(item => item.link_paid).map(item => item.id);
+    if (linkIds.length && !window.confirm(
+      `Associar ${linkIds.length} recibo(s) a operações pagas e registar o documento nos pedidos fiscais elegíveis? Novas liquidações na seleção: ${selectedItems.length - linkIds.length}.`
+    )) return;
     setCommitting(true);
 
     try {
@@ -313,14 +372,17 @@ export function ReceiptImportsTab({ canEdit }: ReceiptImportsTabProps) {
           'Content-Type': 'application/json',
         },
         credentials: 'same-origin',
-        body: JSON.stringify({ item_ids: selectedIds }),
+        body: JSON.stringify({
+          item_ids: selectedIds, link_ids: linkIds,
+          reviews: Object.fromEntries(selectedItems.map(item => [item.id, item.review_hash])),
+        }),
       });
 
       if (!response.ok) {
-        throw new Error('Erro ao confirmar a importacao.');
+        throw new Error((await response.json().catch(() => null))?.message ?? 'Erro ao confirmar a importacao.');
       }
 
-      await loadBatches(selectedBatch.id);
+      await loadBatches(selectedBatch.id, true);
       setSelectedIds([]);
       router.reload({
         only: ['faturas', 'mensalidadesFaturas', 'extratos', 'conciliacoes', 'lancamentos', 'dashboardData'],
@@ -454,7 +516,7 @@ export function ReceiptImportsTab({ canEdit }: ReceiptImportsTabProps) {
                     <Checkbox
                       checked={selectedIds.includes(item.id)}
                       onCheckedChange={(checked) => toggleSelection(item.id, checked)}
-                      disabled={!canEdit || item.display_status === 'imported'}
+                      disabled={!canEdit || ['imported', 'failed', 'duplicate'].includes(item.status)}
                     />
                   </TableCell>
                   <TableCell label="Ficheiro">
@@ -474,11 +536,17 @@ export function ReceiptImportsTab({ canEdit }: ReceiptImportsTabProps) {
                     <div className="text-xs text-muted-foreground">Confiança: {item.confidence_score.toFixed(0)}%</div>
                   </TableCell>
                   <TableCell label="Fatura">
-                    <div>{item.invoice ? `${item.invoice.tipo} ${item.invoice.mes ?? ''}`.trim() : '-'}</div>
-                    <div className="text-xs text-muted-foreground">{item.invoice ? `${formatCurrency(item.invoice.valor_total)} | ${item.invoice.estado_pagamento}` : '-'}</div>
+                    {item.family_id && <div>Agregado · {families.find(row => row.id === item.family_id)?.name ?? 'Histórico'}</div>}
+                    {Object.entries(item.amounts ?? {}).map(([id, value]) => {
+                      const invoice = invoiceOptions.find(row => row.id === id);
+                      const member = userOptions.find(row => row.id === invoice?.user_id);
+                      return <div key={id}>{member?.nome_completo ?? id.slice(0, 8)} · {formatCurrency(Number(value))}</div>;
+                    })}
+                    <div>{(item.invoice_ids?.length ?? 0) > 1 ? `${item.invoice_ids?.length} operações` : item.invoice ? `${item.invoice.tipo} ${item.invoice.mes ?? ''}`.trim() : '-'}</div>
+                    <div className="text-xs text-muted-foreground">{item.invoice && (item.invoice_ids?.length ?? 0) <= 1 ? `${formatCurrency(item.invoice.valor_total)} | ${item.invoice.estado_pagamento}` : '-'}</div>
                   </TableCell>
                   <TableCell label="Banco">
-                    <div>{item.bank_statement?.descricao || '-'}</div>
+                    <div>{item.link_paid ? 'Pagamento existente' : item.bank_statement?.descricao || '-'}</div>
                     <div className="text-xs text-muted-foreground">
                       {item.bank_statement ? `${formatCurrency(item.bank_statement.valor)} | pendente ${formatCurrency(item.bank_statement.valor_por_conciliar)}` : '-'}
                     </div>
@@ -496,7 +564,7 @@ export function ReceiptImportsTab({ canEdit }: ReceiptImportsTabProps) {
                       <Button type="button" size="sm" variant="outline" onClick={() => window.open(item.preview_url, '_blank', 'noopener,noreferrer')}>
                         PDF
                       </Button>
-                      <Button type="button" size="sm" variant="outline" onClick={() => openEditDialog(item)} disabled={!canEdit}>
+                      <Button type="button" size="sm" variant="outline" onClick={() => openEditDialog(item)} disabled={!canEdit || ['imported', 'duplicate', 'failed'].includes(item.status)}>
                         Corrigir
                       </Button>
                       <Button
@@ -507,7 +575,7 @@ export function ReceiptImportsTab({ canEdit }: ReceiptImportsTabProps) {
                           setStatementPickerItemId(item.id);
                           setStatementPickerOpen(true);
                         }}
-                        disabled={!canEdit}
+                        disabled={!canEdit || item.link_paid || ['imported', 'duplicate', 'failed'].includes(item.status)}
                       >
                         Banco
                       </Button>
@@ -524,7 +592,7 @@ export function ReceiptImportsTab({ canEdit }: ReceiptImportsTabProps) {
         <DialogContent>
           <DialogHeader>
             <DialogTitle>Criar importação</DialogTitle>
-            <DialogDescription>Carregue um ZIP de recibos ou reutilize a pasta privada pendente.</DialogDescription>
+            <DialogDescription>Carregue um PDF ou ZIP de recibos ou reutilize a pasta privada pendente.</DialogDescription>
           </DialogHeader>
           <div className="space-y-4">
             <label className="flex items-center gap-2 text-sm">
@@ -539,8 +607,8 @@ export function ReceiptImportsTab({ canEdit }: ReceiptImportsTabProps) {
               </div>
             ) : (
               <div className="space-y-2">
-                <Label htmlFor="zipFile">ZIP de recibos</Label>
-                <Input id="zipFile" type="file" accept=".zip" onChange={(event) => setZipFile(event.target.files?.[0] ?? null)} />
+                <Label htmlFor="zipFile">PDF ou ZIP de recibos</Label>
+                <Input id="zipFile" type="file" accept=".pdf,.zip" onChange={(event) => setZipFile(event.target.files?.[0] ?? null)} />
               </div>
             )}
           </div>
@@ -552,29 +620,76 @@ export function ReceiptImportsTab({ canEdit }: ReceiptImportsTabProps) {
       </Dialog>
 
       <Dialog open={editOpen} onOpenChange={setEditOpen}>
-        <DialogContent className="max-w-2xl">
+        <DialogContent className="max-w-2xl max-h-[85vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>Corrigir item</DialogTitle>
-            <DialogDescription>Ajuste utilizador, fatura e número do recibo antes da confirmação.</DialogDescription>
+            <DialogDescription>Escolha o titular e distribua o total do recibo pelas operações selecionadas.</DialogDescription>
           </DialogHeader>
           <div className="grid gap-4 md:grid-cols-2">
             <div className="space-y-2">
+              <Label>Tipo de associação</Label>
+              <select aria-label="Tipo de associação" className="w-full rounded-md border px-3 py-2 text-sm"
+                value={editForm.link_paid ? 'paid' : 'settle'}
+                onChange={event => setEditForm(current => ({
+                  ...current, link_paid: event.target.value === 'paid', invoice_ids: [], amounts: {}, family_id: '', bank_statement_id: '',
+                }))}>
+                <option value="settle">Liquidar operações em aberto</option>
+                <option value="paid">Anexar a uma operação paga</option>
+              </select>
+              {editForm.link_paid && <p className="text-sm">Confirme o número e a data do PDF. O pedido fiscal elegível ficará registado como emitido, sem novo pagamento.</p>}
               <Label>Utilizador</Label>
-              <select className="w-full rounded-md border px-3 py-2 text-sm" value={editForm.user_id} onChange={(event) => setEditForm((current) => ({ ...current, user_id: event.target.value, invoice_id: '' }))}>
+              <select className="w-full rounded-md border px-3 py-2 text-sm" value={editForm.user_id} onChange={(event) => setEditForm((current) => ({ ...current, user_id: event.target.value, invoice_ids: [], family_id: '', amounts: {} }))}>
                 <option value="">Selecionar...</option>
                 {userOptions.map((user) => (
                   <option key={user.id} value={user.id}>{user.nome_completo} {user.numero_socio ? `(${user.numero_socio})` : ''}</option>
                 ))}
               </select>
+              {!editForm.link_paid && editForm.user_id && (
+                <label className="block text-sm">Âmbito do pagamento
+                  <select className="w-full rounded-md border p-2" value={editForm.family_id}
+                    onChange={event => setEditForm(current => ({ ...current, family_id: event.target.value, invoice_ids: [], amounts: {} }))}>
+                    <option value="">Apenas o titular</option>
+                    {families.filter(row => row.members.includes(editForm.user_id)).map(row => (
+                      <option key={row.id} value={row.id}>Agregado · {row.name}</option>
+                    ))}
+                  </select>
+                </label>
+              )}
             </div>
             <div className="space-y-2">
-              <Label>Fatura</Label>
-              <select className="w-full rounded-md border px-3 py-2 text-sm" value={editForm.invoice_id} onChange={(event) => setEditForm((current) => ({ ...current, invoice_id: event.target.value }))}>
-                <option value="">Selecionar...</option>
+              {editItem && editItem.valor == null && (
+                <label className="text-sm">Confirme o total no PDF (€)
+                  <Input inputMode="decimal" value={reviewedAmount} onChange={event => setReviewedAmount(event.target.value)} />
+                </label>
+              )}
+              <Label>Operações {editItem?.valor != null ? '· recibo ' + formatCurrency(editItem.valor) : ''}</Label>
+              <div className="max-h-40 space-y-2 overflow-y-auto rounded-md border p-2">
+                {paidLoading && <p>A consultar pagamentos…</p>}
+                {!paidLoading && filteredInvoices.length === 0 && <p className="text-sm">Sem operações disponíveis.</p>}
                 {filteredInvoices.map((invoice) => (
-                  <option key={invoice.id} value={invoice.id}>{invoice.tipo} {invoice.mes ?? ''} | {formatCurrency(invoice.valor_em_aberto ?? invoice.valor_total)}</option>
+                  <div key={invoice.id} className="space-y-1"><label className="flex items-center gap-2 text-sm">
+                    <input type={editForm.link_paid ? 'radio' : 'checkbox'} checked={editForm.invoice_ids.includes(invoice.id)}
+                      onChange={() => setEditForm(current => ({
+                        ...current,
+                        invoice_ids: current.link_paid ? [invoice.id] : current.invoice_ids.includes(invoice.id)
+                          ? current.invoice_ids.filter(id => id !== invoice.id)
+                          : [...current.invoice_ids, invoice.id],
+                      }))} />
+                    {editForm.link_paid && <span>{invoice.data_pagamento?.slice(0, 10)} {invoice.numero_recibo || invoice.id.slice(0, 8)}</span>}
+                    {editForm.family_id && (userOptions.find(user => user.id === invoice.user_id)?.nome_completo ?? invoice.user_id)}
+                    {invoice.tipo} {invoice.mes ?? ''} · {formatCurrency(invoice.valor_em_aberto ?? invoice.valor_total)}
+                  </label>
+                  {!editForm.link_paid && editForm.invoice_ids.includes(invoice.id) && (
+                    <label className="block text-xs">Valor a liquidar (€)
+                      <Input inputMode="decimal" value={editForm.amounts[invoice.id] ?? lineAmount(invoice)}
+                        onChange={event => setEditForm(current => ({ ...current, amounts: { ...current.amounts, [invoice.id]: event.target.value } }))} />
+                    </label>
+                  )}
+                  </div>
                 ))}
-              </select>
+              </div>
+              <p className="text-sm" aria-live="polite">Selecionado · {Number.isFinite(selectedCents) ? formatCurrency(selectedCents / 100) : '—'}</p>
+              {invalidSplit && <p className="text-sm text-red-700">Verifique os valores e os saldos. A soma deve coincidir com o total do recibo.</p>}
             </div>
             <div className="space-y-2">
               <Label>Número do recibo</Label>
@@ -586,12 +701,12 @@ export function ReceiptImportsTab({ canEdit }: ReceiptImportsTabProps) {
             </div>
             <div className="md:col-span-2 space-y-2">
               <Label>Notas internas</Label>
-              <Textarea value={editForm.notes} onChange={(event) => setEditForm((current) => ({ ...current, notes: event.target.value }))} />
+              <Textarea maxLength={1500} value={editForm.notes} onChange={(event) => setEditForm((current) => ({ ...current, notes: event.target.value }))} />
             </div>
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setEditOpen(false)}>Cancelar</Button>
-            <Button onClick={handleUpdateItem} disabled={!canEdit}>Guardar</Button>
+            <Button onClick={handleUpdateItem} disabled={!canEdit || invalidSplit || paidLoading || (editForm.link_paid && (!editForm.recibo_emitido_em || !filteredInvoices.some(invoice => editForm.invoice_ids.includes(invoice.id))))}>Guardar</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
@@ -600,7 +715,7 @@ export function ReceiptImportsTab({ canEdit }: ReceiptImportsTabProps) {
         <DialogContent className="max-w-4xl">
           <DialogHeader>
             <DialogTitle>Escolher movimento bancário</DialogTitle>
-            <DialogDescription>Filtre por descrição, conta ou valor pendente e selecione o movimento que vai conciliar a mensalidade.</DialogDescription>
+            <DialogDescription>Pesquise por descrição, referência ou conta. São apresentados os recebimentos com saldo suficiente para o recibo.</DialogDescription>
           </DialogHeader>
           <div className="space-y-3">
             <Input placeholder="Filtrar descrição, referência ou conta" value={statementSearch} onChange={(event) => setStatementSearch(event.target.value)} />

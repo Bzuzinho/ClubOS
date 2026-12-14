@@ -26,6 +26,11 @@ final class WebRouteTopologyAuditTest extends TestCase
         $this->assertMatchesRegularExpression('/^[a-f0-9]{64}$/', $report['contract']['hash']);
         $this->assertSame(36, $report['summary']['modular_route_file_count']);
         $this->assertSame(36, $report['summary']['loaded_modular_route_file_count']);
+        // Laravel 13.46 includes QUERY in Route::redirect. No application action should gain it.
+        $queryRoutes = collect($report['contract']['signatures'])
+            ->filter(fn ($route) => in_array('QUERY', $route['methods'], true));
+        $this->assertCount(23, $queryRoutes);
+        $this->assertTrue($queryRoutes->every(fn ($route) => ltrim($route['action'], '\\') === \Illuminate\Routing\RedirectController::class));
         $this->assertSame(23, $report['summary']['legacy_redirect_count']);
         $this->assertSame(0, $report['summary']['source_literal_duplicate_candidate_count']);
         $this->assertSame(0, $report['summary']['source_literal_duplicate_reviewed_count']);
@@ -136,13 +141,14 @@ final class WebRouteTopologyAuditTest extends TestCase
         $settingsRoutes = File::get(base_path('routes/web_settings.php'));
 
         $this->assertTrue($routeFiles['routes/web_settings.php']['loaded']);
-        $this->assertSame(65, $routeFiles['routes/web_settings.php']['route_call_count']);
+        $this->assertSame(66, $routeFiles['routes/web_settings.php']['route_call_count']);
         $this->assertStringContainsString("require __DIR__.'/web_settings.php';", $webRoutes);
         $this->assertStringNotContainsString('ConfiguracoesController::class', $webRoutes);
         $this->assertStringNotContainsString('ConfiguracoesDesportivoController::class', $webRoutes);
         $this->assertStringContainsString("Route::middleware('module.access:configuracoes')", $settingsRoutes);
         $this->assertStringContainsString("->name('configuracoes');", $settingsRoutes);
         $this->assertStringContainsString("->name('configuracoes.clube.update');", $settingsRoutes);
+        $this->assertStringContainsString("->name('configuracoes.wintouch.update');", $settingsRoutes);
         $this->assertStringContainsString("->name('configuracoes.desportivo.index');", $settingsRoutes);
         $this->assertStringNotContainsString('configuracoes.patrocinadores', $settingsRoutes);
     }

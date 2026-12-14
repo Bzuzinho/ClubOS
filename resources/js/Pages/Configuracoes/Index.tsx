@@ -1,3 +1,4 @@
+import { WintouchPanel, type WintouchStatus } from '@/Components/Configuracoes/WintouchPanel';
 import { ModuleTabsList } from '@/Components/layout/ModuleTabsList';
 import { lazy, Suspense, useState, useEffect, FormEventHandler } from 'react';
 import { Head, router, useForm, usePage } from '@inertiajs/react';
@@ -556,6 +557,7 @@ const buildOptions = (values: Array<{ value: string; label: string }>) => [
 ];
 
 interface Props {
+    wintouch?: WintouchStatus | null;
     userTypes: UserType[];
     ageGroups: AgeGroup[];
     eventTypes: EventType[];
@@ -611,6 +613,7 @@ export default function SettingsIndex({
     accessControlBootstrap,
 }: Props) {
     const page = usePage<Props & SharedPageProps & Record<string, unknown>>();
+    const [wintouch, setWintouch] = useState(page.props.wintouch);
     const [currentTab, setCurrentTab] = useState(() => {
         if (typeof window !== 'undefined') {
             return new URLSearchParams(window.location.search).get('tab') || 'geral';
@@ -1609,6 +1612,7 @@ export default function SettingsIndex({
 
                     {/* Tab: Clube */}
                     <TabsContent value="clube" className={scrollableTabContentClass}>
+                        {currentTab === 'clube' && wintouch && <WintouchPanel status={wintouch} setStatus={setWintouch} />}
                         {currentTab === 'clube' ? (
                         <Card>
                             <CardHeader>

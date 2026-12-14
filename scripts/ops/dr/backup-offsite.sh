@@ -42,6 +42,7 @@ install -m 600 "${DUMP}" "${STAGE_ROOT}/database/database.dump"
 install -m 600 "${DR_APP_DIR}/.env" "${STAGE_ROOT}/application/.env"
 rsync -a --delete "${DR_APP_DIR}/storage/app/public/" "${STAGE_ROOT}/application/storage-public/"
 
+RECEIPT_COUNT="$(python3 -I "${SCRIPT_DIR}/receipt_archive.py" stage "${DR_APP_DIR}/storage/app" "${STAGE_ROOT}/application/receipt-storage")"
 STORAGE_BYTES="$(du -sb "${DR_APP_DIR}/storage/app/public" 2>/dev/null | awk '{print $1}' || echo 0)"
 cat > "${STAGE_ROOT}/manifest.txt" <<MANIFEST
 contract=clubos-dr-archive-v1
@@ -50,6 +51,7 @@ host=$(hostname -f 2>/dev/null || hostname)
 release_sha=${RELEASE_SHA}
 source_dump=${ORIGINAL_DUMP}
 storage_public_bytes=${STORAGE_BYTES}
+receipt_pdf_count=${RECEIPT_COUNT}
 retention_daily=${DR_RETENTION_DAILY}
 retention_weekly=${DR_RETENTION_WEEKLY}
 retention_monthly=${DR_RETENTION_MONTHLY}
@@ -134,11 +136,14 @@ apply_retention() {
     done
 }
 
-apply_retention daily "${DR_RETENTION_DAILY}"
-apply_retention weekly "${DR_RETENTION_WEEKLY}"
-apply_retention monthly "${DR_RETENTION_MONTHLY}"
+if [[ "${DR_PREDEPLOY:-0}" != 1 ]]; then
+    apply_retention daily "${DR_RETENTION_DAILY}"
+    apply_retention weekly "${DR_RETENTION_WEEKLY}"
+    apply_retention monthly "${DR_RETENTION_MONTHLY}"
+fi
 
 dr_state_write last-offsite-success \
+    "receipt_pdf_count=${RECEIPT_COUNT}" \
     "archive=${OBJECT_NAME}" \
     "source_dump=${ORIGINAL_DUMP}" \
     "encrypted_bytes=$(stat -c %s "${ENCRYPTED_PATH}")" \

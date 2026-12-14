@@ -60,6 +60,14 @@ class ReceiptImportItem extends Model
         'committed_at' => 'datetime',
     ];
 
+    public function reviewHash(): string
+    {
+        return hash('sha256', json_encode([
+            $this->id, $this->file_hash, $this->user_id, $this->invoice_id, $this->bank_statement_id,
+            $this->numero_recibo, $this->recibo_emitido_em?->toDateString(), $this->valor, $this->metadata,
+        ], JSON_THROW_ON_ERROR));
+    }
+
     public function batch(): BelongsTo
     {
         return $this->belongsTo(ReceiptImportBatch::class, 'batch_id');

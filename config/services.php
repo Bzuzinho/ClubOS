@@ -1,6 +1,14 @@
 <?php
 
 return [
+    'wintouch' => [
+        'enabled' => env('WINTOUCH_READ_ENABLED', false),
+        'version' => env('WINTOUCH_API_VERSION'),
+        'scheme' => env('WINTOUCH_AUTH_SCHEME'),
+        'token' => env('WINTOUCH_READ_TOKEN'),
+        'enterprise' => env('WINTOUCH_ENTERPRISE_ID'),
+    ],
+
     'sms' => [
         'enabled' => env('SMS_ENABLED', false),
         'provider' => env('SMS_PROVIDER', 'sms_http'),

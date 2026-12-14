@@ -39,7 +39,7 @@ class LegacyConsistencyService
                 $invoiceStateMismatches[] = $this->formatInvoiceMismatch($invoice, $snapshot);
             }
 
-            if ($snapshot['status'] === 'pago' && ! $snapshot['has_active_fiscal_request']) {
+            if ($snapshot['status'] === 'pago' && !$invoice->receipt_import_item_id && ! $snapshot['has_active_fiscal_request']) {
                 $paidInvoicesWithoutActiveFiscalRequest[] = $this->formatPaidInvoiceWithoutFiscalRequest($invoice, $snapshot);
             }
 
@@ -334,7 +334,7 @@ class LegacyConsistencyService
             ];
         }
 
-        if ($snapshot['status'] === 'pago' && ! $snapshot['has_active_fiscal_request']) {
+        if ($snapshot['status'] === 'pago' && !$invoice->receipt_import_item_id && ! $snapshot['has_active_fiscal_request']) {
             $changes['fiscal_document_request'] = [
                 'action' => 'create',
                 'soft_deleted_candidates' => $snapshot['soft_deleted_fiscal_requests_count'],
@@ -391,7 +391,7 @@ class LegacyConsistencyService
             ]);
             $invoice->save();
 
-            if ($snapshot['status'] === 'pago') {
+            if ($snapshot['status'] === 'pago' && !$invoice->receipt_import_item_id) {
                 $this->fiscalDocumentRequestService->createFromInvoice($invoice->fresh(['user', 'items']), [
                     'paid_at' => $snapshot['payment_date'],
                 ]);

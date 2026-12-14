@@ -7,6 +7,7 @@ use App\Models\Invoice;
 use App\Models\ReceiptImportBatch;
 use App\Models\ReceiptImportItem;
 use App\Models\User;
+use App\Services\Financeiro\PaidReceiptLinkService;
 use App\Services\Financeiro\ReceiptCommitService;
 use App\Services\Financeiro\ReceiptImportService;
 use App\Services\Financeiro\ReceiptMatchingService;
@@ -19,6 +20,7 @@ use Illuminate\Validation\ValidationException;
 class ReceiptImportController extends Controller
 {
     public function __construct(
+        private readonly PaidReceiptLinkService $paidLinks,
         private readonly ReceiptImportService $receiptImportService,
         private readonly ReceiptMatchingService $receiptMatchingService,
         private readonly ReceiptCommitService $receiptCommitService,
@@ -33,8 +35,16 @@ class ReceiptImportController extends Controller
         $data = $request->validate([
             'status' => ['nullable', 'string', 'max:30'],
             'batch_id' => ['nullable', 'uuid', 'exists:receipt_import_batches,id'],
+            'paid_user_id' => ['sometimes', 'uuid'],
             'include_options' => ['nullable', 'boolean'],
         ]);
+
+        if (isset($data['paid_user_id'])) {
+            $this->authorize('create', ReceiptImportBatch::class);
+            $this->paidLinks->authorize($request->user());
+
+            return response()->json(['invoices' => $this->paidLinks->candidates($data['paid_user_id'])]);
+        }
 
         $query = ReceiptImportBatch::query()
             ->with([
@@ -74,6 +84,12 @@ class ReceiptImportController extends Controller
                 ->values()
                 ->all();
 
+            $payload['families'] = \App\Models\Familia::query()->where('ativo', true)
+                ->with('members:id')->get(['id', 'nome'])
+                ->map(fn ($family) => [
+                    'id' => $family->id, 'name' => $family->nome, 'members' => $family->members->modelKeys(),
+                ]);
+
             $payload['invoices'] = Invoice::query()
                 ->select('id', 'user_id', 'tipo', 'mes', 'valor_total', 'valor_em_aberto', 'estado_pagamento')
                 ->whereIn('estado_pagamento', ['pendente', 'vencido', 'parcial'])
@@ -102,6 +118,7 @@ class ReceiptImportController extends Controller
         $this->authorize('create', ReceiptImportBatch::class);
 
         $data = $request->validate([
+            'pdf_file' => ['nullable', 'file', 'mimetypes:application/pdf', 'max:10240', 'prohibits:zip_file'],
             'zip_file' => ['nullable', 'file', 'mimetypes:application/zip,application/x-zip-compressed'],
             'use_pending_directory' => ['nullable', 'boolean'],
             'pending_directory' => ['nullable', 'string', 'max:255'],
@@ -111,9 +128,10 @@ class ReceiptImportController extends Controller
         $usePendingDirectory = (bool) ($data['use_pending_directory'] ?? false);
         $zipFile = $request->file('zip_file');
 
-        if (! $usePendingDirectory && $zipFile === null) {
+        if (! $usePendingDirectory && $zipFile === null && !$request->hasFile('pdf_file')) {
             throw ValidationException::withMessages([
-                'zip_file' => 'Envie um ficheiro ZIP ou ative a importacao pela diretoria pendente.',
+                'pdf_file' => ['nullable', 'file', 'mimetypes:application/pdf', 'max:10240', 'prohibits:zip_file'],
+            'zip_file' => 'Envie um PDF ou um ZIP, ou selecione a pasta pendente.',
             ]);
         }
 
@@ -122,6 +140,10 @@ class ReceiptImportController extends Controller
                 $data['pending_directory'] ?? null,
                 $actor,
             );
+        } elseif ($pdf = $request->file('pdf_file')) {
+            $batch = $this->receiptImportService->createBatchFromPayloads([
+                ['name' => pathinfo($pdf->getClientOriginalName(), PATHINFO_FILENAME).'.pdf', 'contents' => $pdf->get()],
+            ], $actor);
         } else {
             $batch = $this->receiptImportService->createBatchFromZip(
                 $zipFile,
@@ -140,16 +162,31 @@ class ReceiptImportController extends Controller
 
         $data = $request->validate([
             'user_id' => ['nullable', 'uuid', 'exists:users,id'],
+            'family_id' => ['nullable', 'uuid', 'exists:familias,id'],
+            'amounts' => ['sometimes', 'array', 'max:50'],
+            'amounts.*' => ['required', 'numeric', 'gt:0', 'decimal:0,2'],
+            'link_paid' => ['sometimes', 'boolean'],
+            'notes' => ['nullable', 'string', 'max:1500'],
+            'invoice_ids' => ['sometimes', 'array', 'list', 'max:50'],
+            'invoice_ids.*' => ['required', 'uuid', 'distinct', 'exists:invoices,id'],
             'invoice_id' => ['nullable', 'uuid', 'exists:invoices,id'],
             'bank_statement_id' => ['nullable', 'uuid', 'exists:bank_statements,id'],
             'numero_recibo' => ['nullable', 'string', 'max:255'],
             'recibo_emitido_em' => ['nullable', 'date'],
+            'reviewed_amount' => ['sometimes', 'required', 'decimal:0,2', 'gt:0', 'max:99999999.99', 'numeric'],
             'rematch' => ['nullable', 'boolean'],
         ]);
 
-        $item = !empty($data['rematch'])
-            ? $this->receiptMatchingService->rematchItem($item, $data)
-            : $this->receiptMatchingService->rematchItem($item, $data);
+        if (!empty($data['link_paid']) || ($item->metadata['link_paid'] ?? false)) {
+            $this->paidLinks->authorize($request->user());
+        }
+        if (!empty($data['link_paid'])) {
+            if (count($data['invoice_ids'] ?? []) !== 1) {
+                throw ValidationException::withMessages(['invoice_ids' => 'Escolha uma única operação paga.']);
+            }
+        }
+        $data['reviewed_by'] = $request->user()->id;
+        $item = $this->receiptMatchingService->rematchItem($item, $data);
 
         return response()->json([
             'item' => $this->serializeItem($item->fresh(['user', 'invoice', 'bankStatement'])),
@@ -161,11 +198,19 @@ class ReceiptImportController extends Controller
         $this->authorize('commit', $batch);
 
         $data = $request->validate([
+            'reviews' => ['sometimes', 'array'],
+            'reviews.*' => ['string', 'size:64'],
+            'link_ids' => ['sometimes', 'array', 'list'],
+            'link_ids.*' => ['uuid', 'distinct'],
             'item_ids' => ['required', 'array', 'min:1'],
             'item_ids.*' => ['uuid', 'exists:receipt_import_items,id'],
         ]);
 
-        $batch = $this->receiptCommitService->commitItems($batch, $data['item_ids'], $request->user());
+        $batch = $this->receiptCommitService->commitItems($batch, $data['item_ids'], $request->user(), $data['link_ids'] ?? [], $data['reviews'] ?? null);
+
+        foreach (['financeiro:index', 'financeiro:fiscal_requests', 'financeiro:faturas'] as $key) {
+            \Illuminate\Support\Facades\Cache::forget($key);
+        }
 
         return response()->json([
             'batch' => $this->serializeBatch($batch),
@@ -216,7 +261,8 @@ class ReceiptImportController extends Controller
 
     private function serializeItem(ReceiptImportItem $item): array
     {
-        $ready = $item->user_id && $item->invoice_id && $item->bank_statement_id && $item->numero_recibo
+        $linkPaid = $item->metadata['link_paid'] ?? false;
+        $ready = (float) $item->valor > 0 && $item->user_id && $item->invoice_id && ($linkPaid ? $item->recibo_emitido_em : $item->bank_statement_id) && $item->numero_recibo
             && !in_array($item->status, [ReceiptImportItem::STATUS_DUPLICATE, ReceiptImportItem::STATUS_FAILED, ReceiptImportItem::STATUS_IMPORTED], true);
 
         return [
@@ -224,6 +270,13 @@ class ReceiptImportController extends Controller
             'batch_id' => $item->batch_id,
             'user_id' => $item->user_id,
             'invoice_id' => $item->invoice_id,
+            'family_id' => $item->metadata['family_id'] ?? null,
+            'owners' => $item->metadata['owners'] ?? [],
+            'amounts' => $item->metadata['amounts'] ?? [],
+            'review_hash' => $item->reviewHash(),
+            'link_paid' => $linkPaid,
+            'notes' => $item->metadata['review_notes'] ?? null,
+            'invoice_ids' => $item->metadata['invoice_ids'] ?? array_values(array_filter([$item->invoice_id])),
             'bank_statement_id' => $item->bank_statement_id,
             'status' => $item->status,
             'display_status' => $item->status === ReceiptImportItem::STATUS_IMPORTED ? 'imported' : ($ready ? 'ready' : $item->status),

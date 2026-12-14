@@ -240,6 +240,24 @@ test.describe('authenticated access', () => {
         });
     }
 
+    test('manages the Wintouch key without redisplaying it', async ({ page }, testInfo) => {
+        await login(page, testInfo, '/configuracoes');
+        await page.route('**/configuracoes/clube/wintouch', async route => {
+            const active = route.request().postDataJSON().action === 'connect';
+            await route.fulfill({ json: { active, code: active ? '0009' : '', version: 'v1' } });
+        });
+        await page.getByRole('tab', { name: 'Clube', exact: true }).click();
+        await page.locator('#wt-code').fill('0009');
+        await page.locator('#wt-key').fill('synthetic-only');
+        await page.getByRole('button', { name: 'Testar e guardar' }).click();
+        await expect(page.getByText('Empresa confirmada e chave guardada.')).toBeVisible();
+        await expect(page.locator('#wt-key')).toHaveValue('');
+        await expectNoHorizontalOverflow(page);
+        page.once('dialog', dialog => dialog.accept());
+        await page.getByRole('button', { name: 'Desligar', exact: true }).click();
+        await expect(page.getByText('Ligação desativada.', { exact: true })).toBeVisible();
+    });
+
     test('keeps the logistics article form usable inside every viewport', async ({ page }, testInfo) => {
         await login(page, testInfo, '/configuracoes');
 

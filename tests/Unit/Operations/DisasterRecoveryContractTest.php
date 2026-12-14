@@ -28,6 +28,17 @@ final class DisasterRecoveryContractTest extends TestCase
         $this->root = dirname(__DIR__, 3);
     }
 
+    public function test_first_wintouch_release_requires_verified_restore_before_migrations(): void
+    {
+        $deploy = $this->read('bin/remote-deploy-backend.sh');
+        $this->assertStringContainsString('preflight-wintouch.sh', $deploy);
+        $this->assertLessThan(strpos($deploy, 'migrate --force'), strpos($deploy, 'preflight-wintouch.sh'));
+        $script = $this->read('scripts/ops/dr/preflight-wintouch.sh');
+        foreach (['backup-local-postgres.sh', 'backup-offsite.sh', 'restore-test-offsite.sh', 'receipt_rows_verified', 'receipt_pdf_count', 'object##*/', 'source_dump='] as $required) {
+            $this->assertStringContainsString($required, $script);
+        }
+    }
+
     public function test_local_backup_requires_postgresql_17_and_validates_restore_catalogue(): void
     {
         $script = $this->read('scripts/ops/database/backup-local-postgres.sh');
@@ -121,6 +132,40 @@ BASH);
             );
         } finally {
             exec('rm -rf -- '.escapeshellarg($tmp));
+        }
+    }
+
+    public function test_private_receipts_are_scoped_and_checked_against_the_restored_database(): void
+    {
+        $base = sys_get_temp_dir().'/receipt-'.bin2hex(random_bytes(10));
+        $relative = 'private/imports/receipts/batches/batch/receipt.pdf';
+        $script = $this->root.'/scripts/ops/dr/receipt_archive.py';
+        $run = static function (array $args, string $input = '') use ($script) {
+            $process = new \Symfony\Component\Process\Process(['python3', '-I', $script, ...$args]);
+            $process->setInput($input);
+            $process->run();
+
+            return $process;
+        };
+        try {
+            mkdir(dirname($base.'/source/'.$relative), 0700, true);
+            file_put_contents($base.'/source/'.$relative, 'synthetic');
+            file_put_contents($base.'/source/other.pdf', 'unrelated');
+            $rows = json_encode([$relative, hash('sha256', 'synthetic')], JSON_THROW_ON_ERROR)."\n";
+            $stage = $run(['stage', $base.'/source', $base.'/archive']);
+            self::assertTrue($stage->isSuccessful(), $stage->getErrorOutput());
+            self::assertSame("1\n", $stage->getOutput());
+            self::assertFileDoesNotExist($base.'/archive/other.pdf');
+            $verify = ['verify', $base.'/archive', '1'];
+            self::assertSame("1\n", $run($verify, $rows)->getOutput());
+            file_put_contents($base.'/archive/'.$relative, 'changed');
+            self::assertFalse($run($verify, $rows)->isSuccessful());
+            unlink($base.'/archive/'.$relative);
+            self::assertFalse($run($verify, $rows)->isSuccessful());
+            symlink($base.'/source/other.pdf', dirname($base.'/source/'.$relative).'/link.pdf');
+            self::assertFalse($run(['stage', $base.'/source', $base.'/linked'])->isSuccessful());
+        } finally {
+            (new \Illuminate\Filesystem\Filesystem())->deleteDirectory($base);
         }
     }
 

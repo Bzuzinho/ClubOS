@@ -102,7 +102,8 @@ final class ExternalFiscalReceiptRecordingService
             return $this->payload($fiscalRequestId, $invoice, $provider, $receiptNumber, $issuedAt, true, false, $confirmed, true, [], $changesPreview, false, false, 'dry_run_ready');
         }
 
-        $updatedRequest = DB::transaction(function () use ($request, $provider, $receiptNumber, $issuedAt, $externalDocumentId, $receiptPdfPath, $notes): FiscalDocumentRequest {
+        $actorId = $options['actor_id'] ?? null;
+        $updatedRequest = DB::transaction(function () use ($actorId, $request, $provider, $receiptNumber, $issuedAt, $externalDocumentId, $receiptPdfPath, $notes): FiscalDocumentRequest {
             $lockedRequest = FiscalDocumentRequest::query()->whereKey($request->id)->lockForUpdate()->firstOrFail();
             $lockedInvoice = Invoice::query()->whereKey($lockedRequest->invoice_id)->lockForUpdate()->firstOrFail();
 
@@ -110,7 +111,7 @@ final class ExternalFiscalReceiptRecordingService
                 'manual_receipt_recording' => [
                     'recorded_manually' => true,
                     'recorded_at' => Carbon::now()->toIso8601String(),
-                    'recorded_by' => null,
+                    'recorded_by' => $actorId,
                     'notes' => $notes,
                     'previous_status' => $lockedRequest->status,
                     'source' => 'manual_external_receipt',
@@ -128,7 +129,7 @@ final class ExternalFiscalReceiptRecordingService
                 'external_document_id' => $externalDocumentId,
                 'issued_at' => $issuedAt->toDateTimeString(),
                 'notes' => $notes ?? $lockedRequest->notes,
-            ]);
+            ], $actorId);
 
             if ($receiptPdfPath !== null) {
                 $lockedInvoice->forceFill([

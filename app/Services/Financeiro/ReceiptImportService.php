@@ -135,7 +135,7 @@ class ReceiptImportService
         $hash = hash('sha256', $contents);
         $storedPath = self::BATCH_DIRECTORY.'/'.$batch->id.'/'.$this->sanitizeFileName($fileName);
         $disk->put($storedPath, $contents);
-        $absolutePath = storage_path('app/'.$storedPath);
+        $absolutePath = $disk->path($storedPath);
 
         $item = $batch->items()->create([
             'file_name' => $fileName,
@@ -268,18 +268,22 @@ class ReceiptImportService
 
     private function parseAmount(string $text): ?float
     {
-        preg_match_all('/(\d{1,3}(?:[\.\s]\d{3})*,\d{2}|\d+\.\d{2})\s*(?:EUR|€)?/iu', $text, $matches);
+        preg_match_all('/(?<![\d.,])((?:\d{1,3}(?:[.\h]\d{3})+|\d+),\d{2}|\d+\.\d{2})(?![\d.,])\s*(?:EUR|€)?/iu', $text, $matches);
         $values = collect($matches[1] ?? [])
             ->map(function (string $value): float {
-                $normalized = str_replace(['.', ' '], '', $value);
-                $normalized = str_replace(',', '.', $normalized);
+                $normalized = preg_replace('/\s/u', '', $value);
+                if (str_contains($normalized, ',')) {
+                    $normalized = str_replace('.', '', $normalized);
+                    $normalized = str_replace(',', '.', $normalized);
+                }
 
                 return round((float) $normalized, 2);
             })
             ->filter(fn (float $value) => $value > 0)
             ->values();
 
-        return $values->isNotEmpty() ? $values->max() : null;
+        // Multiple amounts need review. A maximum may be the gross value before discounts.
+        return $values->unique()->count() === 1 ? $values->first() : null;
     }
 
     private function parseDate(?string $value): ?Carbon

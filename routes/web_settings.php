@@ -64,6 +64,9 @@ Route::middleware('module.access:configuracoes')->group(function () {
     Route::put('/configuracoes/tipos-evento/{eventType}', [ConfiguracoesController::class, 'updateEventType'])->name('configuracoes.tipos-evento.update');
     Route::delete('/configuracoes/tipos-evento/{eventType}', [ConfiguracoesController::class, 'destroyEventType'])->name('configuracoes.tipos-evento.destroy');
 
+    Route::put('/configuracoes/clube/wintouch', \App\Http\Controllers\WintouchSettingsController::class)
+        ->middleware('throttle:6,1')->name('configuracoes.wintouch.update');
+
     Route::put('/configuracoes/clube', [ConfiguracoesController::class, 'updateClubSettings'])->name('configuracoes.clube.update');
 
     Route::post('/configuracoes/permissoes', [ConfiguracoesController::class, 'storePermission'])->middleware('permission.access:configuracoes.permissoes,edit')->name('configuracoes.permissoes.store');

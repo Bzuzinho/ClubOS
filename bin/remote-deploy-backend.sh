@@ -358,6 +358,12 @@ run_as_deploy composer --working-dir="${RELEASE_DIR}" install \
   --no-progress \
   --optimize-autoloader
 
+if [[ ! -f "${APP_DIR}/app/Http/Controllers/WintouchSettingsController.php" ]]; then
+  [[ -f "${APP_DIR}/artisan" && -f "${APP_DIR}/.clubos-release" ]] || fail 'release anterior indisponível para rollback'
+  log 'validar recuperação antes de ativar as configurações Wintouch'
+  DR_APP_DIR="${APP_DIR}" bash "${RELEASE_DIR}/scripts/ops/dr/preflight-wintouch.sh"
+fi
+
 log 'instalar helpers operacionais versionados'
 [[ -f "${RELEASE_DIR}/bin/remote-healthcheck.sh" ]] || fail 'remote-healthcheck.sh ausente na release'
 [[ -f "${RELEASE_DIR}/bin/remote-release-rollback.sh" ]] || fail 'remote-release-rollback.sh ausente na release'

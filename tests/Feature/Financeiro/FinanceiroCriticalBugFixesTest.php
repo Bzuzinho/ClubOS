@@ -87,7 +87,7 @@ class FinanceiroCriticalBugFixesTest extends TestCase
             ->assertJsonPath('data.0.id', $suggestion->id);
     }
 
-    public function test_receipt_import_requires_zip_when_pending_directory_is_not_enabled(): void
+    public function test_receipt_import_requires_pdf_or_zip_when_pending_directory_is_not_enabled(): void
     {
         $admin = User::factory()->admin()->create();
 
@@ -95,7 +95,7 @@ class FinanceiroCriticalBugFixesTest extends TestCase
             ->postJson(route('financeiro.receipt-imports.store'), [])
             ->assertStatus(422)
             ->assertJsonValidationErrors(['zip_file'])
-            ->assertJsonPath('errors.zip_file.0', 'Envie um ficheiro ZIP ou ative a importacao pela diretoria pendente.');
+            ->assertJsonPath('errors.zip_file.0', 'Envie um PDF ou um ZIP, ou selecione a pasta pendente.');
     }
 
     public function test_it_allows_deleting_a_clean_pending_invoice(): void

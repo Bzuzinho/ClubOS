@@ -20,7 +20,7 @@ class ReceiptMatchingService
 
     public function matchItem(ReceiptImportItem $item): ReceiptImportItem
     {
-        if (in_array($item->status, [ReceiptImportItem::STATUS_DUPLICATE, ReceiptImportItem::STATUS_FAILED], true)) {
+        if (in_array($item->status, [ReceiptImportItem::STATUS_DUPLICATE, ReceiptImportItem::STATUS_FAILED, ReceiptImportItem::STATUS_IMPORTED], true)) {
             return $item;
         }
 
@@ -29,7 +29,11 @@ class ReceiptMatchingService
         $invoiceCandidates = $selectedUser
             ? $this->findInvoiceCandidates($item, $selectedUser['model'])
             : collect();
-        $selectedInvoice = $this->selectBestCandidate($invoiceCandidates);
+        $selectedInvoice = $this->selectBestCandidate($invoiceCandidates->filter(
+            fn (array $candidate): bool => $item->valor !== null
+                && (int) round((float) ($candidate['model']->valor_em_aberto ?? $candidate['model']->valor_total) * 100)
+                    === (int) round((float) $item->valor * 100)
+        )->values());
 
         $status = ReceiptImportItem::STATUS_PENDING_REVIEW;
         if ($selectedUser === null) {
@@ -40,6 +44,7 @@ class ReceiptMatchingService
             $status = ReceiptImportItem::STATUS_MATCHED;
         }
 
+        $item->metadata = array_diff_key($item->metadata ?? [], ['invoice_ids' => true, 'family_id' => true, 'amounts' => true]);
         $item->fill([
             'user_id' => $selectedUser['model']->id ?? null,
             'invoice_id' => $selectedInvoice['model']->id ?? null,
@@ -57,24 +62,65 @@ class ReceiptMatchingService
 
     public function rematchItem(ReceiptImportItem $item, array $overrides = []): ReceiptImportItem
     {
-        $item->fill(array_intersect_key($overrides, array_flip([
-            'user_id',
-            'invoice_id',
-            'bank_statement_id',
-            'numero_recibo',
-            'recibo_emitido_em',
-        ])));
-        $item->save();
+        return \Illuminate\Support\Facades\DB::transaction(function () use ($item, $overrides) {
+            $item = ReceiptImportItem::query()->lockForUpdate()->findOrFail($item->id);
+            if (in_array($item->status, [
+                ReceiptImportItem::STATUS_DUPLICATE,
+                ReceiptImportItem::STATUS_FAILED,
+                ReceiptImportItem::STATUS_IMPORTED,
+            ], true)) {
+                throw \Illuminate\Validation\ValidationException::withMessages([
+                    'item' => 'Este recibo não pode ser alterado ou reconciliado novamente.',
+                ]);
+            }
 
-        if (!empty($overrides['user_id']) && !empty($overrides['invoice_id'])) {
-            $item->update([
-                'status' => ReceiptImportItem::STATUS_MATCHED,
-            ]);
+            if (array_key_exists('notes', $overrides)) {
+                $item->metadata = array_merge($item->metadata ?? [], [
+                    'review_notes' => $overrides['notes'],
+                    'reviewed_by' => $overrides['reviewed_by'],
+                    'reviewed_at' => now()->toIso8601String(),
+                ]);
+            }
+            if (isset($overrides['link_paid'])) {
+                $item->metadata = array_merge($item->metadata ?? [], ['link_paid' => (bool) $overrides['link_paid']]);
+            }
+            if ($item->metadata['link_paid'] ?? false) {
+                $overrides['bank_statement_id'] = null;
+                $overrides['rematch'] = false;
+            }
+            if (isset($overrides['reviewed_amount'])) {
+                if ($item->valor !== null) {
+                    throw \Illuminate\Validation\ValidationException::withMessages(['reviewed_amount' => 'O valor já foi registado.']);
+                }
+                $item->valor = $overrides['reviewed_amount'];
+                $item->metadata = array_merge($item->metadata ?? [], [
+                    'amount_review' => ['actor_id' => $overrides['reviewed_by'], 'at' => now()->toIso8601String(), 'value' => $item->valor],
+                ]);
+            }
+            $item->fill(array_intersect_key($overrides, array_flip([
+                'user_id', 'bank_statement_id', 'numero_recibo', 'recibo_emitido_em',
+            ])));
+            if (isset($overrides['invoice_ids']) || array_key_exists('invoice_id', $overrides) || $item->isDirty('user_id')) {
+                $ids = $overrides['invoice_ids'] ?? array_values(array_filter([$overrides['invoice_id'] ?? null]));
+                $paid = $item->metadata['link_paid'] ?? false;
+                $family = $paid ? null : ($overrides['family_id'] ?? null);
+                $amounts = $paid ? [] : ($overrides['amounts'] ?? []);
+                if ($amounts && (count($amounts) !== count($ids) || array_diff($ids, array_keys($amounts)))) {
+                    throw \Illuminate\Validation\ValidationException::withMessages(['amounts' => 'Indique o montante de cada operação selecionada.']);
+                }
+                $owners = $item->user_id ? ReceiptFamilyScope::owners($item->user_id, $family) : [];
+                if ($ids && Invoice::query()->whereKey($ids)->whereIn('user_id', $owners)->count() !== count($ids)) {
+                    throw \Illuminate\Validation\ValidationException::withMessages(['invoice_ids' => 'Verifique o titular e os membros do agregado selecionado.']);
+                }
+                $item->invoice_id = $ids[0] ?? null;
+                $item->metadata = array_merge($item->metadata ?? [], ['invoice_ids' => $ids, 'family_id' => $family, 'amounts' => $amounts]);
+            }
+            $item->status = !$item->user_id ? ReceiptImportItem::STATUS_NEEDS_USER
+                : ($item->invoice_id ? ReceiptImportItem::STATUS_MATCHED : ReceiptImportItem::STATUS_NEEDS_INVOICE);
+            $item->save();
 
-            return $item->refresh(['user', 'invoice']);
-        }
-
-        return $this->matchItem($item->fresh());
+            return !empty($overrides['rematch']) ? $this->matchItem($item) : $item->refresh();
+        });
     }
 
     private function findUserCandidates(ReceiptImportItem $item): Collection

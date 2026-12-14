@@ -210,6 +210,279 @@ class ReceiptImportFlowTest extends TestCase
         }
     }
 
+    public function test_pdf_split_is_atomic_idempotent_and_does_not_queue_new_documents(): void
+    {
+        $admin = User::factory()->admin()->create();
+        [$a, $b] = $this->createInvoicesForUser([30, 40], '123456789');
+        $statement = $this->createBankStatement(90, 'TRF SEPA RECEBIDA DE JOAO COSTA REF 300');
+        $this->bindExtractor(['mixed.pdf' => "Recibo N RC-888\nData 05/05/2026\nNIF 123456789\nValor 70.00 EUR"]);
+        $file = \Illuminate\Http\UploadedFile::fake()->createWithContent('mixed.pdf', "%PDF-1.4\nsynthetic\n%%EOF");
+        $payload = $this->actingAs($admin)->postJson(route('financeiro.receipt-imports.store'), [
+            'pdf_file' => $file,
+        ])->assertCreated()->json('batch');
+        $item = $payload['items'][0];
+        $this->assertNull($item['invoice_id']);
+        $edit = route('financeiro.receipt-imports.items.update', $item['id']);
+        $this->patchJson($edit, ['user_id' => $a->user_id, 'invoice_ids' => [$a->id, $b->id]])->assertOk();
+        $this->patchJson($edit, ['bank_statement_id' => $statement->id])->assertOk()->assertJsonCount(2, 'item.invoice_ids');
+        $commit = route('financeiro.receipt-imports.commit', $payload['id']);
+        for ($i = 0; $i < 2; $i++) {
+            $this->postJson($commit, ['item_ids' => [$item['id']]])->assertOk();
+        }
+        $this->assertDatabaseCount('payments', 1);
+        $this->assertDatabaseCount('bank_transaction_allocations', 2);
+        $this->assertDatabaseCount('fiscal_document_requests', 0);
+        $this->assertSame('20.00', $statement->refresh()->valor_por_conciliar);
+        foreach ([$a, $b] as $invoice) {
+            $this->assertSame('pago', $invoice->refresh()->estado_pagamento);
+            $this->assertSame($item['id'], $invoice->receipt_import_item_id);
+            $this->assertSame('RC-888', $invoice->numero_recibo);
+        }
+        $this->patchJson($edit, ['numero_recibo' => 'RC-999'])->assertUnprocessable();
+    }
+
+    public function test_failure_on_second_receipt_rolls_back_first_and_keeps_originals(): void
+    {
+        $admin = User::factory()->admin()->create();
+        [$a, $b] = $this->createInvoicesForUser([30, 40], '123456789');
+        $statement = $this->createBankStatement(60, 'TRF SEPA RECEBIDA DE JOAO COSTA REF 300');
+        $this->bindExtractor([
+            'first.pdf' => "Recibo N RC-111\nNIF 123456789\nValor 30,00 EUR",
+            'second.pdf' => "Recibo N RC-222\nNIF 123456789\nValor 40,00 EUR",
+        ]);
+        $batch = app(ReceiptImportService::class)->createBatchFromPayloads([
+            ['name' => 'first.pdf', 'contents' => 'ONE'],
+            ['name' => 'second.pdf', 'contents' => 'TWO'],
+        ], $admin);
+        foreach ($batch->items as $item) {
+            app(ReceiptMatchingService::class)->rematchItem($item, [
+                'user_id' => $a->user_id, 'invoice_id' => $item->file_name === 'first.pdf' ? $a->id : $b->id,
+                'bank_statement_id' => $statement->id,
+            ]);
+        }
+        $this->actingAs($admin)->postJson(route('financeiro.receipt-imports.commit', $batch), [
+            'item_ids' => $batch->items->modelKeys(),
+        ])->assertJsonValidationErrors('bank_statement_id');
+        $this->assertDatabaseCount('payments', 0);
+        $this->assertDatabaseCount('bank_transaction_allocations', 0);
+        $this->assertDatabaseCount('fiscal_document_requests', 0);
+        $this->assertNull($a->refresh()->numero_recibo);
+        $this->assertNull($b->refresh()->numero_recibo);
+        $this->assertSame('60.00', $statement->refresh()->valor_por_conciliar);
+    }
+
+    public function test_ambiguous_totals_require_review_and_changed_pdf_is_rejected(): void
+    {
+        $admin = User::factory()->admin()->create();
+        [$a] = $this->createInvoicesForUser([40], '123456789');
+        $statement = $this->createBankStatement(40, 'TRF SEPA RECEBIDA DE JOAO COSTA REF 300');
+        $this->bindExtractor(['review.pdf' => "Recibo N RC-321\nNIF 123456789\n50,00 EUR\n40,00 EUR"]);
+        $batch = app(ReceiptImportService::class)->createBatchFromPayloads([
+            ['name' => 'review.pdf', 'contents' => 'ORIGINAL'],
+        ], $admin);
+        $item = $batch->items->first();
+        $this->assertNull($item->valor);
+        $this->actingAs($admin)->patchJson(route('financeiro.receipt-imports.items.update', $item), [
+            'user_id' => $a->user_id, 'invoice_ids' => [$a->id], 'reviewed_amount' => '40.00',
+            'bank_statement_id' => $statement->id,
+        ])->assertOk();
+        $this->assertSame($admin->id, $item->refresh()->metadata['amount_review']['actor_id']);
+        $this->assertNull($item->extraction_payload['valor']);
+        \Illuminate\Support\Facades\Storage::disk('local')->put($item->storage_path, 'CHANGED');
+        $this->postJson(route('financeiro.receipt-imports.commit', $batch), [
+            'item_ids' => [$item->id],
+        ])->assertJsonValidationErrors('items');
+        $this->assertDatabaseCount('payments', 0);
+    }
+
+    public function test_observation_compares_prior_suggestions_without_changing_settlement(): void
+    {
+        $admin = User::factory()->admin()->create();
+        [$a] = $this->createInvoicesForUser([30], '123456789');
+        $statement = $this->createBankStatement(30, 'TRF SEPA RECEBIDA DE JOAO COSTA REF 300');
+        $this->travel(-5)->minutes();
+        $statement->suggestions()->create([
+            'score' => 80, 'status' => 'suggested', 'confidence_label' => 'high',
+            'total_bank_amount' => 30, 'total_allocated_amount' => 30,
+            'suggested_allocations' => [['invoice_id' => $a->id, 'amount' => 30]],
+        ]);
+        $this->travelBack();
+        app(\App\Services\Financeiro\FinancialSettlementService::class)->settleInvoices([
+            ['invoice_id' => $a->id, 'amount' => 30],
+        ], ['bank_statement_id' => $statement->id, 'created_by' => $admin->id]);
+        $statement->suggestions()->create([
+            'score' => 99, 'status' => 'suggested', 'confidence_label' => 'high',
+            'total_bank_amount' => 30, 'total_allocated_amount' => 30,
+            'suggested_allocations' => [['invoice_id' => 'late', 'amount' => 30]],
+        ]);
+        $this->artisan('financeiro:observar-conciliacao')->expectsOutputToContain('"exact":1')->assertSuccessful();
+        $this->artisan('financeiro:observar-conciliacao --limit=0')->assertExitCode(2);
+        $this->assertDatabaseCount('payments', 1);
+        $this->assertDatabaseCount('payment_allocations', 1);
+        $this->assertDatabaseCount('bank_reconciliation_suggestions', 2);
+    }
+
+    public function test_observation_detects_ties_wrong_targets_and_wrong_amounts(): void
+    {
+        $observer = app(\App\Services\Financeiro\ReconciliationObservation::class);
+        $a = ['score' => 88, 'rows' => [['invoice_id' => 'a', 'amount' => 10]]];
+        $b = ['score' => 88, 'rows' => [['invoice_id' => 'b', 'amount' => 10]]];
+        $this->assertSame('ambiguous', $observer->classify($a['rows'], [$a, $b], '10'));
+        $this->assertSame('wrong_target', $observer->classify($a['rows'], [$b], '10'));
+        $this->assertSame('no_prediction', $observer->classify($a['rows'], [], '10'));
+        $this->assertSame('unsupported', $observer->classify([], [$a], '10'));
+        $this->assertSame('wrong_amount', $observer->classify([['invoice_id' => 'a', 'amount' => 9]], [$a], '9'));
+    }
+
+    public static function paidReceiptStates(): array
+    {
+        return [['pending'], ['issued'], ['none']];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('paidReceiptStates')]
+    public function test_paid_document_reuses_payment_and_request_without_new_financial_records(string $state): void
+    {
+        $admin = User::factory()->admin()->create();
+        [$invoice] = $this->createInvoicesForUser([50], '123456789');
+        $statement = $this->createBankStatement(50, 'TRF SEPA RECEBIDA DE TESTE REF 100');
+        $payment = app(\App\Services\Financeiro\FinancialSettlementService::class)->settleInvoices([
+            ['invoice_id' => $invoice->id, 'amount' => 50],
+        ], ['bank_statement_id' => $statement->id, 'created_by' => $admin->id]);
+        $request = $invoice->fiscalDocumentRequests()->sole();
+        $request->forceFill(['status' => 'pending'])->save();
+        if ($state === 'issued') {
+            app(\App\Services\Financeiro\FiscalDocumentRequestService::class)->markIssued($request, [
+                'external_document_number' => 'RC-710', 'issued_at' => '2026-05-05',
+            ], $admin->id);
+        } elseif ($state === 'none') {
+            $request->forceDelete();
+        }
+        $before = $statement->refresh()->getAttributes();
+        $counts = fn () => collect(['payments', 'payment_allocations', 'bank_transaction_allocations', 'fiscal_document_requests', 'financial_entries', 'mapa_conciliacao', 'stock_movements'])
+            ->mapWithKeys(fn ($table) => [$table => \Illuminate\Support\Facades\DB::table($table)->count()])->all();
+        $original = $counts();
+        $this->bindExtractor(['old.pdf' => "Recibo N RC-710\nData 05/05/2026\nNIF 123456789\nValor 50,00 EUR"]);
+        $batch = app(ReceiptImportService::class)->createBatchFromPayloads([
+            ['name' => 'old.pdf', 'contents' => 'OLD-RECEIPT'],
+        ], $admin);
+        $item = $batch->items->sole();
+        $this->actingAs($admin)->getJson(route('financeiro.receipt-imports.index', ['paid_user_id' => $invoice->user_id]))
+            ->assertOk()->assertJsonPath('invoices.0.id', $invoice->id)->assertJsonPath('invoices.0.valor_total', 50);
+        $edit = route('financeiro.receipt-imports.items.update', $item);
+        $this->patchJson($edit, [
+            'user_id' => $invoice->user_id, 'invoice_ids' => [$invoice->id], 'link_paid' => true, 'notes' => 'Original conferido',
+        ])->assertOk()->assertJsonPath('item.is_ready', true)->assertJsonPath('item.notes', 'Original conferido')->assertJsonPath('item.bank_statement_id', null);
+        $commit = route('financeiro.receipt-imports.commit', $batch);
+        $this->postJson($commit, ['item_ids' => [$item->id]])->assertUnprocessable();
+        $payload = ['item_ids' => [$item->id], 'link_ids' => [$item->id]];
+        $item->refresh()->forceFill(['valor' => 49.99])->save();
+        $this->postJson($commit, $payload)->assertUnprocessable();
+        if ($state !== 'none') {
+            $this->assertSame($state, $request->refresh()->status);
+        }
+        if ($state === 'issued') {
+            $item->forceFill(['valor' => 50, 'numero_recibo' => 'RC-CONFLICT'])->save();
+            $this->postJson($commit, $payload)->assertUnprocessable();
+            $this->assertSame('RC-710', $invoice->refresh()->numero_recibo);
+            $item->numero_recibo = 'RC-710';
+        }
+        $item->forceFill(['valor' => 50])->save();
+        $this->postJson($commit, $payload)->assertOk();
+        $this->postJson($commit, $payload)->assertOk();
+        if ($state !== 'none') {
+            $this->assertSame('issued', $request->refresh()->status);
+            $this->assertSame($admin->id, $request->issued_by);
+        }
+        $this->assertSame('RC-710', $invoice->refresh()->numero_recibo);
+        $this->assertSame($item->storage_path, $invoice->recibo_pdf_path);
+        $this->assertSame([$payment->id], $item->refresh()->metadata['payment_ids']);
+        $this->assertSame($before, $statement->refresh()->getAttributes());
+        $this->assertSame($original, $counts());
+    }
+
+    public function test_paid_lookup_requires_financial_edit_even_for_import_operators(): void
+    {
+        $user = User::factory()->create();
+        $access = Mockery::mock(UserTypeAccessControlService::class);
+        $access->shouldReceive('canAccessModule')->andReturn(true);
+        $access->shouldReceive('canAccessPermission')->andReturnUsing(
+            fn ($actor, $key) => $key === 'financeiro.importacao_recibos'
+        );
+        $access->shouldReceive('canBypassOwnMemberProfileView')->andReturn(false);
+        $access->shouldReceive('getCurrentUserAccess')->andReturn(['visibleMenuModules' => ['financeiro'], 'permissions' => []]);
+        $this->instance(UserTypeAccessControlService::class, $access);
+        $this->actingAs($user)->getJson(route('financeiro.receipt-imports.index', ['paid_user_id' => $user->id]))
+            ->assertForbidden();
+    }
+
+    public function test_family_receipts_recheck_members_and_preserve_both_instalments(): void
+    {
+        $actor = User::factory()->admin()->create();
+        [$a, $b] = $this->createInvoicesForUser([30, 50], '123456789');
+        $sibling = User::factory()->create();
+        $b->update(['user_id' => $sibling->id, 'tipo' => 'equipamento']);
+        $family = \App\Models\Familia::create(['nome' => 'Exemplo', 'ativo' => true]);
+        $family->members()->attach([$a->user_id, $b->user_id]);
+        $this->actingAs($actor)->getJson(route('financeiro.receipt-imports.index', ['include_options' => 1]))
+            ->assertOk()->assertJsonCount(2, 'families.0.members');
+        $this->bindExtractor([
+            'part1.pdf' => "Recibo N RC-601\nData 05/05/2026\nValor 45,00 EUR",
+            'part2.pdf' => "Recibo N RC-602\nData 06/05/2026\nValor 35,00 EUR",
+        ]);
+        $batch = app(ReceiptImportService::class)->createBatchFromPayloads([
+            ['name' => 'part1.pdf', 'contents' => 'RECEIPT-A'],
+            ['name' => 'part2.pdf', 'contents' => 'RECEIPT-B'],
+        ], $actor);
+        $one = $batch->items->firstWhere('file_name', 'part1.pdf');
+        $two = $batch->items->firstWhere('file_name', 'part2.pdf');
+        $bank = $this->createBankStatement(80, 'TRF DE FAMILIA EXEMPLO');
+        $edit = fn ($item, $data) => $this->patchJson(route('financeiro.receipt-imports.items.update', $item), $data);
+        $commit = fn ($item) => $this->postJson(route('financeiro.receipt-imports.commit', $batch), [
+            'item_ids' => [$item->id], 'reviews' => [$item->id => $item->refresh()->reviewHash()],
+        ]);
+        $search = route('financeiro.bank-statements.unreconciled', ['minimum_available' => 45]);
+        $this->getJson($search)->assertOk()->assertJsonPath('data.0.id', $bank->id);
+        $data = ['user_id' => $a->user_id, 'bank_statement_id' => $bank->id, 'invoice_ids' => [$a->id, $b->id],
+            'amounts' => [$a->id => '30.00', $b->id => '15.00']];
+        $edit($one, $data)->assertUnprocessable();
+        $data['family_id'] = $family->id;
+        $edit($one, $data)->assertOk();
+        $stale = $one->refresh()->reviewHash();
+        $family->members()->detach($sibling->id);
+        $commit($one)->assertUnprocessable();
+        $this->assertDatabaseCount('payments', 0);
+        $family->members()->attach($sibling->id);
+        $edit($one, array_replace($data, ['amounts' => [$a->id => 31, $b->id => 14]]))->assertOk();
+        $commit($one)->assertUnprocessable();
+        $edit($one, $data)->assertOk();
+        $edit($one, ['notes' => 'Revisão posterior'])->assertOk();
+        $this->postJson(route('financeiro.receipt-imports.commit', $batch), [
+            'item_ids' => [$one->id], 'reviews' => [$one->id => $stale],
+        ])->assertUnprocessable();
+        $commit($one)->assertOk();
+        $this->getJson($search)->assertOk()->assertJsonCount(0, 'data');
+        $this->assertSame('pago', $a->refresh()->estado_pagamento);
+        $this->assertSame('parcial', $b->refresh()->estado_pagamento);
+        $this->assertSame('35.00', $b->valor_em_aberto);
+        $this->assertSame('35.00', $bank->refresh()->valor_por_conciliar);
+        $edit($two, array_replace($data, ['invoice_ids' => [$b->id], 'amounts' => [$b->id => 35]]))->assertOk();
+        $commit($two)->assertOk();
+        $commit($two)->assertOk();
+        $this->assertSame('pago', $b->refresh()->estado_pagamento);
+        $this->assertNull($b->recibo_pdf_path);
+        $this->assertSame('0.00', $bank->refresh()->valor_por_conciliar);
+        $this->assertDatabaseCount('payments', 1);
+        $this->assertDatabaseHas('payments', ['family_id' => $family->id]);
+        $this->assertDatabaseCount('bank_transaction_allocations', 3);
+        foreach ([$one, $two] as $item) {
+            $this->assertDatabaseHas('bank_transaction_allocations', [
+                'user_id' => $b->user_id, 'invoice_id' => $b->id, 'receipt_import_item_id' => $item->id,
+            ]);
+        }
+        $this->assertDatabaseCount('fiscal_document_requests', 0);
+        $this->assertDatabaseCount('stock_movements', 0);
+    }
+
     public function test_receipt_import_routes_require_the_receipt_import_permission(): void
     {
         $user = User::factory()->create();

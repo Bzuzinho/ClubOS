@@ -20,3 +20,7 @@ if (config('clubos.automations.monthly_fee_scheduler', false)) {
     Schedule::command('finance:generate-monthly-fees')->dailyAt('00:10')->withoutOverlapping();
     Schedule::command('finance:activate-due-monthly-fees')->dailyAt('00:20')->withoutOverlapping();
 }
+
+if (config('clubos.automations.reconciliation_observation', false)) {
+    Schedule::command('financeiro:observar-conciliacao')->dailyAt('06:15')->withoutOverlapping(10);
+}
