@@ -66,6 +66,67 @@ final class WintouchSyncTest extends TestCase
         $this->actingAs(User::factory()->create())->getJson($url)->assertForbidden();
     }
 
+    public function test_recovery_keeps_bank_remainder_separate_from_fees_and_issued_documents(): void
+    {
+        $statement = \App\Models\BankStatement::create([
+            'conta' => 'TEST', 'data_movimento' => '2026-09-10', 'descricao' => 'TRF',
+            'valor' => 90, 'saldo' => 90, 'conciliado' => false, 'valor_conciliado' => 30,
+            'valor_por_conciliar' => 60, 'conciliacao_status' => 'partial',
+        ]);
+        $fee = \App\Models\Invoice::create([
+            'user_id' => auth()->id(), 'tipo' => 'mensalidade', 'mes' => '2026-07',
+            'data_fatura' => '2026-07-01', 'data_emissao' => '2026-07-01', 'oculta' => false,
+            'data_vencimento' => '2026-07-08', 'valor_total' => 30, 'valor_pago' => 30,
+            'valor_em_aberto' => 0, 'estado_pagamento' => 'pago', 'data_pagamento' => '2026-09-10',
+        ]);
+        $url = route('financeiro.receipt-imports.index').'?recovery=1&from=2026-09-01&to=2026-09-30';
+        $fee->fiscalDocumentRequests()->update(['status' => 'error_data']);
+        $this->getJson($url)->assertJsonPath('items.1.kind', 'review');
+        $fee->fiscalDocumentRequests()->update(['status' => 'pending']);
+        $this->getJson($url)->assertOk()->assertJsonCount(2, 'items')
+            ->assertJsonPath('items.0.cents', 6000)->assertJsonPath('items.1.cents', 3000)
+            ->assertJsonPath('items.1.kind', 'queued');
+        self::assertFalse($statement->refresh()->conciliado);
+        $fee->update(['numero_recibo' => 'RC-1']);
+        $this->getJson($url)->assertOk()->assertJsonCount(1, 'items');
+        $this->actingAs(User::factory()->create())->getJson($url)->assertForbidden();
+        Http::assertNothingSent();
+    }
+
+    public function test_lines_can_signal_a_prior_month_without_creating_a_debt(): void
+    {
+        $entity = (string) Str::uuid();
+        \App\Models\DadosPessoais::updateOrCreate(['user_id' => auth()->id()], ['nome_completo' => 'Titular', 'nif' => '123456789']);
+        Http::fake(fn ($request) => Http::response(match (true) {
+            str_contains($request->url(), '/entities') => [['ID' => $entity, 'IsClient' => true, 'VATNumber' => 'PT123456789']],
+            str_contains($request->url(), '/product_documents') => [[
+                'ID' => (string) Str::uuid(), 'EntityID' => $entity, 'DocumentNumber' => '12', 'Date' => '2026-09-10',
+                'ProductDocumentDetails' => [['Name' => 'Mensalidade julho de 2026'], ['Name' => 'Mensalidade 2026-09'], ['Name' => 'Material 06/2026']],
+                'Payments' => [['Amount' => '30.40'], ['Amount' => 30, 'Description' => 'secret']],
+            ]],
+            default => [],
+        }));
+        foreach (WintouchReadClient::RESOURCES as $resource) {
+            $this->postJson($this->url, compact('resource') + ['offset' => 0])->assertOk();
+        }
+        $this->getJson(route('financeiro.receipt-imports.index').'?observe=1')->assertOk()
+            ->assertJsonPath('documents.0.references', ['2026-07' => 'missing'])
+            ->assertJsonPath('documents.0.paymentCents', 6040)->assertDontSee('123456789')->assertDontSee('secret');
+        self::assertSame(0, \App\Models\Invoice::count());
+        $family = \App\Models\Familia::create(['nome' => 'Exemplo', 'ativo' => true]);
+        $athlete = User::factory()->create();
+        $family->members()->attach([auth()->id(), $athlete->id]);
+        \App\Models\Invoice::create([
+            'user_id' => $athlete->id, 'tipo' => 'mensalidade', 'mes' => '2026-07',
+            'data_fatura' => '2026-07-01', 'data_emissao' => '2026-07-01',
+            'data_vencimento' => '2026-07-08', 'valor_total' => 30, 'valor_em_aberto' => 30,
+            'estado_pagamento' => 'pendente',
+        ]);
+        $this->getJson(route('financeiro.receipt-imports.index').'?observe=1')->assertOk()
+            ->assertJsonPath('documents.0.references', ['2026-07' => 'family']);
+        self::assertSame(1, \App\Models\Invoice::count());
+    }
+
     public function test_all_resources_use_get_and_repeated_runs_replace_only_the_completed_index(): void
     {
         $row = ['ID' => (string) Str::uuid(), 'Name' => 'TestName', 'IsClient' => true, 'DocumentTypeID' => (string) Str::uuid(), 'Notes' => 'private'];

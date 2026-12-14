@@ -33,6 +33,7 @@ class ReceiptImportController extends Controller
         $this->authorize('viewAny', ReceiptImportBatch::class);
 
         $data = $request->validate([
+            'recovery' => ['sometimes', 'boolean'],
             'observe' => ['sometimes', 'boolean'],
             'status' => ['nullable', 'string', 'max:30'],
             'page' => ['sometimes', 'integer', 'min:1', 'max:100000'],
@@ -43,9 +44,12 @@ class ReceiptImportController extends Controller
             'include_options' => ['nullable', 'boolean'],
         ]);
 
-        if ($data['observe'] ?? false) {
+        if (($data['observe'] ?? false) || ($data['recovery'] ?? false)) {
             abort_unless(app(\App\Services\AccessControl\AdministratorAuthority::class)->isAdministrator($request->user()), 403);
-            $report = app(\App\Services\Financeiro\Wintouch\DocumentObservation::class)
+            $service = ($data['recovery'] ?? false)
+                ? \App\Services\Financeiro\RecoveryObservation::class
+                : \App\Services\Financeiro\Wintouch\DocumentObservation::class;
+            $report = app($service)
                 ->report($data['from'] ?? null, $data['to'] ?? null);
 
             return response()->json($report)->header('Cache-Control', 'private, no-store');

@@ -32,6 +32,19 @@ final class DocumentObservation
         $fees = Invoice::query()->where('tipo', 'mensalidade')->whereNotNull('recibo_emitido_em')
             ->whereNotNull('numero_recibo')->with('user:id,name')->get()
             ->groupBy(fn ($fee) => $fee->recibo_emitido_em->format('Y-m-d').'|'.trim($fee->numero_recibo));
+        $resolver = app(\App\Services\Members\MemberFiscalDataResolver::class);
+        $identities = \App\Models\User::with('dadosPessoais')->get(['id', 'name'])
+            ->map(function ($user) use ($resolver) {
+                $fiscal = $resolver->resolve($user);
+
+                return ['user_id' => $user->id, 'name' => $fiscal['nome'], 'key' => self::taxId($fiscal['nif'])];
+            })->filter(fn ($person) => $person['key'])->groupBy('key');
+        $members = DB::table('familia_user as m')->join('familias as f', 'm.familia_id', '=', 'f.id')
+            ->where('f.ativo', true)->get(['m.familia_id', 'm.user_id']);
+        $families = $members->groupBy('familia_id');
+        $byPerson = $members->groupBy('user_id');
+        $knownMonths = Invoice::query()->where('tipo', 'mensalidade')->get(['user_id', 'mes'])
+            ->keyBy(fn ($invoice) => $invoice->user_id.'|'.substr((string) $invoice->mes, 0, 7));
         $documents = [];
         foreach (['product_documents', 'settlement_documents'] as $resource) {
             foreach ($index[$resource] as $id => $row) {
@@ -48,12 +61,42 @@ final class DocumentObservation
                 $type = $index['document_types'][strtolower((string) ($row['DocumentTypeID'] ?? ''))]['Code'] ?? null;
                 $series = $index['document_series'][strtolower((string) ($row['DocumentSerieID'] ?? ''))]['SerieID'] ?? null;
                 $category = $links[$resource.$id]->category ?? null;
+                if (\Illuminate\Support\Str::isUuid($series)) {
+                    $series = null;
+                }
+                $lines = $row['lines'] ?? [];
+                $paymentCents = $row['payment_cents'] ?? null;
+                $taxId = self::taxId($index['entities'][strtolower((string) ($row['EntityID'] ?? ''))]['VATNumber'] ?? null);
+                $people = $taxId ? $identities->get($taxId, collect()) : collect();
+                $holders = $people->pluck('name')->values()->all();
+                $references = [];
+                if ($date && ! $category) {
+                    $season = (int) substr($date, 0, 4) - (substr($date, 5, 2) < '09' ? 1 : 0);
+                    foreach ($lines as $line) {
+                        foreach (self::months($line) as $month) {
+                            if ($month >= $season.'-09' || substr($month, 5) === '08') {
+                                continue;
+                            }
+                            $references[$month] = 'unresolved';
+                            if ($people->count() === 1) {
+                                $owner = $people->first()['user_id'];
+                                $related = $byPerson->get($owner, collect())->flatMap(fn ($member) =>
+                                    $families->get($member->familia_id)->pluck('user_id'));
+                                $references[$month] = match (true) {
+                                    $knownMonths->has($owner.'|'.$month) => 'existing',
+                                    $related->contains(fn ($id) => $knownMonths->has($id.'|'.$month)) => 'family',
+                                    default => 'missing',
+                                };
+                            }
+                        }
+                    }
+                }
                 $key = $date.'|'.$number;
                 $matches = $date && $number !== '' ? $fees->get($key, collect()) : collect();
                 $candidates = $matches->map(fn ($fee) => [
                     'name' => $fee->user?->name, 'month' => $fee->mes,
                 ])->values()->all();
-                $documents[] = compact('resource', 'id', 'date', 'number', 'type', 'series', 'client', 'category', 'candidates', 'key');
+                $documents[] = compact('lines', 'paymentCents', 'holders', 'references', 'resource', 'id', 'date', 'number', 'type', 'series', 'client', 'category', 'candidates', 'key');
             }
         }
         // Equal numbers across series or resources are ambiguous, never automatic settlements.
@@ -73,5 +116,31 @@ final class DocumentObservation
         unset($doc);
 
         return compact('dates', 'documents');
+    }
+
+    private static function taxId(?string $value): ?string
+    {
+        $id = preg_replace('/^PT/i', '', trim((string) $value));
+
+        return preg_match('/^[1-9]\d{8}$/D', $id) && $id !== '999999990' ? $id : null;
+    }
+
+    /** Only explicit month/year references on fee lines can indicate an earlier season. */
+    public static function months(string $line): array
+    {
+        $text = strtolower(\Illuminate\Support\Str::ascii($line));
+        if (! str_contains($text, 'mensalidade')) {
+            return [];
+        }
+        $names = explode(' ', 'janeiro fevereiro marco abril maio junho julho agosto setembro outubro novembro dezembro');
+        $pattern = '~\b('.implode('|', $names).')\s+(?:de\s+)?(20\d\d)\b|(?<![\d/-])(0?[1-9]|1[012])[/-](20\d\d)\b|\b(20\d\d)[/-](0[1-9]|1[012])(?![\d/-])~';
+        preg_match_all($pattern, $text, $matches, PREG_SET_ORDER | PREG_UNMATCHED_AS_NULL);
+        $months = [];
+        foreach ($matches as $match) {
+            $number = $match[1] ? array_search($match[1], $names, true) + 1 : ($match[3] ?? $match[6]);
+            $months[] = sprintf('%s-%02d', $match[2] ?? $match[4] ?? $match[5], $number);
+        }
+
+        return array_unique($months);
     }
 }
