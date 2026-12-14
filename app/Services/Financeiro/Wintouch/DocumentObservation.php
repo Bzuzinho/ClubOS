@@ -32,8 +32,13 @@ final class DocumentObservation
         $fees = Invoice::query()->where('tipo', 'mensalidade')->whereNotNull('recibo_emitido_em')
             ->whereNotNull('numero_recibo')->with('user:id,name')->get()
             ->groupBy(fn ($fee) => $fee->recibo_emitido_em->format('Y-m-d').'|'.trim($fee->numero_recibo));
-        $identities = \App\Models\DadosPessoais::query()->whereNotNull('nif')->get(['user_id', 'nif', 'nome_completo'])
-            ->groupBy(fn ($person) => self::taxId($person->nif));
+        $resolver = app(\App\Services\Members\MemberFiscalDataResolver::class);
+        $identities = \App\Models\User::with('dadosPessoais')->get(['id', 'name'])
+            ->map(function ($user) use ($resolver) {
+                $fiscal = $resolver->resolve($user);
+
+                return ['user_id' => $user->id, 'name' => $fiscal['nome'], 'key' => self::taxId($fiscal['nif'])];
+            })->filter(fn ($person) => $person['key'])->groupBy('key');
         $members = DB::table('familia_user as m')->join('familias as f', 'm.familia_id', '=', 'f.id')
             ->where('f.ativo', true)->get(['m.familia_id', 'm.user_id']);
         $families = $members->groupBy('familia_id');
@@ -63,7 +68,7 @@ final class DocumentObservation
                 $paymentCents = $row['payment_cents'] ?? null;
                 $taxId = self::taxId($index['entities'][strtolower((string) ($row['EntityID'] ?? ''))]['VATNumber'] ?? null);
                 $people = $taxId ? $identities->get($taxId, collect()) : collect();
-                $holders = $people->pluck('nome_completo')->values()->all();
+                $holders = $people->pluck('name')->values()->all();
                 $references = [];
                 if ($date && ! $category) {
                     $season = (int) substr($date, 0, 4) - (substr($date, 5, 2) < '09' ? 1 : 0);
@@ -74,7 +79,7 @@ final class DocumentObservation
                             }
                             $references[$month] = 'unresolved';
                             if ($people->count() === 1) {
-                                $owner = $people->first()->user_id;
+                                $owner = $people->first()['user_id'];
                                 $related = $byPerson->get($owner, collect())->flatMap(fn ($member) =>
                                     $families->get($member->familia_id)->pluck('user_id'));
                                 $references[$month] = match (true) {
