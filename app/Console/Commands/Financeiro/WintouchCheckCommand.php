@@ -23,7 +23,7 @@ final class WintouchCheckCommand extends Command
                 return self::SUCCESS;
             }
 
-            $id = strtolower((string) config('services.wintouch.enterprise'));
+            $id = strtolower((string) $client->enterpriseId());
             if (! in_array($id, array_map('strtolower', array_column($companies, 'ID')), true)) {
                 $this->error('Empresa configurada ausente da primeira página. Consultas interrompidas.');
 

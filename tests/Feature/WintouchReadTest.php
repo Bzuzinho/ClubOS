@@ -5,12 +5,15 @@ declare(strict_types=1);
 namespace Tests\Feature;
 
 use App\Services\Financeiro\Wintouch\WintouchReadClient;
+use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
 use RuntimeException;
 use Tests\TestCase;
 
 final class WintouchReadTest extends TestCase
 {
+    use RefreshDatabase;
+
     private const ID = 'bdbd11f8-029f-4d94-8b48-a24d37096616';
 
     protected function setUp(): void

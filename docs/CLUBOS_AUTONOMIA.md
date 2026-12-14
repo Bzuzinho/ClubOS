@@ -122,3 +122,13 @@ O cliente permite exclusivamente GET em gateway.wintouchcloud.com para enterpris
 ### Evidência e limites
 
 Foram verificados localmente os sete exemplos GET da especificação Cloud v1 de 14/12/2026 com HTTP simulado. As especificações e os exemplos originais ficam fora do repositório. Os testes permanentes usam dados sintéticos. Os exemplos de reimpressão indicam ligação a PDF, mas são operações POST e não fazem parte deste diagnóstico. Antes de importar, validar identidade fiscal, série, número e referências externas para impedir duplicações. Não houve chamadas reais.
+
+## 14 de dezembro de 2026 · Chave gerida pelo administrador
+
+Em Configurações → Clube → Wintouch Cloud, indicar o código da empresa tal como aparece no portal (incluindo zeros iniciais), a versão e a chave sem prefixo. Testar e guardar consulta a primeira página de empresas por GET com ApiKey. Exige correspondência única do código e guarda o UUID devolvido. Assume-se licença disponível por indicação da Direção. Validar empresas não prova acesso a documentos. A emissão continua manual.
+
+A configuração do painel tem precedência sobre as variáveis de ambiente indicadas acima. Antes do primeiro registo aplica-se a configuração anterior do servidor. Desligar elimina a chave guardada e impede a reativação por um segredo antigo do ambiente. Revogar a credencial junto da Wintouch é uma operação separada. A interface mostra apenas estado, código e versão. A alteração regista o administrador e a data. A chave é cifrada com o mecanismo Laravel. Preservar APP_KEY para recuperação, proteger as cópias e excluir corpos dos pedidos e cabeçalhos de autorização de qualquer registo de diagnóstico.
+
+A migração 2026_12_14_120000 cria apenas wintouch_settings. Aplicar antes de servir a nova versão. Testar em ambiente isolado com respostas simuladas. Para reverter, desativar também a configuração de ambiente antes de repor código antigo. Preservar a tabela na reversão, pois o down elimina a configuração. A chave da captura não foi incluída no código. Preparar substituição por ter ficado visível.
+
+A rota PUT configuracoes/clube/wintouch exige autenticação, acesso ao módulo e autoridade de administrador. O contrato de rotas passa de 520 para 521, preservando as anteriores. A nova operação grava a configuração local, sem pedidos de escrita à Wintouch.

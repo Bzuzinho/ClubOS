@@ -11,12 +11,19 @@ use Throwable;
 
 final class WintouchReadClient
 {
+    public function __construct(#[\SensitiveParameter] private readonly ?array $override = null) {}
+
+    public function enterpriseId(): ?string
+    {
+        return ($this->override ?? WintouchSettings::configuration())['enterprise'] ?? null;
+    }
+
     public const RESOURCES = ['entities', 'products', 'document_types', 'document_series', 'product_documents', 'settlement_documents'];
 
     /** @return list<array<string,mixed>> */
     public function page(string $resource, int $limit = 25, int $skip = 0): array
     {
-        $config = config('services.wintouch');
+        $config = $this->override ?? WintouchSettings::configuration();
         if (($config['enabled'] ?? false) !== true) {
             throw new RuntimeException('Consulta Wintouch desativada.');
         }

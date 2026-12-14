@@ -141,13 +141,14 @@ final class WebRouteTopologyAuditTest extends TestCase
         $settingsRoutes = File::get(base_path('routes/web_settings.php'));
 
         $this->assertTrue($routeFiles['routes/web_settings.php']['loaded']);
-        $this->assertSame(65, $routeFiles['routes/web_settings.php']['route_call_count']);
+        $this->assertSame(66, $routeFiles['routes/web_settings.php']['route_call_count']);
         $this->assertStringContainsString("require __DIR__.'/web_settings.php';", $webRoutes);
         $this->assertStringNotContainsString('ConfiguracoesController::class', $webRoutes);
         $this->assertStringNotContainsString('ConfiguracoesDesportivoController::class', $webRoutes);
         $this->assertStringContainsString("Route::middleware('module.access:configuracoes')", $settingsRoutes);
         $this->assertStringContainsString("->name('configuracoes');", $settingsRoutes);
         $this->assertStringContainsString("->name('configuracoes.clube.update');", $settingsRoutes);
+        $this->assertStringContainsString("->name('configuracoes.wintouch.update');", $settingsRoutes);
         $this->assertStringContainsString("->name('configuracoes.desportivo.index');", $settingsRoutes);
         $this->assertStringNotContainsString('configuracoes.patrocinadores', $settingsRoutes);
     }
