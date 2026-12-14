@@ -244,7 +244,7 @@ test.describe('authenticated access', () => {
         await login(page, testInfo, '/configuracoes');
         await page.route('**/configuracoes/clube/wintouch', async route => {
             const active = route.request().postDataJSON().action === 'connect';
-            await route.fulfill({ json: { active, code: active ? '0009' : '', version: 'v1' } });
+            await route.fulfill({ json: { active, code: active ? '0009' : '', version: 'v1', sync: active ? {} : null } });
         });
         await page.getByRole('tab', { name: 'Clube', exact: true }).click();
         await page.locator('#wt-code').fill('0009');
@@ -252,6 +252,14 @@ test.describe('authenticated access', () => {
         await page.getByRole('button', { name: 'Testar e guardar' }).click();
         await expect(page.getByText('Empresa confirmada e chave guardada.')).toBeVisible();
         await expect(page.locator('#wt-key')).toHaveValue('');
+        await page.route('**/configuracoes/clube/wintouch/sync', async route => {
+            const { resource } = route.request().postDataJSON();
+            if (resource === 'products') return route.fulfill({ status: 502, json: {} });
+            await route.fulfill({ json: { done: true, stored: 12, completed_at: '2026-12-14 12:00' } });
+        });
+        await page.getByRole('button', { name: 'Sincronizar dados' }).click();
+        await expect(page.getByText('Concluído', { exact: true })).toHaveCount(5);
+        await expect(page.getByText('Falha na leitura')).toBeVisible();
         await expectNoHorizontalOverflow(page);
         page.once('dialog', dialog => dialog.accept());
         await page.getByRole('button', { name: 'Desligar', exact: true }).click();

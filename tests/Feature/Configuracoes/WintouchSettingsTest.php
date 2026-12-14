@@ -30,7 +30,7 @@ final class WintouchSettingsTest extends TestCase
         Http::preventStrayRequests();
         Http::fakeSequence()->push($companies)->push('sensitive', 403)->push([])->push([...$companies, ...$companies])->push($companies)->push([]);
         $this->putJson($url, $this->payload('old-secret'))->assertOk()
-            ->assertExactJson(['active' => true, 'code' => '0009', 'version' => 'v1']);
+            ->assertExactJson(['sync' => [], 'active' => true, 'code' => '0009', 'version' => 'v1']);
         $cipher = DB::table('wintouch_settings')->value('encrypted_key');
         self::assertStringNotContainsString('old-secret', $cipher);
         for ($i = 0; $i < 3; $i++) {

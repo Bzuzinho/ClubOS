@@ -358,7 +358,7 @@ run_as_deploy composer --working-dir="${RELEASE_DIR}" install \
   --no-progress \
   --optimize-autoloader
 
-if [[ ! -f "${APP_DIR}/app/Http/Controllers/WintouchSettingsController.php" ]]; then
+if [[ ! -f "${APP_DIR}/app/Http/Controllers/WintouchSyncController.php" ]]; then
   [[ -f "${APP_DIR}/artisan" && -f "${APP_DIR}/.clubos-release" ]] || fail 'release anterior indisponível para rollback'
   log 'validar recuperação antes de ativar as configurações Wintouch'
   DR_APP_DIR="${APP_DIR}" bash "${RELEASE_DIR}/scripts/ops/dr/preflight-wintouch.sh"
@@ -475,6 +475,13 @@ fi
 [[ "$(sed -n 's/^commit_sha=//p' "${APP_DIR}/.clubos-release")" == "${EXPECTED_SHA}" ]] || fail 'metadata da release não corresponde ao commit esperado'
 
 DEPLOY_SUCCEEDED=true
+# On the first sync rollout, report only allowlisted GET diagnostics, never the API response.
+if [[ -f "${ROLLBACK_TARGET}/app/Http/Controllers/WintouchSettingsController.php" && ! -f "${ROLLBACK_TARGET}/app/Http/Controllers/WintouchSyncController.php" ]]; then
+  if ! run_as_runtime php "${RELEASE_DIR}/artisan" finance:wintouch-check --commercial --no-ansi 2>/dev/null \
+    | grep -E '^(entities|products|document_types|document_series|product_documents|settlement_documents) — (sem registos|leitura confirmada|indisponível)$'; then
+    warn 'Validação comercial incompleta. Consultar o painel Wintouch.'
+  fi
+fi
 if ! cleanup_old_releases; then
   warn 'cleanup de releases antigas falhou; deploy mantém-se ativo'
 fi

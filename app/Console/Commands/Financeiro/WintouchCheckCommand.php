@@ -29,12 +29,20 @@ final class WintouchCheckCommand extends Command
 
                 return self::FAILURE;
             }
+            $failed = false;
             foreach (WintouchReadClient::RESOURCES as $resource) {
-                $rows = $client->page($resource, 1);
+                try {
+                    $rows = $client->page($resource, 1);
+                } catch (RuntimeException) {
+                    $this->error($resource.' — indisponível');
+                    $failed = true;
+
+                    continue;
+                }
                 $this->info($resource.' — '.($rows === [] ? 'sem registos' : 'leitura confirmada'));
             }
 
-            return self::SUCCESS;
+            return $failed ? self::FAILURE : self::SUCCESS;
         } catch (RuntimeException $error) {
             $this->error($error->getMessage());
 

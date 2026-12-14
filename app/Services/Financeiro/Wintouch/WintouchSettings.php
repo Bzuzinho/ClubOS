@@ -30,6 +30,9 @@ final class WintouchSettings
         $row = DB::table('wintouch_settings')->find(1);
 
         return [
+            'sync' => $row?->encrypted_key ? DB::table('wintouch_sync_runs')
+                ->where('enterprise_id', $row->enterprise_id)->whereNotNull('completed_at')
+                ->get(['resource', 'stored', 'completed_at'])->keyBy('resource') : null,
             'active' => $row ? $row->encrypted_key !== null : config('services.wintouch.enabled') === true,
             'code' => $row->enterprise_code ?? '',
             'version' => $row->version ?? config('services.wintouch.version') ?? 'v1',
