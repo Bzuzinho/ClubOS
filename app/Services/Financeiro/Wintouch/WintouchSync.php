@@ -58,6 +58,15 @@ final class WintouchSync
             }
             $data = array_intersect_key($row, array_flip(self::FIELDS[$resource]));
             abort_if(! $data || array_filter($data, fn ($v) => is_array($v)), 502, 'Campos inesperados.');
+            if ($resource === 'product_documents') {
+                // Keep only commercial evidence, never the full customer or payment payload.
+                $data['lines'] = collect(is_array($row['ProductDocumentDetails'] ?? null) ? $row['ProductDocumentDetails'] : [])
+                    ->pluck('Name')->filter(fn ($name) => is_string($name) && trim($name) !== '')->values()->all();
+                $payments = $row['Payments'] ?? null;
+                if (is_array($payments) && $payments && collect($payments)->every(fn ($item) => is_numeric($item['Amount'] ?? null))) {
+                    $data['payment_cents'] = collect($payments)->sum(fn ($item) => (int) round($item['Amount'] * 100));
+                }
+            }
             $records[] = ['run_id' => $id, 'remote_id' => $key, 'encrypted_data' => Crypt::encryptString(json_encode($data, JSON_THROW_ON_ERROR))];
         }
 

@@ -17,6 +17,10 @@ interface Observation {
   number: string;
   client: string | null;
   category: string | null;
+  lines?: string[];
+  paymentCents?: number | null;
+  holders?: string[];
+  references?: Record<string, string>;
   candidates: { name: string | null; month: string | null }[];
   status: Status;
 }
@@ -29,6 +33,7 @@ export function WintouchObservation() {
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState('');
   const [search, setSearch] = useState('');
+  const [prior, setPrior] = useState(false);
   const [limit, setLimit] = useState(30);
 
   async function analyse() {
@@ -58,8 +63,8 @@ export function WintouchObservation() {
   }
 
   const rows = report?.documents ?? [];
-  const visible = rows.filter(row => (!status || row.status === status) &&
-    [row.client, row.type, row.series, row.number, row.category, ...row.candidates.map(c => c.name)]
+  const visible = rows.filter(row => (!prior || Object.keys(row.references ?? {}).length > 0) && (!status || row.status === status) &&
+    [row.client, row.type, row.series, row.number, row.category, ...(row.lines ?? []), ...(row.holders ?? []), ...row.candidates.map(c => c.name)]
       .join(' ').toLocaleLowerCase('pt-PT').includes(search.trim().toLocaleLowerCase('pt-PT')));
   return <section className="mb-4 space-y-3 rounded-lg border bg-card p-4 text-sm">
     <div className="flex flex-wrap items-center justify-between gap-2">
@@ -77,6 +82,7 @@ export function WintouchObservation() {
           {Object.entries(labels).map(([key, label]) => <option key={key} value={key}>{label} ({rows.filter(r => r.status === key).length})</option>)}
         </select>
         <input aria-label="Pesquisar documentos Wintouch" className="rounded border bg-background p-2" placeholder="Nome, número, série…" value={search} onChange={e => { setSearch(e.target.value); setLimit(30); }}/>
+        <label><input type="checkbox" checked={prior} onChange={e => setPrior(e.target.checked)}/> Meses de épocas anteriores</label>
         <span>{visible.length} resultados</span>
       </div>
       <div className="max-h-80 overflow-auto">
@@ -84,10 +90,16 @@ export function WintouchObservation() {
           <thead><tr><th>Data e origem</th><th>Documento</th><th>Cliente</th><th>Conferência</th></tr></thead>
           <tbody>{visible.slice(0, limit).map(row => <tr key={row.resource + row.id} className="border-t">
             <td className="py-2">{periodDate(row.date)} · {row.resource === 'product_documents' ? 'Comercial' : 'Liquidação'}</td>
-            <td>{[row.type, row.series, row.number].filter(Boolean).join(' · ') || '—'}</td>
-            <td>{row.client || 'Por identificar'}</td>
+            <td>{[row.type, row.series, row.number].filter(Boolean).join(' · ') || '—'}
+              {row.lines?.map((line, i) => <div key={i}>{line}</div>)}
+              {row.paymentCents != null && <div>Pagamentos Wintouch · {(row.paymentCents / 100).toFixed(2)}</div>}
+              {row.resource === 'product_documents' && !row.lines?.length && <div>Sem linhas disponíveis</div>}
+            </td>
+            <td>{row.client || 'Por identificar'}
+              {!!row.holders?.length && <div>NIF coincidente · {row.holders.join(' / ')}</div>}</td>
             <td>{labels[row.status]} {row.category && ' · ' + row.category}
               {row.status === 'ambiguous' && row.candidates.length < 2 && <div>Número e data repetidos no índice</div>}
+              {Object.entries(row.references ?? {}).map(([m, state]) => <div key={m} className="font-semibold">{m} · {state === 'existing' ? 'Já registado para o titular' : state === 'family' ? 'Mês registado no agregado · confirmar atleta' : state === 'missing' ? 'Mês por verificar · sem registo no agregado' : 'Identificar titular'}</div>)}
               {row.candidates.map((c, i) => <div key={i}>{c.name || 'Titular por confirmar'} · {c.month || 'Mês por confirmar'}</div>)}
             </td>
           </tr>)}</tbody>
