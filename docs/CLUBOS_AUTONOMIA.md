@@ -105,3 +105,20 @@ Em 13/12/2026 às 07h08 UTC, o [monitor da Oracle](https://github.com/Bzuzinho/C
 A versão proposta acrescenta application/receipt-storage/private/imports/receipts/batches ao arquivo cifrado existente. Apenas inclui PDFs desses lotes. Exclui pasta pendente e restantes pastas privadas. O destino, a cifra e a retenção não mudam. Antes de ativar, verificar espaço local e remoto para o volume adicional. O teste de restauro lê a tabela receipt_import_items da base temporária e verifica caminho e SHA-256. A contagem de ficheiros pode ser superior à de registos porque a cópia da base antecede o arquivo. O monitor indica receipt_pdf_count e receipt_rows_verified. Arquivos antigos sem essa verificação não comprovam a recuperação dos PDFs.
 
 Em ambiente isolado, restaurar a árvore application/receipt-storage dentro de storage/app sem substituir originais existentes, com acesso privado pelo utilizador da aplicação. Conferir os hashes antes de disponibilizar documentos. Falha de verificação exige preservar os arquivos e investigar os originais em falta ou modificados. Antes de reverter para a versão antiga do agendamento, garantir uma cópia separada dos novos lotes, pois os arquivos seguintes voltarão a omitir os PDFs. As validações locais utilizaram dados sintéticos. Falta comprovar o primeiro ciclo externo com a nova versão.
+
+## 14 de dezembro de 2026 · Wintouch Cloud em leitura
+
+O comando manual `php artisan finance:wintouch-check` consulta a primeira página de empresas (até 100) e mostra apenas a contagem. Com `--commercial` exige que o UUID configurado esteja nessa página e pede uma amostra de um registo de cada recurso. Uma lista vazia é assinalada. O primeiro erro interrompe a execução. Não há agendamento, escrita, importação, emissão, reimpressão ou alteração do modo `manual_wintouch`.
+
+O cliente permite exclusivamente GET em gateway.wintouchcloud.com para enterprises, entities, products, document_types, document_series, product_documents e settlement_documents. Paginação por limit e skip. O comando restringe as consultas comerciais à empresa configurada. O cliente valida o formato do UUID e envia x-current-enterprise nas seis consultas comerciais. Não segue redirecionamentos nem mostra corpos de resposta. Não ativar rastreio HTTP com credenciais reais.
+
+### Preparação no servidor
+
+1. Substituir a chave exposta, confirmar com o fornecedor as permissões de leitura, o custo, a versão e o esquema aceites. Usar credenciais dedicadas com permissões mínimas. Identity documenta Bearer e ApiKey. O contrato comercial exige Authorization e não especifica o esquema nem o valor de apiVersion.
+2. Configurar no ambiente privado WINTOUCH_API_VERSION (1 ou v1 conforme confirmação), WINTOUCH_AUTH_SCHEME (Bearer ou ApiKey), WINTOUCH_READ_TOKEN (apenas o valor, sem prefixo) e WINTOUCH_ENTERPRISE_ID (UUID da empresa confirmado, nunca o código comercial). O token é fornecido externamente, sem login ou renovação automática. Não guardar segredos em Git, argumentos ou capturas.
+3. Ativar WINTOUCH_READ_ENABLED=true apenas no ambiente autorizado e atualizar a cache de configuração, se usada. Executar primeiro sem opções e depois com --commercial. Verificar a resposta de cada consulta. O teste de empresas por si só não comprova acesso aos documentos.
+4. Para desativar, definir WINTOUCH_READ_ENABLED=false, retirar o segredo e renovar a cache de configuração. Não há migrações.
+
+### Evidência e limites
+
+Foram verificados localmente os sete exemplos GET da especificação Cloud v1 de 14/12/2026 com HTTP simulado. As especificações e os exemplos originais ficam fora do repositório. Os testes permanentes usam dados sintéticos. Os exemplos de reimpressão indicam ligação a PDF, mas são operações POST e não fazem parte deste diagnóstico. Antes de importar, validar identidade fiscal, série, número e referências externas para impedir duplicações. Não houve chamadas reais.

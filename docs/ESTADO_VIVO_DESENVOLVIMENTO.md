@@ -1200,6 +1200,7 @@ Próximo passo imediato: validar H7a em dispositivos reais, incluindo entrega do
 
 | Data | Módulo | Desenvolvimento / análise | Evidência | Estado / pendências |
 |---|---|---|---|---|
+| 2026-12-14 | Financeiro 91% → 91% | Diagnóstico opcional Wintouch por GET, sem alterar a emissão manual. | WintouchReadClient, WintouchCheckCommand, WintouchReadTest e [manual](CLUBOS_AUTONOMIA.md) | Simulado. Aguardar substituição da chave, licença e teste autorizado. |
 | 2026-12-13 | Recuperação | Incluir originais privados dos lotes no arquivo cifrado e verificar SHA-256 após restauro. | receipt_archive.py e DisasterRecoveryContractTest | Ensaios locais. Aguardar primeiro ciclo real. |
 | 2026-12-13 | Financeiro 91% → 91% | Distribuir recibos por membros do agregado e parcelas, com validação concorrente. | ReceiptFamilyScope, ReceiptCommitService, ReceiptImportFlowTest, [manual](CLUBOS_AUTONOMIA.md) | Validado em ambiente isolado. Falta disponibilizar em produção. |
 | 2026-12-13 | Financeiro 91% → 91% | Associar o PDF a uma operação já paga sem liquidar novamente. | PaidReceiptLinkService, ReceiptImportsTab, ReceiptImportFlowTest, [manual](CLUBOS_AUTONOMIA.md) | SQLite, PostgreSQL e Chromium. Falta integrar e validar na VM. |
