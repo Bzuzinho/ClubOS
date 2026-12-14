@@ -1,16 +1,25 @@
 # ClubOS · Continuidade da gestão assistida
 
-## Ponto de situação em 13 de dezembro de 2026
+## Continuidade em 14 de dezembro de 2026
 
-Base analisada em main 2955f863 e nove commits até ad88f918 na branch feature/bscn-fiscal-operational-separation. Estimativa financeira mantida em 91%. O estado da VM e os dados de produção não foram inspecionados.
+A Direção deve supervisionar decisões e exceções. A primeira aplicação deste princípio é a conferência financeira. O objetivo é medir o esforço poupado e reduzir erros antes de delegar operações.
 
-| Componente | Estado | Limite |
+| Área | Estado | Próxima verificação |
 |---|---|---|
-| Recibos históricos | Implementado e testado na branch | Liquidação integral de saldos do mesmo titular |
-| Avaliação bancária | Implementado e testado com dados sintéticos | Observação de sugestões gravadas, nível 0 |
-| Integração em main e produção | Pendente | Rever CI, backups e recuperação antes da integração |
-| Wintouch | Investigação parcial | Sem chamadas transacionais |
-| Motor geral, IA, Gabinete Digital e restantes áreas | Planeado | Sem ativação de agentes autónomos |
+| Índice Wintouch, recibos históricos, extrato e períodos | Disponíveis em produção até à integração #418 | Confirmar a cobertura dos dados reais desde setembro |
+| Conferência documental | Implementação de nível 0 nesta alteração | Confirmar a publicação no CI e validar uma amostra autorizada |
+| Sugestões bancárias | Avaliação em observação com testes sintéticos | Medir identificação do ordenante e distribuição separadamente |
+| Gabinete Digital, motor comum e autonomia superior | Planeados | Unificar exceções, permissões, evidências e decisões antes da execução |
+
+### Conferência de documentos
+
+Em Financeiro → Importação de Recibos, o administrador escolhe o período e clica em Analisar período. A consulta utiliza os últimos índices concluídos da empresa ligada. Para atualizar a origem, usar Configurações → Clube → Wintouch Cloud. A consulta não recupera PDFs, não emite documentos e não efetua liquidações.
+
+O período aplica-se à emissão. Os documentos sem data válida ficam identificados em separado. O número e a data do recibo registados na mensalidade são indícios. Não há validação de titular, série, linhas ou montante. O mesmo número em séries distintas pode coincidir. Os vínculos a inscrições, donativos e patrocínios são lidos dos eventos. Um vínculo acompanhado por uma coincidência de mensalidade exige revisão. A ausência de vínculo não determina a natureza da receita. Nunca somar documentos comerciais e liquidações como receitas independentes.
+
+### Ponto de retoma
+
+Conferir a amostra desde 01/09/2026 com originais, séries, estados de anulação e pessoas responsáveis. Distinguir mensalidades, equipamentos, patrocínios, donativos e inscrições de clubes ou individuais. Depois confrontar com os movimentos bancários e despesas. Incluir pagamentos de irmãos, parciais e múltiplos. Registar as correções, os falsos positivos e a distribuição correta, sem presumir que o histórico manual está certo. Encaminhar conflitos para a futura caixa de decisões. Qualquer liquidação autorizada deverá reutilizar PaymentAllocationService. A evolução para propostas ou execução requer evidência e políticas explícitas.
 
 ## Utilização dos recibos
 

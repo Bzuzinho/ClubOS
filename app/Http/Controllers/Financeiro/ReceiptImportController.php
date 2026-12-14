@@ -33,6 +33,7 @@ class ReceiptImportController extends Controller
         $this->authorize('viewAny', ReceiptImportBatch::class);
 
         $data = $request->validate([
+            'observe' => ['sometimes', 'boolean'],
             'status' => ['nullable', 'string', 'max:30'],
             'page' => ['sometimes', 'integer', 'min:1', 'max:100000'],
             'from' => ['nullable', 'required_with:to', 'date_format:Y-m-d'],
@@ -41,6 +42,14 @@ class ReceiptImportController extends Controller
             'paid_user_id' => ['sometimes', 'uuid'],
             'include_options' => ['nullable', 'boolean'],
         ]);
+
+        if ($data['observe'] ?? false) {
+            abort_unless(app(\App\Services\AccessControl\AdministratorAuthority::class)->isAdministrator($request->user()), 403);
+            $report = app(\App\Services\Financeiro\Wintouch\DocumentObservation::class)
+                ->report($data['from'] ?? null, $data['to'] ?? null);
+
+            return response()->json($report)->header('Cache-Control', 'private, no-store');
+        }
 
         if (isset($data['paid_user_id'])) {
             $this->authorize('create', ReceiptImportBatch::class);
