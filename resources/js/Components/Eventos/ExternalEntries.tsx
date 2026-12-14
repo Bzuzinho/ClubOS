@@ -1,3 +1,4 @@
+import { ExternalFinance } from './ExternalFinance';
 import axios from 'axios';
 import { useEffect, useState } from 'react';
 import { Button } from '@/Components/ui/button';
@@ -13,6 +14,7 @@ const display=(p:Party)=>p.name+(p.reference?' · '+p.reference:'');
 const message=(e:unknown)=>axios.isAxiosError(e) && e.response && e.response.status < 500 && e.response.data?.message || 'Não foi possível concluir o pedido. Atualize e tente novamente.';
 
 export function ExternalEntries({id,areas}:{id:string;areas:string[]}) {
+  const [revision,refresh]=useState(0);
   const clubs=areas.includes('clubes');
   const registrations=areas.includes('inscricoes');
   const sponsors=areas.includes('patrocinios');
@@ -35,6 +37,7 @@ export function ExternalEntries({id,areas}:{id:string;areas:string[]}) {
     try {
       const updated=(await axios.post<List>(url,payload)).data;
       setData(updated);
+      refresh(v=>v+1);
       choose('');
       if(!updated.entries.some(t=>t.party_id===club&&!t.cancelled_at)) represent('');
       return true;
@@ -95,11 +98,12 @@ export function ExternalEntries({id,areas}:{id:string;areas:string[]}) {
         </div>;
       })}
     </>}
-    {data.admin && (registrations||sponsors) && <Documents url={'/eventos/'+id+'/documentos-externos'} entries={data.entries} registrations={registrations} sponsors={sponsors}/>}
+    {data.admin && registrations && areas.includes('financeiro') && <ExternalFinance id={id} revision={revision}/>}
+    {data.admin && (registrations||sponsors) && <Documents changed={()=>refresh(v=>v+1)} url={'/eventos/'+id+'/documentos-externos'} entries={data.entries} registrations={registrations} sponsors={sponsors}/>}
   </section>;
 }
 
-function Documents({url,entries,registrations,sponsors}:{url:string;entries:Entry[];registrations:boolean;sponsors:boolean}){
+function Documents({url,entries,registrations,sponsors,changed}:{changed:()=>void;url:string;entries:Entry[];registrations:boolean;sponsors:boolean}){
   const [result,set]=useState<Results>();
   const [number,search]=useState('');
   const [category,select]=useState(registrations?'inscricao':'donativo');
@@ -108,7 +112,7 @@ function Documents({url,entries,registrations,sponsors}:{url:string;entries:Entr
   async function load(payload?:object){
     warn('');lock(true);
     try {
-      if(payload) await axios.post(url,payload);
+      if(payload) { await axios.post(url,payload); changed(); }
       set((await axios.get<Results>(url,{params:{number}})).data);
     } catch(e){warn(message(e));}
     finally{lock(false);}

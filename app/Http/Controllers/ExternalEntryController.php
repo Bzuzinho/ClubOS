@@ -99,6 +99,7 @@ final class ExternalEntryController extends Controller
 
     private function checkDocuments(string $id): void
     {
+        abort_if(DB::table('external_entry_receipts')->where('entry_id', $id)->exists(), 422, 'Reveja primeiro a receita associada.');
         abort_if(DB::table('event_document_links')->where('entry_id',$id)->exists(),422,'Reveja primeiro o documento associado.');
     }
 }

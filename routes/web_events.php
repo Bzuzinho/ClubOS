@@ -39,3 +39,8 @@ Route::get('eventos/{event}/documentos-externos', [\App\Http\Controllers\EventDo
     ->middleware(['module.access:eventos', 'permission.access:eventos.calendario,edit'])->name('eventos.documentos-externos.index');
 Route::post('eventos/{event}/documentos-externos', [\App\Http\Controllers\EventDocumentController::class, 'store'])
     ->middleware(['module.access:eventos', 'permission.access:eventos.calendario,edit'])->name('eventos.documentos-externos.store');
+
+Route::get('eventos/{event}/financeiro-externo', [\App\Http\Controllers\ExternalEntryFinanceController::class, 'index'])
+    ->middleware(['module.access:eventos', 'permission.access:eventos.calendario,edit'])->name('eventos.financeiro-externo.index');
+Route::post('eventos/{event}/financeiro-externo', [\App\Http\Controllers\ExternalEntryFinanceController::class, 'store'])
+    ->middleware(['module.access:eventos', 'permission.access:eventos.calendario,edit'])->name('eventos.financeiro-externo.store');
