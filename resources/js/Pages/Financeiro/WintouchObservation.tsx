@@ -15,7 +15,7 @@ interface Row {
   matches: { id: string; date: string; description: string; cents: number; evidence: string; reconciled: boolean }[];
   fees: { name: string; month: string; status: string; cents: number }[];
   reason: string | null;
-  plan: { link?: { payment: string } | null; bank: string; amount: number } | null;
+  plan: { restore?: { month: string } | null; link?: { payment: string } | null; bank: string; amount: number } | null;
 }
 const pendingLabels = { bank: 'Entrada sem conciliação exata', check: 'Mensalidade paga · verificar emissão', queued: 'Mensalidade paga · emissão pendente', review: 'Pedido fiscal a rever' };
 type Pending = { id: string; kind: keyof typeof pendingLabels; date: string; title: string; cents: number; suggestions?: { name: string | null }[] };
@@ -111,7 +111,7 @@ export function WintouchObservation({ bankMode, sync, statements, onBankRows, on
         for (const row of data.rows) {
           for (const match of row.matches) {
             if (row.plan && row.plan.bank !== match.id) continue;
-            const state = row.plan ? (row.plan.link ? 'Associar ao pagamento' : 'Pronto a conciliar') : 'Possível correspondência · ' + row.reason;
+            const state = row.plan?.restore ? 'Criar e liquidar ' + row.plan.restore.month : row.plan ? (row.plan.link ? 'Associar ao pagamento' : 'Pronto a conciliar') : 'Possível correspondência · ' + row.reason;
             const difference = row.cents != null && match.cents !== row.cents
               ? ' · Diferença de ' + euros(Math.abs(match.cents - row.cents)) : '';
             (labels[match.id] ??= []).push(row.type + ' ' + row.number + ' · ' + (row.cents == null ? 'valor desconhecido' : euros(row.cents)) + difference + ' · ' + state);
@@ -145,6 +145,7 @@ export function WintouchObservation({ bankMode, sync, statements, onBankRows, on
   const unpaidDocs = pending.filter(r => r.kind !== 'bank');
   const filtered = (view === 4 ? entries : unpaidDocs).filter(r => r.title?.toLowerCase().includes(search.trim().toLowerCase()));
   const exact = rows.filter(r => r.plan);
+  const restored = exact.filter(r => r.plan?.restore).length;
   const linked = exact.filter(r => r.plan?.link).length;
   const total = euros(exact.reduce((sum, r) => sum + (r.plan?.amount ?? 0), 0));
   const visible = rows.filter(row => group(row) === view &&
@@ -152,13 +153,13 @@ export function WintouchObservation({ bankMode, sync, statements, onBankRows, on
       .join(' ').toLowerCase().includes(search.trim().toLowerCase()));
 
   async function apply() {
-    if (!report || posting || !window.confirm('Associar ' + exact.length + ' recibos (' + total + ')? Pagamentos já conciliados sem nova liquidação — ' + linked + '. Novas conciliações — ' + (exact.length - linked) + '.')) return;
+    if (!report || posting || !window.confirm('Associar ' + exact.length + ' recibos (' + total + ')? Pagamentos já conciliados sem nova liquidação — ' + linked + '. Novas conciliações — ' + (exact.length - linked) + '. Mensalidades antigas a criar e liquidar — ' + restored + '.')) return;
     setPosting(true);
     try {
       const response = await axios.post(route('financeiro.bank-reconciliation-suggestions.confirm-receipts'),
         { from, to, run: report.run, fingerprint: report.fingerprint });
       onApplied?.();
-      setResult(response.data.confirmed + ' recibos associados · ' + response.data.linked + ' a pagamentos anteriores · ' + response.data.settled + ' mensalidades liquidadas agora.');
+      setResult(response.data.confirmed + ' recibos associados · ' + response.data.linked + ' a pagamentos anteriores · ' + response.data.settled + ' mensalidades liquidadas agora · ' + (response.data.restored ?? 0) + ' recuperadas da época anterior.');
     } catch {
       setResult('Não foi possível confirmar o lote. Consulte a análise atualizada antes de repetir.');
     } finally {
@@ -186,7 +187,7 @@ export function WintouchObservation({ bankMode, sync, statements, onBankRows, on
           aria-pressed={view === i} onClick={() => { setView(i); setSearch(''); }}>{v} · {i === 4 ? entries.length : i === 5 ? unpaidDocs.length : rows.filter(r => group(r) === i).length}</Button>)}
       </div>}
       {exact.length > 0 && <div className="flex flex-wrap items-center justify-between gap-2">
-        <span>{linked} recibos para pagamentos já conciliados · {exact.length - linked} novas conciliações · {total}</span>
+        <span>{restored} mensalidades antigas a criar · {linked} recibos para pagamentos já conciliados · {exact.length - linked} novas conciliações · {total}</span>
         {from && to ? <Button type="button" disabled={posting || !!report.refresh.length} onClick={apply}>
           {posting ? 'A conciliar…' : 'Conciliar todas as exatas'}
         </Button> : <span>Selecione um período com datas para conciliar.</span>}
@@ -214,7 +215,7 @@ export function WintouchObservation({ bankMode, sync, statements, onBankRows, on
           <div className="break-words text-xs">{m.description}</div>
           <div className="text-xs">{m.evidence}{m.reconciled && ' · já conciliado'}</div>
         </div>)}</div>
-        <div><strong>{r.reason || (r.plan?.link ? 'Associar recibo ao pagamento existente' : 'Conciliar e liquidar')}</strong>
+        <div><strong>{r.reason || (r.plan?.restore ? 'Criar e liquidar ' + r.plan.restore.month : r.plan?.link ? 'Associar recibo ao pagamento existente' : 'Conciliar e liquidar')}</strong>
           {r.fees.map((f,i) => <div key={i}>{f.name} · {f.month} · {f.status} · em aberto {euros(f.cents)}</div>)}
         </div>
       </article>)}

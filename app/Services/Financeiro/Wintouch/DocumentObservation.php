@@ -134,6 +134,12 @@ final class DocumentObservation
         return preg_match('/^[1-9]\d{8}$/D', $id) && $id !== '999999990' ? $id : null;
     }
 
+    public static function singleMonthlyLine(string $line): bool
+    {
+        return preg_match('/^mensalidade\s+(?:de\s+)?(?:[a-z]+\s+(?:de\s+)?20\d\d|\d{1,2}[\/-]20\d\d|20\d\d[\/-]\d{2})$/',
+                    strtolower(trim(\Illuminate\Support\Str::ascii($line)))) === 1;
+    }
+
     /** Only explicit month/year references on fee lines can indicate an earlier season. */
     public static function months(string $line): array
     {

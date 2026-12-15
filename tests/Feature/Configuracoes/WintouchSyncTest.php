@@ -142,7 +142,12 @@ final class WintouchSyncTest extends TestCase
         $this->checkReceipt(true, true);
     }
 
-    private function checkReceipt(bool $paid, bool $signup = false): void
+    public function test_historical_fee_is_recovered_only_once_with_an_exact_payment(): void
+    {
+        $this->checkReceipt(false, false, true);
+    }
+
+    private function checkReceipt(bool $paid, bool $signup = false, bool $historical = false): void
     {
         $entity = (string) Str::uuid();
         $type = (string) Str::uuid();
@@ -155,7 +160,7 @@ final class WintouchSyncTest extends TestCase
             str_contains($request->url(), '/product_documents/') && ($request['embed'] ?? '') === 'Product_Document_Details.Product,Payments' => $doc + [
                 'Payments' => [['Amount' => $signup ? 110 : 90]], 'ProductDocumentDetails' => $signup
                     ? [['Product' => ['Name' => 'Mensalidade'], 'Notes' => 'setembro 2026'], ['Name' => 'Inscrição']]
-                    : [['Name' => 'Mensalidade setembro 2026']],
+                    : [['Name' => $historical ? 'Mensalidade julho 2026' : 'Mensalidade setembro 2026']],
             ],
             str_contains($request->url(), '/product_documents') => [$doc],
             default => [],
@@ -170,7 +175,7 @@ final class WintouchSyncTest extends TestCase
         $url = route('financeiro.receipt-imports.index', $period + ['observe' => 1, 'cross' => 1]);
         $run = $this->getJson($url)->assertOk()->assertJsonPath('refresh.0', $doc['ID'])->json('run');
         $this->postJson($this->url, ['detail' => $doc['ID'], 'run' => $run])->assertOk();
-        $this->getJson($url)->assertJsonPath('rows.0.reason', 'Sem mensalidade no agregado · 2026-09');
+        $this->getJson($url)->assertJsonPath('rows.0.reason', 'Sem mensalidade no agregado · '.($historical ? '2026-07' : '2026-09'));
         $this->assertDatabaseCount('invoices', 0);
         $fee = \App\Models\Invoice::create([
             'user_id' => auth()->id(), 'tipo' => 'mensalidade', 'mes' => '2026-09', 'oculta' => false,
@@ -182,6 +187,13 @@ final class WintouchSyncTest extends TestCase
         $this->assertDatabaseCount('payments', 0);
         $data = $period + ['run' => $run, 'fingerprint' => $review->json('fingerprint')];
         $apply = route('financeiro.bank-reconciliation-suggestions.confirm-receipts');
+        if ($historical) {
+            $review->assertJsonPath('rows.0.plan.restore.month', '2026-07');
+            $fee->update(['valor_total' => 80]);
+            $this->postJson($apply, $data)->assertStatus(409);
+            $this->assertDatabaseCount('invoices', 1);
+            $fee->update(['valor_total' => 90]);
+        }
         if ($paid) {
             app(\App\Services\Financeiro\BankReconciliationSuggestionService::class)
                 ->receiptCandidate($bank, collect([$fee]), auth()->user(), '1681');
@@ -208,6 +220,11 @@ final class WintouchSyncTest extends TestCase
         $this->assertDatabaseCount('payments', (int) $paid);
         $duplicate->delete();
         $this->postJson($apply, $data)->assertOk()->assertJsonPath('settled', $paid ? 0 : 1)->assertJsonPath('linked', (int) $paid);
+        if ($historical) {
+            $this->assertDatabaseHas('invoices', ['mes' => '2026-07', 'numero_recibo' => '1681', 'estado_pagamento' => 'pago']);
+            self::assertSame('pendente', $fee->fresh()->estado_pagamento);
+            $this->assertDatabaseCount('invoices', 2);
+        }
         $this->assertDatabaseHas('invoices', ['numero_recibo' => '1681', 'estado_pagamento' => 'pago']);
         $this->assertDatabaseHas('fiscal_document_requests', ['external_document_id' => $doc['ID'], 'status' => 'issued']);
         if ($signup) {

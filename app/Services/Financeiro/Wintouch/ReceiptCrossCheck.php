@@ -96,7 +96,36 @@ final class ReceiptCrossCheck
                     }
                 }
             }
-            $ids = collect($targets)->pluck('id')->sort()->values()->all();
+            $restore = null;
+            if ($isReceipt && !$d['category']) {
+                foreach ($months as $month) {
+                    foreach ($owners as $owner) {
+                        $claims['period'.$owner.'|'.$month][] = $id;
+                    }
+                }
+            }
+            if (!$registered && $d['date'] && count($exact) === 1 && !$exact[0]->conciliado
+                && count($d['owners']) === 1 && count($missing) === 1 && !$multiple && !$targets
+                && count($d['lines']) === 1 && $months->count() === 1 && $d['paymentCents'] > 0
+                && DocumentObservation::singleMonthlyLine($d['lines'][0])) {
+                $year = (int) substr($d['date'], 0, 4) - (substr($d['date'], 5, 2) < '09' ? 1 : 0);
+                $month = $missing[0];
+                $owner = $d['owners'][0];
+                $history = $fees->get($owner.'|'.$year.'-09', collect());
+                if ($month >= ($year - 1).'-09' && $month <= $year.'-07'
+                    && $history->count() === 1 && !$history->first()->oculta
+                    && (int) round($history->first()->valor_total * 100) === $d['paymentCents']
+                    && !$exact[0]->suggestions->contains('status', 'suggested')
+                    && !Invoice::whereIn('user_id', $owners)->where('tipo', 'mensalidade')
+                        ->whereBetween('data_fatura', [$month.'-01', Carbon::parse($month.'-01')->endOfMonth()])->exists()
+                    && !Invoice::where('numero_recibo', $d['number'])->exists()
+                    && !FiscalDocumentRequest::withTrashed()->where('external_document_number', $d['number'])->exists()) {
+                    $restore = ['owner' => $owner, 'month' => $month, 'reference' => $history->first()->id];
+                    $targets[] = $this->historicalFee($restore, $d['paymentCents'], $id);
+                    $missing = [];
+                }
+            }
+            $ids = collect($targets)->pluck('id')->filter()->sort()->values()->all();
             $total = collect($targets)->sum(fn ($f) => (int) round($f->valor_em_aberto * 100));
             $link = count($exact) === 1 ? ($links[$exact[0]->id] ?? null) : null;
             if ($link) {
@@ -129,14 +158,14 @@ final class ReceiptCrossCheck
                 count($missing) > 0 => 'Sem mensalidade no agregado · '.implode(', ', $missing),
                 $registration && !$link => 'Setembro · conferir mensalidade e inscrição única de 20 € no mesmo pagamento',
                 $ineligible && !$link => 'Verificar titular, saldo ou documento anterior',
-                count($ids) !== $months->count() || $months->contains(fn ($m) => substr($m, 5) === '08' || $m > substr($d['date'], 0, 7)) => 'Verificar período de referência',
+                count($targets) !== $months->count() || $months->contains(fn ($m) => substr($m, 5) === '08' || $m > substr($d['date'], 0, 7)) => 'Verificar período de referência',
                 !$matches => 'Sem transferência identificada em 31 dias',
                 count(array_filter($matches, fn ($m) => $m['equal'])) !== 1 || count($exact) !== 1 || $conflict => 'Verificar transferência, valor ou sugestão anterior',
                 $total !== $d['paymentCents'] => 'Saldo das mensalidades difere do recibo',
                 !$registration && (count($d['lines']) !== $months->count() || collect($d['lines'])->contains(fn ($line) => count(DocumentObservation::months($line)) !== 1))
                     => 'Verificar linhas mistas ou agrupadas',
                 !$link && !app(\App\Services\Financeiro\BankReconciliationSuggestionService::class)
-                    ->receiptCandidate($exact[0], collect($targets)) => 'O motor bancário requer revisão',
+                    ->receiptCandidate($exact[0], collect($targets), historicalMonth: $restore['month'] ?? null) => 'O motor bancário requer revisão',
                 default => null,
             };
             $rows[$id] = [
@@ -145,7 +174,7 @@ final class ReceiptCrossCheck
                 'matches' => $matches, 'reason' => $reason, 'months' => $months->all(),
                 'fees' => collect($targets)->map(fn ($f) => ['name' => $f->user?->name, 'month' => $f->mes,
                     'status' => $f->estado_pagamento, 'cents' => (int) round($f->valor_em_aberto * 100)])->all(),
-                'plan' => $reason === null ? ['link' => $link, 'bank' => $exact[0]->id, 'invoices' => $ids, 'amount' => $total] : null,
+                'plan' => $reason === null ? ['restore' => $restore, 'link' => $link, 'bank' => $exact[0]->id, 'invoices' => $ids, 'amount' => $total] : null,
             ];
         }
         foreach ($claims as $group) {
@@ -170,6 +199,19 @@ final class ReceiptCrossCheck
             ])->values());
 
         return ['fiscal' => $fiscal, 'fingerprint' => $fingerprint, 'rows' => array_values($rows), 'run' => $report['documentRun'], 'refresh' => $refresh];
+    }
+
+    private function historicalFee(array $restore, int $cents, string $document): Invoice
+    {
+        $month = $restore['month'];
+        return new Invoice([
+            'tipo' => 'mensalidade', 'user_id' => $restore['owner'], 'mes' => $month,
+            'data_vencimento' => app(\App\Services\Financeiro\MonthlyFeeSettingsService::class)->resolveDueDate(Carbon::parse($month.'-01')),
+            'data_fatura' => $month.'-01', 'data_emissao' => $month.'-01',
+            'valor_total' => $cents / 100, 'valor_em_aberto' => $cents / 100, 'valor_pago' => 0,
+            'oculta' => false, 'estado_pagamento' => 'pendente',
+            'observacoes' => 'Recuperação histórica Wintouch · '.$document,
+        ]);
     }
 
     private function paidProof(BankStatement $bank, array $targets, array $doc, bool $registration): ?array
@@ -238,6 +280,11 @@ final class ReceiptCrossCheck
             $batch = collect($preview['rows'])->whereNotNull('plan');
             abort_if($batch->isEmpty() || $preview['refresh'], 409, 'A análise precisa de ser atualizada.');
             $banks = BankStatement::whereIn('id', $batch->pluck('plan.bank'))->orderBy('id')->lockForUpdate()->get()->keyBy('id');
+            $restores = $batch->pluck('plan.restore')->filter();
+            if ($restores->isNotEmpty()) {
+                \App\Models\User::whereIn('id', $restores->pluck('owner'))->orderBy('id')->lockForUpdate()->get();
+                Invoice::whereIn('id', $restores->pluck('reference'))->orderBy('id')->lockForUpdate()->get();
+            }
             $fees = Invoice::whereIn('id', $batch->pluck('plan.invoices')->flatten())->orderBy('id')->lockForUpdate()->get()->keyBy('id');
             $links = $batch->filter(fn ($row) => $row['plan']['link']);
             if ($links->isNotEmpty()) {
@@ -258,9 +305,18 @@ final class ReceiptCrossCheck
             foreach ($batch as $row) {
                 $bank = $banks->get($row['plan']['bank']);
                 $targets = $fees->only($row['plan']['invoices']);
-                abort_unless($bank && count($targets) === count($row['plan']['invoices'])
+                if ($restore = $row['plan']['restore']) {
+                    abort_if(Invoice::where('user_id', $restore['owner'])->where('tipo', 'mensalidade')
+                        ->where('mes', $restore['month'])->exists(), 409);
+                    $new = $this->historicalFee($restore, $row['cents'], $row['id']);
+                    $new->saveOrFail();
+                    $new->items()->create(['descricao' => $row['lines'][0], 'quantidade' => 1,
+                        'valor_unitario' => $new->valor_total, 'total_linha' => $new->valor_total, 'imposto_percentual' => 0]);
+                    $targets->push($new);
+                }
+                abort_unless($bank && count($targets) === count($row['plan']['invoices']) + (int) (bool) $restore
                     && ($row['plan']['link'] || app(\App\Services\Financeiro\BankReconciliationSuggestionService::class)
-                        ->receiptCandidate($bank, $targets, $actor, $row['number'])), 409);
+                        ->receiptCandidate($bank, $targets, $actor, $row['number'], $restore['month'] ?? null)), 409);
                 $requests = collect();
                 foreach ($targets as $fee) {
                     $requests->push($fee->fiscalDocumentRequests()->sole());
@@ -278,7 +334,7 @@ final class ReceiptCrossCheck
                 }
             }
 
-            return ['confirmed' => $batch->count(), 'linked' => $links->count(), 'settled' => $fees->count() - $links->pluck('plan.invoices')->flatten()->count()];
+            return ['confirmed' => $batch->count(), 'linked' => $links->count(), 'restored' => $restores->count(), 'settled' => $fees->count() + $restores->count() - $links->pluck('plan.invoices')->flatten()->count()];
         });
     }
 }
