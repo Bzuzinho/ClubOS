@@ -1,5 +1,9 @@
 # ClubOS · Continuidade da gestão assistida
 
+## Recuperação de mensalidades anteriores
+
+No Banco, o lote discrimina as mensalidades históricas que vai criar. A análise não escreve pagamentos. Um recibo de uma única mensalidade com mês e ano explícitos da época anterior requer titular identificado, valor igual à mensalidade de setembro do titular e transferência inequívoca. O vencimento interno segue as definições do clube. A confirmação cria e liquida a mensalidade e associa o documento já emitido na mesma transação. Divergências ficam por rever.
+
 ## Banco e Wintouch em 15 de dezembro de 2026\n\nO Banco substitui o separador de importação de recibos. O administrador importa o extrato uma vez. As sugestões das novas linhas e a atualização dos documentos correm em paralelo no navegador. Mantenha o Banco aberto até terminar. O período filtra as datas bancárias e de emissão. As referências mensais podem ser anteriores a setembro. Uma inscrição anual de 20 € já distribuída no mesmo pagamento de setembro pode partilhar o recibo quando ambas as parcelas e os pedidos coincidem. Não criar uma segunda inscrição.\n\nObjetivo seguinte — completar as operações históricas em falta, agregar equipamentos e despesas de atletas, autorizar a emissão na Wintouch e arquivar o documento no agregado antes do envio. Operações do clube, donativos e provas têm de permanecer distintos das mensalidades.\n
 ## Recibos de 15 de dezembro de 2026
 

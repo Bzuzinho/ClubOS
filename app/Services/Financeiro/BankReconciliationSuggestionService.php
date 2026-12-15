@@ -300,10 +300,11 @@ class BankReconciliationSuggestionService
     }
 
     /** Use the same scoring, conflicts and confirmation path as other bank suggestions. */
-    public function receiptCandidate(BankStatement $bank, Collection $fees, ?User $actor = null, ?string $number = null): bool
+    public function receiptCandidate(BankStatement $bank, Collection $fees, ?User $actor = null, ?string $number = null, ?string $historicalMonth = null): bool
     {
         $owner = $fees->first()->user_id;
         $context = ['user_id' => $owner, 'matched_name' => true,
+            'documented_previous_month' => $historicalMonth && $fees->count() === 1 && $fees->first()->mes === $historicalMonth,
             'has_equal_receipt_movement' => $this->hasEqualOpenReceiptMovementForContext(
                 $owner, $this->resolveFamilyId($owner), (float) $bank->valor
             )];
@@ -505,7 +506,10 @@ class BankReconciliationSuggestionService
         }
 
         $periodAlignment = $this->resolveMonthlyPeriodAlignment($bankStatement, $candidateInvoices);
-        if ($periodAlignment['score'] !== 0) {
+        if (($context['documented_previous_month'] ?? false) && $periodAlignment['score'] < 0) {
+            $rules[] = 'wintouch_historical_month';
+            $explanations[] = 'O recibo identifica expressamente a mensalidade da época anterior.';
+        } elseif ($periodAlignment['score'] !== 0) {
             $score += $periodAlignment['score'];
             if ($periodAlignment['rule'] !== null) {
                 $rules[] = $periodAlignment['rule'];
