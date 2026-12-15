@@ -346,6 +346,39 @@ class MonthlyFeeGenerationFlowTest extends TestCase
         $this->assertFalse((bool) $invoice->fresh()->oculta);
     }
 
+    public function test_september_has_one_separate_registration_even_after_regeneration(): void
+    {
+        $user = $this->createEligibleUser($this->createMonthlyPlan(30));
+        $service = app(MonthlyFeeGenerationService::class);
+        $date = Carbon::parse('2026-09-30');
+        $service->generateForUser($user, $date->copy()->startOfMonth(), $date, ['today' => $date]);
+        $service->generateForUser($user, $date->copy()->startOfMonth(), $date, ['today' => $date]);
+        $fee = Invoice::where('user_id', $user->id)->where('mes', '2026-09')->sole();
+        $this->assertSame('30.00', $fee->valor_total);
+        $this->assertCount(1, $fee->items);
+        $registration = \App\Models\Movement::where('user_id', $user->id)->where('tipo', 'inscricao')->sole();
+        $this->assertSame('20.00', $registration->valor_total);
+        $this->assertSame('20.00', $registration->items->sole()->total_linha);
+    }
+
+    public function test_activation_preserves_an_existing_paid_registration(): void
+    {
+        $user = $this->createEligibleUser($this->createMonthlyPlan(30));
+        $service = app(MonthlyFeeGenerationService::class);
+        $start = Carbon::parse('2026-09-01');
+        $fee = $service->generateForUser($user, $start, $start, ['today' => Carbon::parse('2026-08-15')])->sole();
+        $this->assertTrue((bool) $fee->oculta);
+        $this->assertDatabaseMissing('movements', ['user_id' => $user->id, 'tipo' => 'inscricao']);
+        $paid = \App\Models\Movement::create([
+            'user_id' => $user->id, 'classificacao' => 'receita', 'tipo' => 'inscricao',
+            'data_emissao' => '2026-09-01', 'data_vencimento' => '2026-09-10',
+            'valor_total' => 20, 'estado_pagamento' => 'pago',
+        ]);
+        $service->activateDueInvoices(Carbon::parse('2026-09-30'));
+        $this->assertFalse((bool) $fee->fresh()->oculta);
+        $this->assertSame($paid->id, \App\Models\Movement::where('user_id', $user->id)->sole()->id);
+    }
+
     public function test_user_without_discount_generates_invoice_with_base_amount_only(): void
     {
         $plan = $this->createMonthlyPlan(30.00);
