@@ -598,7 +598,7 @@ class BankReconciliationSuggestionController extends Controller
         $eligibleMovementIds = collect((array) ($options['eligible_movement_ids'] ?? []))
             ->filter()
             ->values();
-        if ($eligibleMovementIds->isNotEmpty()) {
+        if (array_key_exists('eligible_movement_ids', $options)) {
             $requestedMovementIds = collect($movementAllocations)->pluck('movement_id')->filter()->values();
             $invalidMovementIds = $requestedMovementIds->diff($eligibleMovementIds);
 

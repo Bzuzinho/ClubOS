@@ -967,8 +967,13 @@ class BankReconciliationSuggestionService
             }
         }
 
-        $eligibleInvoices = $this->fetchEligibleInvoicesForAssistedAllocation($userId, $familyId, $referenceMonth);
-        $eligibleMovements = $this->fetchEligibleMovementsForAssistedAllocation($userId, $familyId);
+        // An external payer must never inherit the club's open dues or registrations.
+        $identified = $userId || $familyId;
+        $eligibleInvoices = $identified
+            ? $this->fetchEligibleInvoicesForAssistedAllocation($userId, $familyId, $referenceMonth)
+            : [];
+        $movementIds = collect((array) $suggestion->suggested_allocations)->pluck('movement_id')->filter()->unique()->values()->all();
+        $eligibleMovements = $this->fetchEligibleMovementsForAssistedAllocation($userId, $familyId, $movementIds);
         $defaultAllocations = $this->buildDefaultAssistedAllocations($availableAmount, $eligibleInvoices, $eligibleMovements);
 
         $creditTargetType = $userId ? 'user' : ($familyId ? 'family' : null);
@@ -1673,7 +1678,7 @@ class BankReconciliationSuggestionService
             ->all();
     }
 
-    private function fetchEligibleMovementsForAssistedAllocation(?string $userId, ?string $familyId): array
+    private function fetchEligibleMovementsForAssistedAllocation(?string $userId, ?string $familyId, array $movementIds): array
     {
         $query = Movement::query()
             ->with([
@@ -1688,9 +1693,11 @@ class BankReconciliationSuggestionService
                     ->where('classificacao', 'receita')
                     ->orWhere('tipo', 'receita');
             })
-            ->whereIn('estado_pagamento', ['pendente', 'parcial']);
+            ->whereIn('estado_pagamento', ['pendente', 'por_pagar', 'vencido', 'parcial', 'pago_parcial']);
 
-        if ($userId || $familyId) {
+        if (!$userId && !$familyId) {
+            $query->whereIn('id', $movementIds)->whereNull('user_id')->whereNull('supplier_id');
+        } else {
             $query->where(function ($identityQuery) use ($userId, $familyId): void {
                 if ($userId) {
                     $identityQuery->where('user_id', $userId);

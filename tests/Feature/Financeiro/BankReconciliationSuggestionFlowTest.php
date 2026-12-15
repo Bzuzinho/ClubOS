@@ -1991,6 +1991,29 @@ class BankReconciliationSuggestionFlowTest extends TestCase
         $this->assertSame(0.0, (float) data_get($context, 'default_allocations.credit_amount', -1));
     }
 
+    public function test_external_revenue_never_allocates_other_members_fees_or_registrations(): void
+    {
+        $user = $this->createFinanceUser();
+        $this->createInvoice($user, 30);
+        $this->createOpenMovement($user, 20, ['tipo' => 'inscricao']);
+        $external = $this->createOpenMovement($user, 500, [
+            'user_id' => null, 'nome_manual' => 'Entidade externa', 'estado_pagamento' => 'por_pagar',
+        ]);
+        $statement = $this->createBankStatement(500, 'Transferencia entidade externa');
+        $suggestion = BankReconciliationSuggestion::create([
+            'bank_statement_id' => $statement->id,
+            'status' => BankReconciliationSuggestion::STATUS_SUGGESTED,
+            'score' => 80, 'confidence_label' => BankReconciliationSuggestion::CONFIDENCE_HIGH,
+            'total_bank_amount' => 500, 'total_allocated_amount' => 500, 'unallocated_amount' => 0,
+            'suggested_allocations' => [['movement_id' => $external->id, 'amount' => 500]],
+            'matched_rules' => ['exact_amount'], 'explanation' => 'Receita externa',
+        ]);
+        $context = app(BankReconciliationSuggestionService::class)->buildAssistedAllocationContext($suggestion);
+        $this->assertSame([], $context['default_allocations']['invoices']);
+        $this->assertSame([$external->id], array_column($context['default_allocations']['movements'], 'movement_id'));
+        $this->assertEquals(500, $context['default_allocations']['movements'][0]['amount']);
+    }
+
     public function test_assisted_context_includes_open_movements_and_custom_confirmation_allocates_both(): void
     {
         $admin = User::factory()->admin()->create();
@@ -2002,7 +2025,7 @@ class BankReconciliationSuggestionFlowTest extends TestCase
             'data_emissao' => '2026-05-01',
             'estado_pagamento' => 'vencido',
         ]);
-        $movement = $this->createOpenMovement($user, 20.00);
+        $movement = $this->createOpenMovement($user, 20.00, ['tipo' => 'inscricao']);
 
         $statement = $this->createBankStatement(150.00, 'Transferencia Assistida Fatura Movimento', 'Mensalidade abril 2026');
         $suggestion = $this->generateSuggestion($admin, $statement, [$invoice]);

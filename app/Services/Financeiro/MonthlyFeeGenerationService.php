@@ -5,6 +5,7 @@ namespace App\Services\Financeiro;
 use App\Models\Invoice;
 use App\Models\InvoiceItem;
 use App\Models\MonthlyFee;
+use App\Models\Movement;
 use App\Models\User;
 use App\Services\Members\MemberIdentityDisplayResolver;
 use Illuminate\Support\Carbon;
@@ -143,7 +144,11 @@ class MonthlyFeeGenerationService
                     continue;
                 }
 
-                $generated->push($this->createMonthlyInvoice($user, $plan, $cursor, $today, $options, $loadCreatedItems));
+                $invoice = $this->createMonthlyInvoice($user, $plan, $cursor, $today, $options, $loadCreatedItems);
+                $generated->push($invoice);
+                if ($cursor->month === 9 && !$invoice->oculta) {
+                    $this->ensureSeasonRegistration($user, $invoice, $today);
+                }
                 $cursor->addMonthNoOverflow();
             }
         });
@@ -209,6 +214,11 @@ class MonthlyFeeGenerationService
 
             if ($invoiceRows !== []) {
                 Invoice::query()->insert($invoiceRows);
+                foreach ($invoiceRows as $row) {
+                    if (!$row['oculta'] && str_ends_with($row['mes'], '-09')) {
+                        $this->ensureSeasonRegistration($user, Invoice::findOrFail($row['id']), $today);
+                    }
+                }
             }
 
             if ($itemRows !== []) {
@@ -298,6 +308,40 @@ class MonthlyFeeGenerationService
         return $this->generateConfiguredCycle($options);
     }
 
+    private function ensureSeasonRegistration(User $user, Invoice $fee, Carbon $today): void
+    {
+        $year = $today->month >= 9 ? $today->year : $today->year - 1;
+        if ($year < 2026 || $fee->mes !== $year.'-09' || $today->month === 8
+            || $fee->origem_tipo !== 'monthly_fee' || (float) $fee->valor_pago > 0
+            || !in_array($fee->estado_pagamento, ['pendente', 'vencido'], true)
+            || !$this->memberMonthlyFeeEligibilityService->shouldHaveMonthlyFee($user)) {
+            return;
+        }
+
+        // Serialize both monthly generation and the activation of previously hidden fees.
+        User::query()->whereKey($user->id)->lockForUpdate()->firstOrFail();
+        $start = $year.'-09-01';
+        if (Movement::query()->where('user_id', $user->id)->where('classificacao', 'receita')
+            ->where('tipo', 'inscricao')->whereBetween('data_emissao', [$start, ($year + 1).'-07-31'])
+            ->whereNull('supplier_id')
+            ->where(fn ($q) => $q->whereNull('origem_id')->orWhere('origem_tipo', 'season_registration'))
+            ->exists()) {
+            return;
+        }
+
+        $registration = Movement::create([
+            'user_id' => $user->id, 'classificacao' => 'receita', 'tipo' => 'inscricao',
+            'origem_tipo' => 'season_registration', 'origem_id' => $fee->id,
+            'data_emissao' => $start, 'data_vencimento' => $fee->data_vencimento,
+            'centro_custo_id' => $fee->centro_custo_id, 'estado_pagamento' => 'pendente',
+            'valor_total' => 20, 'observacoes' => 'Inscrição anual',
+        ]);
+        $registration->items()->create([
+            'descricao' => 'Inscrição anual', 'valor_unitario' => 20, 'quantidade' => 1,
+            'total_linha' => 20, 'centro_custo_id' => $fee->centro_custo_id,
+        ]);
+    }
+
     public function activateDueInvoices(?Carbon $today = null, array $options = []): int
     {
         $settings = $this->resolveSettings($options);
@@ -307,14 +351,19 @@ class MonthlyFeeGenerationService
 
         $referenceDate = ($today ?? Carbon::today())->copy()->startOfDay();
 
-        $updated = Invoice::query()
-            ->where('tipo', 'mensalidade')
-            ->where('oculta', true)
-            ->where('estado_pagamento', '!=', 'cancelado')
-            ->whereDate('data_vencimento', '<=', $referenceDate)
-            ->update([
-                'oculta' => false,
-            ]);
+        $updated = DB::transaction(function () use ($referenceDate): int {
+            $due = Invoice::query()->where('tipo', 'mensalidade')->where('oculta', true)
+                ->where('estado_pagamento', '!=', 'cancelado')->whereDate('data_vencimento', '<=', $referenceDate);
+            $september = (clone $due)->where('mes', $referenceDate->format('Y').'-09')
+                ->where('origem_tipo', 'monthly_fee')->orderBy('user_id')->lockForUpdate()->get();
+            foreach ($september as $fee) {
+                if ($fee->user) {
+                    $this->ensureSeasonRegistration($fee->user, $fee, $referenceDate);
+                }
+            }
+
+            return $due->update(['oculta' => false]);
+        });
 
         Invoice::query()
             ->where('tipo', 'mensalidade')
