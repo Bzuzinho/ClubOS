@@ -1,5 +1,6 @@
 # ClubOS · Continuidade da gestão assistida
 
+## Importação única de 2025/26\n\nEm Banco, o administrador escolhe Acerto inicial e fornece o Excel. O navegador extrai apenas as parcelas, os nomes de atletas e executantes, as referências bancárias anteriores a setembro de 2026 e os saldos transitados. Uma cópia cifrada destes dados fica associada à empresa. Uma repetição idêntica é aceite sem duplicação. Outra versão é recusada.\n\nA numeração Wintouch liga parcelas e transferências agrupadas. Números repetidos entre séries, diferenças e dados insuficientes exigem revisão. Um recibo encontrado no arquivo fica fora da liquidação corrente. Conferido no Excel não prova envio nem altera saldos, pagamentos ou pedidos fiscais. A aplicação dos saldos exige descontar operações posteriores.\n
 ## Recuperação de mensalidades anteriores
 
 No Banco, o lote discrimina as mensalidades históricas que vai criar. A análise não escreve pagamentos. Um recibo de uma única mensalidade com mês e ano explícitos da época anterior requer titular identificado, valor igual à mensalidade de setembro do titular e transferência inequívoca. O vencimento interno segue as definições do clube. A confirmação cria e liquida a mensalidade e associa o documento já emitido na mesma transação. Divergências ficam por rever.

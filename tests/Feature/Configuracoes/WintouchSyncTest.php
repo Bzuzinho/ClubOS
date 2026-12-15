@@ -147,7 +147,12 @@ final class WintouchSyncTest extends TestCase
         $this->checkReceipt(false, false, true);
     }
 
-    private function checkReceipt(bool $paid, bool $signup = false, bool $historical = false): void
+    public function test_excel_groups_payments_and_excludes_already_documented_history(): void
+    {
+        $this->checkReceipt(false, false, false, true);
+    }
+
+    private function checkReceipt(bool $paid, bool $signup = false, bool $historical = false, bool $archive = false): void
     {
         $entity = (string) Str::uuid();
         $type = (string) Str::uuid();
@@ -175,6 +180,29 @@ final class WintouchSyncTest extends TestCase
         $url = route('financeiro.receipt-imports.index', $period + ['observe' => 1, 'cross' => 1]);
         $run = $this->getJson($url)->assertOk()->assertJsonPath('refresh.0', $doc['ID'])->json('run');
         $this->postJson($this->url, ['detail' => $doc['ID'], 'run' => $run])->assertOk();
+        if ($archive) {
+            $endpoint = route('financeiro.bank.season-history');
+            $line = ['row' => 3, 'name' => 'Exemplo Teste', 'payer' => null, 'due' => 4500, 'paid' => 4500, 'receipt' => '1681'];
+            $input = ['run' => $run, 'carry' => [], 'lines' => [
+                $line + ['month' => '2026-06'], $line + ['month' => '2026-07'],
+                array_replace($line, ['row' => 4, 'month' => '2026-07', 'receipt' => '1682']),
+            ], 'payments' => [
+                ['row' => 12, 'date' => '2026-06-04', 'amount' => 4500, 'refs' => '1681'],
+                ['row' => 13, 'date' => '2026-07-04', 'amount' => 9000, 'refs' => '1681+1682'],
+            ]];
+            $this->postJson($endpoint, $input)->assertOk();
+            $this->postJson($endpoint, $input)->assertOk();
+            $this->assertDatabaseCount('wintouch_season_history', 1);
+            $input['payments'][0]['amount']++;
+            $this->postJson($endpoint, $input)->assertStatus(409);
+            $this->getJson($url)->assertOk()->assertJsonPath('rows.0.reason', 'Histórico conferido no Excel')
+                ->assertJsonPath('rows.0.historic.group.bank', 13500)->assertJsonPath('rows.0.plan', null)
+                ->assertJsonPath('rows.0.matches', []);
+            $this->assertDatabaseCount('payments', 0);
+            $this->assertDatabaseCount('invoices', 0);
+            $this->actingAs(User::factory()->create())->postJson($endpoint, $input)->assertForbidden();
+            return;
+        }
         $this->getJson($url)->assertJsonPath('rows.0.reason', 'Sem mensalidade no agregado · '.($historical ? '2026-07' : '2026-09'));
         $this->assertDatabaseCount('invoices', 0);
         $fee = \App\Models\Invoice::create([

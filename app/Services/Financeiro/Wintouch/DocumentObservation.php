@@ -124,7 +124,12 @@ final class DocumentObservation
         }
         unset($doc);
 
-        return compact('dates', 'documents', 'documentRun');
+        $enterprise = $setting->enterprise_id;
+        $numberCounts = $index['product_documents']->filter(fn ($row) => in_array(strtoupper((string)
+            ($index['document_types'][strtolower((string) ($row['DocumentTypeID'] ?? ''))]['Code'] ?? '')), ['FATREC', 'FR'], true))
+            ->countBy(fn ($row) => trim((string) ($row['DocumentNumber'] ?? '')))->all();
+
+        return compact('dates', 'documents', 'documentRun', 'enterprise', 'numberCounts');
     }
 
     private static function taxId(?string $value): ?string

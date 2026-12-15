@@ -5,6 +5,7 @@ import { Button } from '@/Components/ui/button';
 import { periodDate, useFinancePeriod } from './FinancePeriod';
 
 interface Row {
+  historic?: {total: number; months: string[]; group?: {numbers:number[]; bank:number; rows:number[]} | null} | null;
   id: string;
   type: string;
   number: string;
@@ -20,10 +21,11 @@ interface Row {
 const pendingLabels = { bank: 'Entrada sem conciliação exata', check: 'Mensalidade paga · verificar emissão', queued: 'Mensalidade paga · emissão pendente', review: 'Pedido fiscal a rever' };
 type Pending = { id: string; kind: keyof typeof pendingLabels; date: string; title: string; cents: number; suggestions?: { name: string | null }[] };
 type Fiscal = { status: string; number: string | null; cents: number; kind: string };
-type Report = { fiscal?: Record<string,Fiscal[]>; pending?: Pending[]; rows: Row[]; refresh: string[]; run: string; fingerprint: string };
+type Report = { history?: {carry:{row:number;name:string;description:string;amount:number}[];unread:number[];missing:number;receipts:number} | null; fiscal?: Record<string,Fiscal[]>; pending?: Pending[]; rows: Row[]; refresh: string[]; run: string; fingerprint: string };
 const euros = (cents: number) => (cents / 100).toLocaleString('pt-PT', { style: 'currency', currency: 'EUR' });
-const views = ['A resolver', 'Coincidências exatas', 'Já registados', 'Outros documentos', 'Entradas por distribuir', 'Pagas sem recibo local'];
+const views = ['A resolver', 'Coincidências exatas', 'Já registados', 'Outros documentos', 'Entradas por distribuir', 'Pagas sem recibo local', 'Histórico conferido'];
 function group(row: Row) {
+  if (row.reason === 'Histórico conferido no Excel') return 6;
   if (row.plan) return 1;
   if (row.reason === 'Registado no ClubOS') return 2;
   if (row.reason?.startsWith('Evento ·') || row.reason === 'Outro documento comercial') return 3;
@@ -152,6 +154,25 @@ export function WintouchObservation({ bankMode, sync, statements, onBankRows, on
     [row.client, row.number, row.type, row.reason, ...row.lines, ...row.matches.map(m => m.description), ...row.fees.map(f => f.name)]
       .join(' ').toLowerCase().includes(search.trim().toLowerCase()));
 
+  async function importSeason(file: File) {
+    if (!report || posting) return;
+    setPosting(true);
+    setResult('A verificar o histórico…');
+    try {
+      if (file.size > 8000000) throw Error('O ficheiro excede 8 MB.');
+      const [X, {seasonHistory}] = await Promise.all([import('xlsx'),import('./seasonHistory')]);
+      const data = seasonHistory(X,X.read(await file.arrayBuffer(),{type:'array',sheets:['2526','2627','Conciliação']}));
+      if (!window.confirm('Guardar o histórico de 2025/26 para esta empresa? ' + data.lines.length + ' parcelas, ' + data.payments.length + ' referências bancárias e ' + data.carry.length + ' saldos transitados. Sem alterar pagamentos ou emitir recibos.')) {
+        setResult('Importação cancelada.'); return;
+      }
+      await axios.post(route('financeiro.bank.season-history'),{...data,run:report.run});
+      setResult('Histórico guardado. Saldos transitados por aplicar.');
+      setRevision(n => n + 1);
+    } catch (error) {
+      setResult(axios.isAxiosError(error) ? error.response?.data?.message || 'Não foi possível guardar o histórico.' : String(error));
+    } finally {setPosting(false);}
+  }
+
   async function apply() {
     if (!report || posting || !window.confirm('Associar ' + exact.length + ' recibos (' + total + ')? Pagamentos já conciliados sem nova liquidação — ' + linked + '. Novas conciliações — ' + (exact.length - linked) + '. Mensalidades antigas a criar e liquidar — ' + restored + '.')) return;
     setPosting(true);
@@ -177,6 +198,15 @@ export function WintouchObservation({ bankMode, sync, statements, onBankRows, on
     <div role="status">{result} {progress}</div>
     {!bankMode && !report && !progress.startsWith('A ') && <RecoveryObservation />}
     {report && <>
+      {bankMode && !report.history && <details><summary className="cursor-pointer">Acerto inicial · importar Excel de 2025/26</summary>
+        <p>Escolha o ficheiro com as folhas 2526, 2627 e Conciliação. Guarda uma única versão por empresa, sem importar novos movimentos no banco.</p>
+        <input type="file" accept=".xlsx" disabled={posting} onChange={event=>{const file=event.target.files?.[0];event.target.value='';if(file) void importSeason(file);}}/>
+      </details>}
+      {report.history && <details><summary className="cursor-pointer">Excel · {report.history.receipts} recibos no histórico · {rows.filter(r=>group(r)===6).length} conferidos neste período · {report.history.carry.length} saldos por verificar</summary>
+        <p>Os saldos de abertura ainda não refletem pagamentos posteriores. Nenhum saldo foi lançado.</p>
+        {report.history.carry.map(c=><div key={c.row}>{c.name} · {euros(c.amount)} · {c.description}</div>)}
+        <p>{report.history.missing} parcelas sem número. Linhas de Conciliação sem distribuição segura no ficheiro completo — {report.history.unread.join(', ') || 'nenhuma'}.</p>
+      </details>}
       {!!report.refresh.length && <p role="alert">Falta obter o detalhe de {report.refresh.length} documentos. A aplicação do lote está suspensa.</p>}
       {bankMode && <div className="flex flex-wrap items-center justify-between gap-2">
         <span>{rows.length} documentos · {rows.filter(r=>group(r)===2).length} já registados · {exact.length} prontos · {rows.filter(r=>group(r)===0).length} para rever · {entries.length} entradas por distribuir</span>
@@ -194,7 +224,7 @@ export function WintouchObservation({ bankMode, sync, statements, onBankRows, on
       </div>}
       {expanded && <div className="max-h-96 overflow-auto">
       <input className="w-full rounded border bg-background p-2" aria-label="Pesquisar recibos e transferências" placeholder="Ordenante, atleta, número ou motivo…" value={search} onChange={e => setSearch(e.target.value)}/>
-      {view >= 4 && <>
+      {(view === 4 || view === 5) && <>
         <p>As entradas e as mensalidades podem representar a mesma verba. A ausência de recibo local exige conferência na Wintouch.</p>
         {!filtered.length && <p>Sem registos nesta seleção.</p>}
         {filtered.map(r => <div key={r.id} className="border-t py-2">
@@ -203,10 +233,13 @@ export function WintouchObservation({ bankMode, sync, statements, onBankRows, on
           {!!r.suggestions?.length && <div>Sugestões do banco · {r.suggestions.map(s => s.name || 'Agregado por confirmar').join(' / ')}</div>}
         </div>)}
       </>}
-      {view < 4 && !visible.length && <p>{!rows.length ? 'Sem documentos comerciais neste período.' : 'Sem resultados nesta seleção.'}</p>}
+      {(view < 4 || view === 6) && !visible.length && <p>{!rows.length ? 'Sem documentos comerciais neste período.' : 'Sem resultados nesta seleção.'}</p>}
       {visible.map(r => <article key={r.id} className="grid gap-3 border-t py-3 md:grid-cols-3">
         <div><strong>{r.type} {r.number} · {r.cents == null ? 'Valor por obter' : euros(r.cents)}</strong>
           <div>{periodDate(r.date)} · {r.client || 'Cliente por identificar'}</div>
+          {r.historic && <div>Excel · {euros(r.historic.total)} · {r.historic.months.join(', ')}
+            {r.historic.group && <div>Recibos {r.historic.group.numbers.join(' + ')} · {euros(r.historic.group.bank)} no total · linhas {r.historic.group.rows.join(', ')}</div>}
+          </div>}
           {r.lines.map((l,i) => <div key={i} className="text-xs">{l}</div>)}
         </div>
         <div>{r.matches.filter(m => !r.plan || r.plan.bank === m.id).map(m => <div key={m.id} className="mb-1">
