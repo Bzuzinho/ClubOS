@@ -57,10 +57,11 @@ class ReceiptImportController extends Controller
                 $report = app(\App\Services\Financeiro\Wintouch\ReceiptCrossCheck::class)
                     ->analyse($report, $data['from'] ?? null, $data['to'] ?? null);
                 $matched = collect($report['rows'])->whereNotNull('plan')->pluck('plan.bank');
+                $covered = collect($report['rows'])->whereNotNull('plan')->pluck('plan.invoices')->flatten();
                 $recovery = app(\App\Services\Financeiro\RecoveryObservation::class)
                     ->report($data['from'] ?? null, $data['to'] ?? null);
                 $report['pending'] = collect($recovery['items'])
-                    ->reject(fn ($item) => $item['kind'] === 'bank' && $matched->contains($item['id']))
+                    ->reject(fn ($item) => $item['kind'] === 'bank' ? $matched->contains($item['id']) : $covered->contains($item['id']))
                     ->values();
             }
 

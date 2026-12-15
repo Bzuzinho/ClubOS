@@ -67,7 +67,8 @@ final class DocumentObservation
                 if (\Illuminate\Support\Str::isUuid($series)) {
                     $series = null;
                 }
-                $detailAt = ($row['embedded'] ?? false) ? ($row['detail_at'] ?? null) : null;
+                $detailAt = ($row['embedded'] ?? null) === 2 ? ($row['detail_at'] ?? null) : null;
+                $cancelled = $row['cancelled'] ?? false;
                 $blocked = $row['detail_blocked'] ?? false;
                 $lines = $row['lines'] ?? [];
                 $paymentCents = $row['payment_cents'] ?? null;
@@ -104,7 +105,7 @@ final class DocumentObservation
                 $candidates = $matches->map(fn ($fee) => [
                     'name' => $fee->user?->name, 'month' => $fee->mes,
                 ])->values()->all();
-                $documents[] = compact('detailAt', 'blocked', 'owners', 'relatedIds', 'lines', 'paymentCents', 'holders', 'references', 'resource', 'id', 'date', 'number', 'type', 'series', 'client', 'category', 'candidates', 'key');
+                $documents[] = compact('cancelled', 'detailAt', 'blocked', 'owners', 'relatedIds', 'lines', 'paymentCents', 'holders', 'references', 'resource', 'id', 'date', 'number', 'type', 'series', 'client', 'category', 'candidates', 'key');
             }
         }
         // Equal numbers across series or resources are ambiguous, never automatic settlements.

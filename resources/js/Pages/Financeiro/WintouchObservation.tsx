@@ -1,6 +1,6 @@
 import { RecoveryObservation } from './RecoveryObservation';
 import axios from 'axios';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useRef } from 'react';
 import { Button } from '@/Components/ui/button';
 import { periodDate, useFinancePeriod } from './FinancePeriod';
 
@@ -19,7 +19,8 @@ interface Row {
 }
 const pendingLabels = { bank: 'Entrada sem conciliação exata', check: 'Mensalidade paga · verificar emissão', queued: 'Mensalidade paga · emissão pendente', review: 'Pedido fiscal a rever' };
 type Pending = { id: string; kind: keyof typeof pendingLabels; date: string; title: string; cents: number; suggestions?: { name: string | null }[] };
-type Report = { pending?: Pending[]; rows: Row[]; refresh: string[]; run: string; fingerprint: string };
+type Fiscal = { status: string; number: string | null; cents: number; kind: string };
+type Report = { fiscal?: Record<string,Fiscal[]>; pending?: Pending[]; rows: Row[]; refresh: string[]; run: string; fingerprint: string };
 const euros = (cents: number) => (cents / 100).toLocaleString('pt-PT', { style: 'currency', currency: 'EUR' });
 const views = ['A resolver', 'Coincidências exatas', 'Já registados', 'Outros documentos', 'Entradas por distribuir', 'Pagas sem recibo local'];
 function group(row: Row) {
@@ -29,7 +30,14 @@ function group(row: Row) {
   return 0;
 }
 
-export function WintouchObservation() {
+type Sync = { ready: Promise<void> };
+export function WintouchObservation({ bankMode, sync, statements, onBankRows, onApplied }: {
+  bankMode?: boolean; statements?: unknown; sync?: Sync; onBankRows?: (rows: Record<string,string[]>) => void; onApplied?: () => void;
+} = {}) {
+  const completed = useRef<Sync | undefined>(undefined);
+  const [expanded, setExpanded] = useState(!bankMode);
+  const [retry, setRetry] = useState(0);
+  const lastRetry = useRef(0);
   const { from, to } = useFinancePeriod();
   const [report, setReport] = useState<Report>();
   const [progress, setProgress] = useState('A cruzar recibos, extrato e mensalidades…');
@@ -52,6 +60,34 @@ export function WintouchObservation() {
     async function run() {
       setReport(undefined);
       setProgress('A cruzar recibos, extrato e mensalidades…');
+      onBankRows?.({});
+      if ((sync && completed.current !== sync) || retry !== lastRetry.current) {
+        try {
+          for (const resource of ['entities','document_types','document_series','settlement_documents','product_documents']) {
+            let run: string | null = null;
+            let offset = 0;
+            while (!signal.aborted) {
+              setProgress('A atualizar a Wintouch · mantenha o Banco aberto…');
+              const page: {done:boolean;run:string;offset:number} = (await axios.post(route('configuracoes.wintouch.sync'),
+                { resource, run, offset }, { signal })).data;
+              if (page.done === true) break;
+              if (page.done !== false || !page.run || !Number.isInteger(page.offset) || page.offset <= offset) throw Error();
+              offset = page.offset;
+              run = page.run;
+            }
+            if (signal.aborted) return;
+          }
+          completed.current = sync;
+          lastRetry.current = retry;
+        } catch {
+          throw Error('Falha ao atualizar a Wintouch. Os movimentos bancários foram preservados. Volte a sincronizar.');
+        }
+      }
+      if (sync) {
+        setProgress('A aguardar as sugestões bancárias…');
+        await sync.ready;
+        if (signal.aborted) return;
+      }
       let data = await read();
       if (signal.aborted) return;
       const ids = data.refresh;
@@ -71,6 +107,27 @@ export function WintouchObservation() {
         data = await read();
       }
       if (!signal.aborted) {
+        const labels: Record<string,string[]> = {};
+        for (const row of data.rows) {
+          for (const match of row.matches) {
+            if (row.plan && row.plan.bank !== match.id) continue;
+            const state = row.plan ? (row.plan.link ? 'Associar ao pagamento' : 'Pronto a conciliar') : 'Possível correspondência · ' + row.reason;
+            const difference = row.cents != null && match.cents !== row.cents
+              ? ' · Diferença de ' + euros(Math.abs(match.cents - row.cents)) : '';
+            (labels[match.id] ??= []).push(row.type + ' ' + row.number + ' · ' + (row.cents == null ? 'valor desconhecido' : euros(row.cents)) + difference + ' · ' + state);
+          }
+        }
+        for (const [id, requests] of Object.entries(data.fiscal ?? {})) {
+          const possible = !!labels[id]?.length || data.refresh.length > 0;
+          for (const item of requests) {
+            const status = item.status === 'issued' ? 'Emitido · ' + (item.number ?? 'sem número')
+              : item.status === 'error_data' ? 'Corrigir dados fiscais'
+              : item.status === 'in_progress' ? 'Em tratamento'
+              : possible ? 'Pedido pendente · conferir recibos antes de emitir' : 'Pedido pendente de emissão';
+            (labels[id] ??= []).push(item.kind + ' · ' + euros(item.cents) + ' · ' + status);
+          }
+        }
+        onBankRows?.(labels);
         setReport(data);
         setProgress('');
         setView(0);
@@ -80,7 +137,7 @@ export function WintouchObservation() {
       if (!signal.aborted) setProgress(error.message || 'Falha ao consultar o índice.');
     });
     return () => controller.abort();
-  }, [from, to, revision]);
+  }, [from, to, revision, sync, retry, onBankRows, statements]);
 
   const rows = report?.rows ?? [];
   const pending = report?.pending ?? [];
@@ -100,6 +157,7 @@ export function WintouchObservation() {
     try {
       const response = await axios.post(route('financeiro.bank-reconciliation-suggestions.confirm-receipts'),
         { from, to, run: report.run, fingerprint: report.fingerprint });
+      onApplied?.();
       setResult(response.data.confirmed + ' recibos associados · ' + response.data.linked + ' a pagamentos anteriores · ' + response.data.settled + ' mensalidades liquidadas agora.');
     } catch {
       setResult('Não foi possível confirmar o lote. Consulte a análise atualizada antes de repetir.');
@@ -111,23 +169,29 @@ export function WintouchObservation() {
 
   return <section className="mb-4 space-y-3 rounded-lg border bg-card p-4 text-sm">
     <div className="flex flex-wrap items-center justify-between gap-2">
-      <h3 className="font-semibold">Recibos Wintouch · Extrato e mensalidades</h3>
+      <h3 className="font-semibold">Conciliação bancária e recibos Wintouch</h3>
+      {bankMode && <Button type="button" variant="outline" disabled={posting || progress.startsWith('A ')} onClick={() => setRetry(n => n + 1)}>Sincronizar Wintouch</Button>}
       <Button type="button" variant="outline" disabled={posting || progress.startsWith('A ')} onClick={() => setRevision(n => n + 1)}>Atualizar análise</Button>
     </div>
     <div role="status">{result} {progress}</div>
-    {!report && !progress.startsWith('A ') && <RecoveryObservation />}
+    {!bankMode && !report && !progress.startsWith('A ') && <RecoveryObservation />}
     {report && <>
       {!!report.refresh.length && <p role="alert">Falta obter o detalhe de {report.refresh.length} documentos. A aplicação do lote está suspensa.</p>}
-      <div className="flex flex-wrap gap-2">
+      {bankMode && <div className="flex flex-wrap items-center justify-between gap-2">
+        <span>{rows.length} documentos · {rows.filter(r=>group(r)===2).length} já registados · {exact.length} prontos · {rows.filter(r=>group(r)===0).length} para rever · {entries.length} entradas por distribuir</span>
+        <Button type="button" variant="outline" onClick={()=>setExpanded(v=>!v)}>{expanded ? 'Fechar detalhes' : 'Ver detalhes e exceções'}</Button>
+      </div>}
+      {expanded && <div className="flex flex-wrap gap-2">
         {views.map((v, i) => <Button type="button" key={v} variant={view === i ? 'default' : 'outline'}
           aria-pressed={view === i} onClick={() => { setView(i); setSearch(''); }}>{v} · {i === 4 ? entries.length : i === 5 ? unpaidDocs.length : rows.filter(r => group(r) === i).length}</Button>)}
-      </div>
+      </div>}
       {exact.length > 0 && <div className="flex flex-wrap items-center justify-between gap-2">
         <span>{linked} recibos para pagamentos já conciliados · {exact.length - linked} novas conciliações · {total}</span>
         {from && to ? <Button type="button" disabled={posting || !!report.refresh.length} onClick={apply}>
           {posting ? 'A conciliar…' : 'Conciliar todas as exatas'}
         </Button> : <span>Selecione um período com datas para conciliar.</span>}
       </div>}
+      {expanded && <div className="max-h-96 overflow-auto">
       <input className="w-full rounded border bg-background p-2" aria-label="Pesquisar recibos e transferências" placeholder="Ordenante, atleta, número ou motivo…" value={search} onChange={e => setSearch(e.target.value)}/>
       {view >= 4 && <>
         <p>As entradas e as mensalidades podem representar a mesma verba. A ausência de recibo local exige conferência na Wintouch.</p>
@@ -146,6 +210,7 @@ export function WintouchObservation() {
         </div>
         <div>{r.matches.filter(m => !r.plan || r.plan.bank === m.id).map(m => <div key={m.id} className="mb-1">
           <strong>Banco · {periodDate(m.date)} · {euros(m.cents)}</strong>
+          {r.cents != null && m.cents !== r.cents && <div>Diferença de {euros(Math.abs(m.cents - r.cents))}</div>}
           <div className="break-words text-xs">{m.description}</div>
           <div className="text-xs">{m.evidence}{m.reconciled && ' · já conciliado'}</div>
         </div>)}</div>
@@ -153,6 +218,7 @@ export function WintouchObservation() {
           {r.fees.map((f,i) => <div key={i}>{f.name} · {f.month} · {f.status} · em aberto {euros(f.cents)}</div>)}
         </div>
       </article>)}
+      </div>}
     </>}
   </section>;
 }

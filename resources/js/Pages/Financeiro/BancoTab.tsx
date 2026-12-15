@@ -1,3 +1,4 @@
+import { WintouchObservation } from './WintouchObservation';
 import { useFinancePeriod } from './FinancePeriod';
 import { useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
 import { router } from '@inertiajs/react';
@@ -21,6 +22,7 @@ import { toast } from 'sonner';
 import { BankStatementReconciliationDialog } from './BankStatementReconciliationDialog';
 
 interface BancoTabProps {
+  wintouch?: boolean;
   extratos: ExtratoBancario[];
   setExtratos: React.Dispatch<React.SetStateAction<ExtratoBancario[]>>;
   lancamentos: LancamentoFinanceiro[];
@@ -40,6 +42,7 @@ interface BancoTabProps {
 // financeiro.payments.allocate, which are now available on the backend.
 
 export function BancoTab({
+  wintouch = false,
   extratos: recentStatements,
   setExtratos,
   lancamentos,
@@ -99,6 +102,10 @@ export function BancoTab({
 
     return url.toString();
   };
+  const [receiptSync, setReceiptSync] = useState<{ ready: Promise<void> }>();
+  const [bankReceipts, setBankReceipts] = useState<Record<string,string[]>>({});
+  const receiptStatus = (id: string) => bankReceipts[id]?.map((label,index) =>
+    <div key={index} className="mt-1 text-xs font-medium text-primary">{label}</div>);
   const range = useFinancePeriod();
   const period = useMemo(()=>({date_from:range.from,date_to:range.to,history:'1'}),[range]);
   const [history, setHistory] = useState<ExtratoBancario[]>([]);
@@ -671,8 +678,9 @@ export function BancoTab({
     bulkSuggestionsAbortControllerRef.current?.abort();
   };
 
-  const handleGenerateSuggestionsBatch = async () => {
-    const statementsToAnalyze = extratosTabela.filter((extrato) => {
+  const handleGenerateSuggestionsBatch = async (source = extratosTabela) => {
+    if (bulkSuggestionsAbortControllerRef.current) return;
+    const statementsToAnalyze = source.filter((extrato) => {
       const activeSuggestionCount = suggestionCounts[extrato.id]
         ?? Number(extrato.suggestion_count || 0);
 
@@ -751,7 +759,7 @@ export function BancoTab({
         toast.success(`Sugestoes disponíveis para ${summary.analyzed_count} linha(s) bancárias.`);
       }
 
-      if (!cancelled && summary.analyzed_count > 0) {
+      if (!cancelled && summary.analyzed_count > 0 && source === extratosTabela) {
         refreshFinanceiroData();
       }
     } catch (error) {
@@ -1867,6 +1875,10 @@ export function BancoTab({
           );
           setDialogImportOpen(false);
           resetImportData();
+          if (data.created_extratos?.length) {
+            const ready = handleGenerateSuggestionsBatch(data.created_extratos);
+            if (wintouch) setReceiptSync({ ready });
+          }
         } else {
           toast.error('Nenhum movimento valido encontrado no ficheiro');
         }
@@ -1893,6 +1905,7 @@ export function BancoTab({
 
   return (
     <div className="space-y-6">
+      {wintouch && <WintouchObservation bankMode sync={receiptSync} statements={recentStatements} onBankRows={setBankReceipts} onApplied={refreshFinanceiroData}/>}
       <Card className="space-y-2 p-3 text-sm">
         <div className="flex flex-wrap items-center gap-2">
           <select aria-label="Conta bancária" className="max-w-full rounded-md border bg-background p-2" value={account} onChange={e=>setAccount(e.target.value)}>
@@ -2312,7 +2325,7 @@ export function BancoTab({
                       <div className="text-sm font-semibold">
                         {format(new Date(extrato.data_movimento), 'dd/MM/yyyy')}
                       </div>
-                      <div className="mt-1 break-words text-xs text-muted-foreground">{extrato.descricao}</div>
+                      <div className="mt-1 break-words text-xs text-muted-foreground">{extrato.descricao}{receiptStatus(extrato.id)}</div>
                       {movementDocumentalState ? (
                         <div className="mt-2 flex flex-wrap gap-1">
                           <MovementDocumentStatusBadge status={movementDocumentalState} className="text-[10px] md:text-xs whitespace-nowrap" />
@@ -2470,7 +2483,7 @@ export function BancoTab({
                         <TableCell label="Data" className="text-xs md:text-sm whitespace-nowrap">
                           {format(new Date(extrato.data_movimento), 'dd/MM/yyyy')}
                         </TableCell>
-                        <TableCell label="Descricao" className="text-xs md:text-sm md:max-w-xs break-words">{extrato.descricao}</TableCell>
+                        <TableCell label="Descricao" className="text-xs md:text-sm md:max-w-xs break-words">{extrato.descricao}{receiptStatus(extrato.id)}</TableCell>
                         <TableCell label="Valor" className={`text-xs md:text-sm font-semibold whitespace-nowrap ${toNumber(extrato.valor) >= 0 ? 'text-green-600' : 'text-red-600'}`}>
                           {toNumber(extrato.valor) >= 0 ? '+' : ''}€{toNumber(extrato.valor).toFixed(2)}
                         </TableCell>

@@ -44,3 +44,26 @@ it('obtém o detalhe automaticamente, separa as exceções e aguarda autorizaç�
   await waitFor(() => expect(axios.post).toHaveBeenCalledWith('/financeiro.bank-reconciliation-suggestions.confirm-receipts',
     { from: '2026-09-01', to: '2027-07-31', run: 'sync', fingerprint: 'hash' }));
 });
+
+it('atualiza o índice após o extrato, espera pelas sugestões e identifica diferenças na linha bancária', async () => {
+  vi.stubGlobal('route', (name: string) => '/' + name);
+  const read = vi.fn(async () => ({ ok: true, json: async () => ({
+    refresh: [], rows: [{ ...row, cents: 6000, reason: 'Conferir valor' }],
+    fiscal: {bank: [{kind:'Movimento', cents: 2000, status:'pending'}]},
+  }) }));
+  vi.stubGlobal('fetch', read);
+  vi.mocked(axios.post).mockResolvedValue({data:{done:true}});
+  const labels = vi.fn();
+  let resolve!: () => void;
+  const ready = new Promise<void>(done => {resolve=done;});
+  render(<FinancePeriodContext.Provider value={financePeriod('season', '2026-09-01')}>
+    <WintouchObservation bankMode sync={{ready}} onBankRows={labels}/>
+  </FinancePeriodContext.Provider>);
+  await screen.findByText(/aguardar as sugestões/);
+  expect(read).not.toHaveBeenCalled();
+  expect(axios.post).toHaveBeenCalledTimes(5);
+  resolve();
+  await screen.findByText(/Ver detalhes e exceções/);
+  expect(labels).toHaveBeenLastCalledWith({bank: [expect.stringContaining('Diferença de 30,00'), expect.stringContaining('conferir recibos')]});
+  expect(axios.post).toHaveBeenCalledTimes(5);
+});

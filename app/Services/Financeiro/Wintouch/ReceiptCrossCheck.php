@@ -23,7 +23,7 @@ final class ReceiptCrossCheck
         $bank = BankStatement::where('valor', '>', 0)
             ->when($from, fn ($q) => $q->whereDate('data_movimento', '>=', Carbon::parse($from)->subDays(31))
                 ->whereDate('data_movimento', '<=', Carbon::parse($to)->addDays(31)))
-            ->with(['suggestions', 'payments.allocations'])->get();
+            ->with(['suggestions', 'payments.allocations.invoice', 'payments.allocations.financialEntry'])->get();
         $payers = $bank->mapWithKeys(fn ($s) => [$s->id => $parser->normalizeAlias(
             $parser->extractAliasAfterDe((string) $s->descricao) ?? $s->descricao
         )]);
@@ -48,6 +48,9 @@ final class ReceiptCrossCheck
             $exact = [];
             $links = [];
             $months = collect($d['lines'])->flatMap(fn ($line) => DocumentObservation::months($line))->unique()->values();
+            $registration = $months->count() === 1 && str_ends_with($months->first(), '-09')
+                && count($d['lines']) === 2 && collect($d['lines'])->filter(fn ($line) =>
+                    preg_match('/^inscricao(?: (?:anual|da epoca|de setembro))?$/', strtolower(trim(\Illuminate\Support\Str::ascii($line)))))->count() === 1;
             $targets = [];
             $missing = [];
             $multiple = false;
@@ -69,20 +72,22 @@ final class ReceiptCrossCheck
                     }
                     $direct = $names->containsStrict($payers[$s->id]);
                     $suggested = $s->suggestions->where('status', 'suggested')->whereIn('user_id', $owners)->isNotEmpty();
-                    if (!$direct && !$suggested) {
+                    $allocated = $s->payments->where('status', 'confirmed')->flatMap(fn ($payment) => $payment->allocations)
+                        ->where('status', 'confirmed')->contains(fn ($part) => in_array($part->invoice?->user_id ?? $part->financialEntry?->user_id, $owners, true));
+                    if (!$direct && !$suggested && !$allocated) {
                         continue;
                     }
                     $cents = (int) round($s->valor * 100);
                     $equal = $d['paymentCents'] === $cents;
                     $matches[] = ['id' => $s->id, 'date' => $s->data_movimento->toDateString(),
                         'description' => $s->descricao, 'cents' => $cents, 'equal' => $equal,
-                        'evidence' => $direct ? 'Nome do ordenante' : 'Sugestão bancária',
+                        'evidence' => $direct ? 'Nome do ordenante' : ($allocated ? 'Pagamento do agregado' : 'Sugestão bancária'),
                         'reconciled' => (bool) $s->conciliado];
                     if ($equal || $d['paymentCents'] === null) {
                         $claims['bank'.$s->id][] = $id;
                     }
                     if ($direct && $equal && $days <= 7 && $s->conciliado && !$s->suggestions->contains('status', 'rejected')
-                        && ($proof = $this->paidProof($s, $targets, $d))) {
+                        && ($proof = $this->paidProof($s, $targets, $d, $registration))) {
                         $links[$s->id] = $proof;
                         $exact[] = $s;
                     } elseif (!$s->conciliado && $direct && $equal && $days <= 7 && (int) round($s->valor_conciliado * 100) === 0 && (int) round($s->availableForReceipt() * 100) === $cents
@@ -114,19 +119,21 @@ final class ReceiptCrossCheck
                 !$isReceipt => 'Outro documento comercial',
                 !$d['date'] || !$d['number'] => 'Verificar data ou número',
                 !$fresh => 'Falta obter o detalhe individual',
-                $d['blocked'] => 'Verificar anulação ou linhas incompletas',
+                !empty($d['cancelled']) => 'Wintouch assinalou anulação ou eliminação',
+                $d['blocked'] => 'A Wintouch devolveu linhas sem descrição suficiente',
                 $d['status'] !== 'review' => 'Verificar recibo existente ou número repetido',
                 !$d['paymentCents'] => 'Valor não confirmado pela Wintouch',
                 count($d['owners']) !== 1 => 'Confirmar titular pelo NIF',
                 !$months->count() => 'Mês não identificado no recibo',
                 $multiple => 'Várias mensalidades no agregado',
                 count($missing) > 0 => 'Sem mensalidade no agregado · '.implode(', ', $missing),
+                $registration && !$link => 'Setembro · conferir mensalidade e inscrição única de 20 € no mesmo pagamento',
                 $ineligible && !$link => 'Verificar titular, saldo ou documento anterior',
                 count($ids) !== $months->count() || $months->contains(fn ($m) => substr($m, 5) === '08' || $m > substr($d['date'], 0, 7)) => 'Verificar período de referência',
                 !$matches => 'Sem transferência identificada em 31 dias',
                 count(array_filter($matches, fn ($m) => $m['equal'])) !== 1 || count($exact) !== 1 || $conflict => 'Verificar transferência, valor ou sugestão anterior',
                 $total !== $d['paymentCents'] => 'Saldo das mensalidades difere do recibo',
-                count($d['lines']) !== $months->count() || collect($d['lines'])->contains(fn ($line) => count(DocumentObservation::months($line)) !== 1)
+                !$registration && (count($d['lines']) !== $months->count() || collect($d['lines'])->contains(fn ($line) => count(DocumentObservation::months($line)) !== 1))
                     => 'Verificar linhas mistas ou agrupadas',
                 !$link && !app(\App\Services\Financeiro\BankReconciliationSuggestionService::class)
                     ->receiptCandidate($exact[0], collect($targets)) => 'O motor bancário requer revisão',
@@ -155,17 +162,24 @@ final class ReceiptCrossCheck
         $plans = collect($rows)->whereNotNull('plan')->sortKeys();
         $fingerprint = hash('sha256', json_encode($plans->all(), JSON_THROW_ON_ERROR));
 
-        return ['fingerprint' => $fingerprint, 'rows' => array_values($rows), 'run' => $report['documentRun'], 'refresh' => $refresh];
+        $fiscal = FiscalDocumentRequest::whereIn('bank_statement_id', $bank->modelKeys())
+            ->whereIn('status', ['pending', 'error_data', 'issued', 'in_progress'])
+            ->get()->groupBy('bank_statement_id')->map(fn ($requests) => $requests->map(fn ($r) => [
+                'status' => $r->status, 'number' => $r->external_document_number,
+                'cents' => (int) round($r->amount * 100), 'kind' => $r->invoice_id ? 'Mensalidade ou fatura' : 'Movimento',
+            ])->values());
+
+        return ['fiscal' => $fiscal, 'fingerprint' => $fingerprint, 'rows' => array_values($rows), 'run' => $report['documentRun'], 'refresh' => $refresh];
     }
 
-    private function paidProof(BankStatement $bank, array $targets, array $doc): ?array
+    private function paidProof(BankStatement $bank, array $targets, array $doc, bool $registration): ?array
     {
         $money = static fn ($value) => (int) round((float) $value * 100);
         $amount = $doc['paymentCents'];
         $payment = ($bank->payments->count() === 1 ? $bank->payments->first() : null);
         if (!$payment || $payment->status !== 'confirmed' || $money($payment->amount) !== $amount
             || $money($bank->valor_conciliado) !== $amount || $money($payment->unallocated_amount) !== 0
-            || $money($payment->allocated_amount) !== $amount || !$targets || $payment->allocations->count() !== count($targets)) {
+            || $money($payment->allocated_amount) !== $amount || !$targets || $payment->allocations->count() !== count($targets) + (int) $registration) {
             return null;
         }
         $proof = [];
@@ -187,7 +201,31 @@ final class ReceiptCrossCheck
             $proof[$fee->id] = [$allocation->id, $request->id, $paid];
         }
 
-        return array_sum(array_column($proof, 2)) === $amount ? ['payment' => $payment->id, 'proof' => $proof] : null;
+        $signup = null;
+        if ($registration) {
+            $part = $payment->allocations->first(fn ($a) => !$a->invoice_id && $a->financial_entry_id);
+            $entry = $part?->financialEntry;
+            $fee = $targets[0];
+            if (!$entry || $entry->user_id !== $fee->user_id || $entry->tipo !== 'receita' || $entry->estado !== 'pago'
+                || $part->status !== 'confirmed' || $money($part->amount) !== 2000 || $money($entry->valor) !== 2000
+                || $money($entry->valor_pago) !== 2000 || $money($entry->valor_em_aberto) !== 0
+                || substr((string) $entry->data, 0, 7) !== $fee->mes
+                || !preg_match('/^inscricao(?: anual| da epoca| de setembro)?$/', strtolower(trim(\Illuminate\Support\Str::ascii((string) $entry->descricao))))
+                || $entry->paymentAllocations()->confirmed()->count() !== 1) {
+                return null;
+            }
+            $requests = FiscalDocumentRequest::withTrashed()->where('financial_entry_id', $entry->id)->get();
+            $signup = $requests->first();
+            if ($requests->count() !== 1 || $signup->trashed() || $signup->invoice_id || $signup->user_id !== $fee->user_id
+                || $signup->bank_statement_id !== $bank->id || !in_array($signup->status, ['pending', 'error_data'], true)
+                || $signup->document_type !== FiscalDocumentRequest::DOCUMENT_TYPE_RECEIPT || $money($signup->amount) !== 2000
+                || $signup->external_document_id || $signup->external_document_number || $signup->issued_at) {
+                return null;
+            }
+        }
+
+        return array_sum(array_column($proof, 2)) + ($signup ? 2000 : 0) === $amount
+            ? ['payment' => $payment->id, 'proof' => $proof, 'signup' => $signup?->id, 'entry' => $signup?->financial_entry_id] : null;
     }
 
     public function apply(array $data, \App\Models\User $actor): array
@@ -204,6 +242,12 @@ final class ReceiptCrossCheck
             $links = $batch->filter(fn ($row) => $row['plan']['link']);
             if ($links->isNotEmpty()) {
                 \App\Models\Payment::whereIn('id', $links->pluck('plan.link.payment'))->orderBy('id')->lockForUpdate()->get();
+                $entryIds = $links->pluck('plan.link.entry')->filter();
+                if ($entryIds->isNotEmpty()) {
+                    \App\Models\FinancialEntry::whereIn('id', $entryIds)->orderBy('id')->lockForUpdate()->get();
+                    \App\Models\PaymentAllocation::whereIn('financial_entry_id', $entryIds)->orderBy('id')->lockForUpdate()->get();
+                    FiscalDocumentRequest::whereIn('financial_entry_id', $entryIds)->orderBy('id')->lockForUpdate()->get();
+                }
                 $invoiceIds = $links->pluck('plan.invoices')->flatten();
                 \App\Models\PaymentAllocation::whereIn('invoice_id', $invoiceIds)->orderBy('id')->lockForUpdate()->get();
                 FiscalDocumentRequest::whereIn('invoice_id', $invoiceIds)->orderBy('id')->lockForUpdate()->get();
@@ -217,9 +261,15 @@ final class ReceiptCrossCheck
                 abort_unless($bank && count($targets) === count($row['plan']['invoices'])
                     && ($row['plan']['link'] || app(\App\Services\Financeiro\BankReconciliationSuggestionService::class)
                         ->receiptCandidate($bank, $targets, $actor, $row['number'])), 409);
+                $requests = collect();
                 foreach ($targets as $fee) {
-                    $request = $fee->fiscalDocumentRequests()->sole();
+                    $requests->push($fee->fiscalDocumentRequests()->sole());
                     abort_unless($fee->fresh()->estado_pagamento === 'pago' && $bank->fresh()->conciliado, 409);
+                }
+                if ($row['plan']['link']['signup'] ?? null) {
+                    $requests->push(FiscalDocumentRequest::findOrFail($row['plan']['link']['signup']));
+                }
+                foreach ($requests as $request) {
                     app(\App\Services\Financeiro\FiscalDocumentRequestService::class)->markIssued($request, [
                         'external_document_number' => $row['number'], 'external_document_id' => $row['id'],
                         'external_series' => $row['series'], 'issued_at' => $row['date'],
