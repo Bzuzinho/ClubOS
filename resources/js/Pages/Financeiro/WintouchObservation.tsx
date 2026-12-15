@@ -21,7 +21,7 @@ interface Row {
 const pendingLabels = { bank: 'Entrada sem conciliação exata', check: 'Mensalidade paga · verificar emissão', queued: 'Mensalidade paga · emissão pendente', review: 'Pedido fiscal a rever' };
 type Pending = { id: string; kind: keyof typeof pendingLabels; date: string; title: string; cents: number; suggestions?: { name: string | null }[] };
 type Fiscal = { status: string; number: string | null; cents: number; kind: string };
-type Report = { history?: {carry:{row:number;name:string;description:string;amount:number}[];unread:number[];missing:number;receipts:number} | null; fiscal?: Record<string,Fiscal[]>; pending?: Pending[]; rows: Row[]; refresh: string[]; run: string; fingerprint: string };
+type Report = { history?: {token:string|null;carry:{reason:string|null;paid:number;open:number;bankCount:number;bankAmount:number;plan:{months:string[];rate:number}|null;row:number;name:string;description:string;amount:number}[];unread:number[];missing:number;receipts:number} | null; fiscal?: Record<string,Fiscal[]>; pending?: Pending[]; rows: Row[]; refresh: string[]; run: string; fingerprint: string };
 const euros = (cents: number) => (cents / 100).toLocaleString('pt-PT', { style: 'currency', currency: 'EUR' });
 const views = ['A resolver', 'Coincidências exatas', 'Já registados', 'Outros documentos', 'Entradas por distribuir', 'Pagas sem recibo local', 'Histórico conferido'];
 function group(row: Row) {
@@ -154,6 +154,21 @@ export function WintouchObservation({ bankMode, sync, statements, onBankRows, on
     [row.client, row.number, row.type, row.reason, ...row.lines, ...row.matches.map(m => m.description), ...row.fees.map(f => f.name)]
       .join(' ').toLowerCase().includes(search.trim().toLowerCase()));
 
+  const carryRows = report?.history?.carry ?? [];
+  const newFees = carryRows.flatMap(c => c.plan?.months.map(month=>({month,amount:c.plan!.rate})) ?? []);
+  const carryTotal = euros(newFees.reduce((sum,c)=>sum+c.amount,0));
+  async function applyCarry() {
+    if (!report?.history?.token || posting || !window.confirm('Criar ' + newFees.length + ' mensalidades em dívida (' + carryTotal + ')? Os restantes saldos ficam por verificar. Não serão criados pagamentos ou recibos.')) return;
+    setPosting(true);
+    try {
+      const {data} = await axios.post(route('financeiro.bank.season-history.apply'), {run:report.run,token:report.history.token});
+      setResult(data.created + ' mensalidades transitadas criadas em dívida.');
+      onApplied?.();
+    } catch {
+      setResult('Não foi possível aplicar a transição. Verifique a análise atualizada.');
+    } finally {setPosting(false); setRevision(n=>n+1);}
+  }
+
   async function importSeason(file: File) {
     if (!report || posting) return;
     setPosting(true);
@@ -202,9 +217,15 @@ export function WintouchObservation({ bankMode, sync, statements, onBankRows, on
         <p>Escolha o ficheiro com as folhas 2526, 2627 e Conciliação. Guarda uma única versão por empresa, sem importar novos movimentos no banco.</p>
         <input type="file" accept=".xlsx" disabled={posting} onChange={event=>{const file=event.target.files?.[0];event.target.value='';if(file) void importSeason(file);}}/>
       </details>}
-      {report.history && <details><summary className="cursor-pointer">Excel · {report.history.receipts} recibos no histórico · {rows.filter(r=>group(r)===6).length} conferidos neste período · {report.history.carry.length} saldos por verificar</summary>
-        <p>Os saldos de abertura ainda não refletem pagamentos posteriores. Nenhum saldo foi lançado.</p>
-        {report.history.carry.map(c=><div key={c.row}>{c.name} · {euros(c.amount)} · {c.description}</div>)}
+      {report.history && <details><summary className="cursor-pointer">Excel · {report.history.receipts} recibos no histórico · {rows.filter(r=>group(r)===6).length} conferidos neste período · {report.history.carry.length} saldos de abertura</summary>
+        <p>Na abertura · dívida {euros(-carryRows.reduce((n,c)=>n+Math.min(0,c.amount),0))} · adiantamentos {euros(carryRows.reduce((n,c)=>n+Math.max(0,c.amount),0))}</p>
+        {carryRows.map(c=><div key={c.row} className="border-t py-2">
+          <strong>{c.name} · {euros(c.amount)}</strong> · {c.description}
+          <div>{c.reason ?? ('Criar em dívida · '+c.plan?.months.join(', ')+' · '+euros(c.plan?.rate ?? 0)+' por mês')}</div>
+          {!!(c.paid || c.open) && <div>Já registado · pago {euros(c.paid)} · em aberto {euros(c.open)}</div>}
+          {!!c.bankCount && <div>{c.bankCount} entradas possíveis desde setembro · {euros(c.bankAmount)} no total, sem atribuição automática</div>}
+        </div>)}
+        {report.history.token && <Button type="button" disabled={posting || !!report.refresh.length} onClick={applyCarry}>Mensalidades a criar · {newFees.length} · {carryTotal}</Button>}
         <p>{report.history.missing} parcelas sem número. Linhas de Conciliação sem distribuição segura no ficheiro completo — {report.history.unread.join(', ') || 'nenhuma'}.</p>
       </details>}
       {!!report.refresh.length && <p role="alert">Falta obter o detalhe de {report.refresh.length} documentos. A aplicação do lote está suspensa.</p>}

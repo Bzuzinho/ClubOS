@@ -67,3 +67,21 @@ it('atualiza o índice após o extrato, espera pelas sugestões e identifica dif
   expect(labels).toHaveBeenLastCalledWith({bank: [expect.stringContaining('Diferença de 30,00'), expect.stringContaining('conferir recibos')]});
   expect(axios.post).toHaveBeenCalledTimes(5);
 });
+
+it('separa saldos já pagos do lote a criar e respeita o cancelamento', async () => {
+  vi.stubGlobal('route', (name: string) => '/' + name);
+  vi.stubGlobal('confirm', vi.fn(() => false));
+  vi.stubGlobal('fetch', vi.fn(async () => ({ok:true,json:async()=>({
+    refresh:[],rows:[],run:'run',history:{token:'token',receipts:1,unread:[],missing:0,carry:[
+      {row:3,name:'Exemplo',description:'Dívida',amount:-7500,paid:2500,open:2500,bankCount:0,
+        plan:{months:['2026-07'],rate:2500}},
+    ]},
+  })})));
+  render(<FinancePeriodContext.Provider value={financePeriod('season','2026-09-01')}>
+    <WintouchObservation bankMode />
+  </FinancePeriodContext.Provider>);
+  fireEvent.click(await screen.findByText(/saldos de abertura/));
+  expect(screen.getByText(/pago 25,00.*em aberto 25,00/)).toBeTruthy();
+  fireEvent.click(screen.getByText(/Mensalidades a criar · 1/));
+  expect(axios.post).not.toHaveBeenCalled();
+});

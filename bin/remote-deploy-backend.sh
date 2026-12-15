@@ -361,6 +361,7 @@ run_as_deploy composer --working-dir="${RELEASE_DIR}" install \
 if [[ ! -f "${APP_DIR}/app/Http/Controllers/WintouchSyncController.php" || ! -f "${APP_DIR}/app/Services/Eventos/EventComponentCatalog.php" || ! -f "${APP_DIR}/app/Http/Controllers/ExternalEntryController.php" || ! -f "${APP_DIR}/app/Http/Controllers/ExternalEntryFinanceController.php" ]] ||
   ! cmp -s "${APP_DIR}/app/Services/Financeiro/ReceiptCommitService.php" "${RELEASE_DIR}/app/Services/Financeiro/ReceiptCommitService.php" ||
   ! cmp -s "${APP_DIR}/app/Services/Financeiro/FinanceDashboardService.php" "${RELEASE_DIR}/app/Services/Financeiro/FinanceDashboardService.php" ||
+  ! cmp -s "${APP_DIR}/app/Services/Financeiro/Wintouch/SeasonCarry.php" "${RELEASE_DIR}/app/Services/Financeiro/Wintouch/SeasonCarry.php" ||
   ! cmp -s "${APP_DIR}/app/Services/Financeiro/Wintouch/DocumentObservation.php" "${RELEASE_DIR}/app/Services/Financeiro/Wintouch/DocumentObservation.php"; then
   [[ -f "${APP_DIR}/artisan" && -f "${APP_DIR}/.clubos-release" ]] || fail 'release anterior indisponível para rollback'
   log 'validar recuperação antes de aplicar migrações'

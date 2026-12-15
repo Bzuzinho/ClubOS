@@ -190,6 +190,12 @@ final class WintouchSyncTest extends TestCase
                 ['row' => 12, 'date' => '2026-06-04', 'amount' => 4500, 'refs' => '1681'],
                 ['row' => 13, 'date' => '2026-07-04', 'amount' => 9000, 'refs' => '1681+1682'],
             ]];
+            $input['carry'] = [
+                ['row' => 6, 'name' => 'Atleta Exemplo', 'amount' => -7500, 'description' => 'Mensalidades dos Meses: 05, 06, 07 em falta'],
+                ['row' => 9, 'name' => 'Outro Exemplo', 'amount' => 12000, 'description' => 'Adiantamento'],
+            ];
+            $input['lines'][] = ['row' => 8, 'name' => 'Atleta Exemplo', 'payer' => 'Familiar Exemplo', 'month' => '2026-04',
+                'receipt' => '100', 'due' => 2500, 'paid' => 2500];
             $this->postJson($endpoint, $input)->assertOk();
             $this->postJson($endpoint, $input)->assertOk();
             $this->assertDatabaseCount('wintouch_season_history', 1);
@@ -200,7 +206,28 @@ final class WintouchSyncTest extends TestCase
                 ->assertJsonPath('rows.0.matches', []);
             $this->assertDatabaseCount('payments', 0);
             $this->assertDatabaseCount('invoices', 0);
+            $person = User::factory()->create(['name' => 'Atleta Exemplo']);
+            \App\Models\DadosPessoais::updateOrCreate(['user_id' => $person->id], ['nome_completo' => 'Atleta Exemplo']);
+            $fee = \App\Models\Invoice::create([
+                'user_id' => $person->id, 'tipo' => 'mensalidade', 'mes' => '2026-09', 'oculta' => false,
+                'data_fatura' => '2026-09-01', 'data_emissao' => '2026-09-01', 'data_vencimento' => '2026-09-14',
+                'valor_total' => 25, 'valor_em_aberto' => 25, 'valor_pago' => 0, 'estado_pagamento' => 'pendente',
+            ]);
+            $preview = $this->getJson($url)->assertOk()->assertJsonPath('history.carry.0.plan.months.0', '2026-05')
+                ->assertJsonPath('history.carry.1.plan', null);
+            $payload = ['run' => $run, 'token' => $preview->json('history.token')];
+            $route = route('financeiro.bank.season-history.apply');
+            $bank->update(['descricao' => 'TRF DE FAMILIAR EXEMPLO']);
+            $this->postJson($route, $payload)->assertStatus(409);
+            $bank->update(['descricao' => 'TRF DE EXEMPLO TESTE']);
+            $this->postJson($route, $payload)->assertOk()->assertJsonPath('created', 3);
+            $this->postJson($route, $payload)->assertStatus(409);
+            $this->assertDatabaseCount('invoices', 4);
+            $this->assertDatabaseCount('payments', 0);
+            $this->assertDatabaseCount('fiscal_document_requests', 0);
+            $this->getJson($url)->assertOk()->assertJsonPath('history.carry.0.open', 7500)->assertJsonPath('history.token', null);
             $this->actingAs(User::factory()->create())->postJson($endpoint, $input)->assertForbidden();
+            $this->postJson($route, $payload)->assertForbidden();
             return;
         }
         $this->getJson($url)->assertJsonPath('rows.0.reason', 'Sem mensalidade no agregado · '.($historical ? '2026-07' : '2026-09'));

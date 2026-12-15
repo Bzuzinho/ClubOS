@@ -203,8 +203,8 @@ final class ReceiptCrossCheck
                 'cents' => (int) round($r->amount * 100), 'kind' => $r->invoice_id ? 'Mensalidade ou fatura' : 'Movimento',
             ])->values());
 
-        $historySummary = $historyData ? [
-            'carry' => $historyData['carry'], 'unread' => $historyData['unread'],
+        $historySummary = $historyData ? app(SeasonCarry::class)->preview($archive) + [
+            'unread' => $historyData['unread'],
             'missing' => count($historyData['missing']), 'receipts' => count($historyData['receipts']),
         ] : null;
 
