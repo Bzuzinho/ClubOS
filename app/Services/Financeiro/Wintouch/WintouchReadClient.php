@@ -68,7 +68,9 @@ final class WintouchReadClient
         try {
             $response = Http::acceptJson()->asJson()->withToken($token, $scheme)
                 ->withHeaders($headers)->withoutRedirecting()->connectTimeout(4)->timeout(12)
-                ->get("https://gateway.wintouchcloud.com/api/{$version}/{$resource}".($document ? "/".$document : ""), $document ? [] : compact('limit', 'skip'));
+                ->get("https://gateway.wintouchcloud.com/api/{$version}/{$resource}".($document ? "/".$document : ""), $document ? [
+                    'embed' => 'Product_Document_Details.Product,Payments',
+                ] : compact('limit', 'skip'));
         } catch (Throwable) {
             throw new RuntimeException('Não foi possível contactar o Wintouch.');
         }

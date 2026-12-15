@@ -1,5 +1,9 @@
 # ClubOS · Continuidade da gestão assistida
 
+## Recibos de 15 de dezembro de 2026
+
+Ao abrir Importar recibos o ClubOS renova os detalhes antigos com Product_Document_Details.Product e Payments. A confirmação em lote distingue pagamentos anteriores de novas liquidações. Apenas associa um pagamento anterior se coincidem titular, mês, valor, alocações e pedido fiscal. A falta de valor na Wintouch mantém o documento em revisão.
+
 ## Continuidade em 14 de dezembro de 2026
 
 A Direção deve supervisionar decisões e exceções. A primeira aplicação deste princípio é a conferência financeira. O objetivo é medir o esforço poupado e reduzir erros antes de delegar operações.

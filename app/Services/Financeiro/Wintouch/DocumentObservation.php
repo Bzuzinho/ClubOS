@@ -67,7 +67,7 @@ final class DocumentObservation
                 if (\Illuminate\Support\Str::isUuid($series)) {
                     $series = null;
                 }
-                $detailAt = $row['detail_at'] ?? null;
+                $detailAt = ($row['embedded'] ?? false) ? ($row['detail_at'] ?? null) : null;
                 $blocked = $row['detail_blocked'] ?? false;
                 $lines = $row['lines'] ?? [];
                 $paymentCents = $row['payment_cents'] ?? null;

@@ -127,7 +127,17 @@ final class WintouchSyncTest extends TestCase
         self::assertSame(1, \App\Models\Invoice::count());
     }
 
+    public function test_existing_payment_is_linked_without_paying_twice(): void
+    {
+        $this->checkReceipt(true);
+    }
+
     public function test_receipt_cross_check_reuses_the_bank_engine_and_only_confirms_unique_matches(): void
+    {
+        $this->checkReceipt(false);
+    }
+
+    private function checkReceipt(bool $paid): void
     {
         $entity = (string) Str::uuid();
         $type = (string) Str::uuid();
@@ -137,7 +147,7 @@ final class WintouchSyncTest extends TestCase
         Http::fake(fn ($request) => Http::response(match (true) {
             str_contains($request->url(), '/entities') => [['ID' => $entity, 'IsClient' => true, 'Name' => 'Exemplo Teste', 'VATNumber' => '123456789']],
             str_contains($request->url(), '/document_types') => [['ID' => $type, 'Code' => 'FATREC']],
-            str_contains($request->url(), '/product_documents/') => $doc + [
+            str_contains($request->url(), '/product_documents/') && ($request['embed'] ?? '') === 'Product_Document_Details.Product,Payments' => $doc + [
                 'Payments' => [['Amount' => 90]], 'ProductDocumentDetails' => [['Name' => 'Mensalidade setembro 2026']],
             ],
             str_contains($request->url(), '/product_documents') => [$doc],
@@ -166,13 +176,20 @@ final class WintouchSyncTest extends TestCase
         $this->assertDatabaseCount('payments', 0);
         $data = $period + ['run' => $run, 'fingerprint' => $review->json('fingerprint')];
         $apply = route('financeiro.bank-reconciliation-suggestions.confirm-receipts');
+        if ($paid) {
+            app(\App\Services\Financeiro\BankReconciliationSuggestionService::class)
+                ->receiptCandidate($bank, collect([$fee]), auth()->user(), '1681');
+            $this->postJson($apply, $data)->assertStatus(409);
+            $review = $this->getJson($url)->assertOk()->assertJsonPath('rows.0.reason', null);
+            $data['fingerprint'] = $review->json('fingerprint');
+        }
         $duplicate = $bank->replicate();
         $duplicate->referencia = 'another';
         $duplicate->save();
         $this->postJson($apply, $data)->assertStatus(409);
-        $this->assertDatabaseCount('payments', 0);
+        $this->assertDatabaseCount('payments', (int) $paid);
         $duplicate->delete();
-        $this->postJson($apply, $data)->assertOk()->assertJsonPath('settled', 1);
+        $this->postJson($apply, $data)->assertOk()->assertJsonPath('settled', $paid ? 0 : 1)->assertJsonPath('linked', (int) $paid);
         $this->assertDatabaseHas('invoices', ['numero_recibo' => '1681', 'estado_pagamento' => 'pago']);
         $this->assertDatabaseHas('fiscal_document_requests', ['external_document_id' => $doc['ID'], 'status' => 'issued']);
         self::assertTrue($bank->refresh()->conciliado);
