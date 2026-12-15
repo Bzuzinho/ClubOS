@@ -1,6 +1,15 @@
 # ClubOS · Continuidade da gestão assistida
 
-## Importação única de 2025/26\n\nEm Banco, o administrador escolhe Acerto inicial e fornece o Excel. O navegador extrai apenas as parcelas, os nomes de atletas e executantes, as referências bancárias anteriores a setembro de 2026 e os saldos transitados. Uma cópia cifrada destes dados fica associada à empresa. Uma repetição idêntica é aceite sem duplicação. Outra versão é recusada.\n\nA numeração Wintouch liga parcelas e transferências agrupadas. Números repetidos entre séries, diferenças e dados insuficientes exigem revisão. Um recibo encontrado no arquivo fica fora da liquidação corrente. Conferido no Excel não prova envio nem altera saldos, pagamentos ou pedidos fiscais. A aplicação dos saldos exige descontar operações posteriores.\n
+## Saldos de abertura de 2026/27
+
+No Banco, abrir os saldos do Excel. A conferência separa valores pagos e em aberto e lista entradas possíveis do ordenante desde setembro, independentemente do filtro do extrato. O lote de criação requer meses explícitos de 2025/26, tarifa coerente, titular único, mensalidade de setembro e ausência de indícios de pagamento por resolver. As datas de vencimento seguem a configuração do clube. Cada linha criada indica a origem e o responsável. A operação não emite recibos nem movimenta o banco. Adiantamentos, épocas mais antigas e diferenças ficam para revisão.
+
+## Importação única de 2025/26
+
+Em Banco, o administrador escolhe Acerto inicial e fornece o Excel. O navegador extrai apenas as parcelas, os nomes de atletas e executantes, as referências bancárias anteriores a setembro de 2026 e os saldos transitados. Uma cópia cifrada destes dados fica associada à empresa. Uma repetição idêntica é aceite sem duplicação. Outra versão é recusada.
+
+A numeração Wintouch liga parcelas e transferências agrupadas. Números repetidos entre séries, diferenças e dados insuficientes exigem revisão. Um recibo encontrado no arquivo fica fora da liquidação corrente. Conferido no Excel não prova envio nem altera saldos, pagamentos ou pedidos fiscais. A aplicação dos saldos exige descontar operações posteriores.
+
 ## Recuperação de mensalidades anteriores
 
 No Banco, o lote discrimina as mensalidades históricas que vai criar. A análise não escreve pagamentos. Um recibo de uma única mensalidade com mês e ano explícitos da época anterior requer titular identificado, valor igual à mensalidade de setembro do titular e transferência inequívoca. O vencimento interno segue as definições do clube. A confirmação cria e liquida a mensalidade e associa o documento já emitido na mesma transação. Divergências ficam por rever.

@@ -11,6 +11,19 @@ use Illuminate\Support\Facades\DB;
 
 final class SeasonHistoryController
 {
+    public function apply(Request $request, AdministratorAuthority $authority, \App\Services\Financeiro\Wintouch\SeasonCarry $carry)
+    {
+        abort_unless($authority->isAdministrator($request->user()), 403);
+        abort_unless($request->isJson() && $request->expectsJson(), 415);
+        $data = $request->validate(['run' => 'required|uuid', 'token' => 'required|string|size:64']);
+        $count = $carry->apply($data['token'], $data['run'], $request->user()->getKey());
+        foreach (['financeiro:index', 'financeiro:faturas'] as $key) {
+            \Illuminate\Support\Facades\Cache::forget($key);
+        }
+
+        return response()->json(['created' => $count]);
+    }
+
     public function __invoke(Request $request, AdministratorAuthority $authority)
     {
         abort_unless($authority->isAdministrator($request->user()), 403);
