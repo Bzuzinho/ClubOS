@@ -37,6 +37,7 @@ final class ReceiptEvidence
         foreach (['IsCancelled', 'IsCanceled', 'Cancelled', 'Canceled', 'IsDeleted', 'IsVoided', 'CancellationDate'] as $flag) {
             $row['detail_blocked'] = $row['detail_blocked'] || !empty($remote[$flag]);
         }
+        $row['embedded'] = true;
         $row['detail_at'] = now()->timestamp;
         DB::transaction(function () use ($scope, $query, $cipher, $row) {
             $current = DB::table('wintouch_settings')->lockForUpdate()->find(1);
