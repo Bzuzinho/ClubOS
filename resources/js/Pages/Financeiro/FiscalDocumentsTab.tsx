@@ -502,11 +502,11 @@ export function FiscalDocumentsTab({ fiscalRequests: allRequests }: FiscalDocume
   return (
     <div className="space-y-4">
       <Card className="p-4 sm:p-5">
-        <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
+        <div className="flex flex-col gap-3">
           <div>
-            <h2 className="text-sm font-semibold text-foreground">Emissao Fiscal</h2>
+            <h2 className="text-sm font-semibold text-foreground">Emissão fiscal</h2>
             <p className="mt-1 text-xs text-muted-foreground">
-              O modo produtivo atual e manual no Wintouch. Emita o documento no Wintouch e use 'Tratar manualmente' apenas para registar no ClubOS o numero e a data do documento externo; pagamento e emissao fiscal continuam operacoes separadas.
+              Cada linha corresponde a um pedido. Um único recibo pode abranger várias linhas. Consulte o Banco antes de emitir para evitar duplicados. A emissão na Wintouch continua manual.
             </p>
           </div>
 

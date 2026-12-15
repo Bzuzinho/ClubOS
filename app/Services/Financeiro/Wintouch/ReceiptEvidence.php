@@ -29,15 +29,30 @@ final class ReceiptEvidence
             abort_unless(filled($row[$field] ?? null) && strtolower((string) $row[$field]) === strtolower((string) ($remote[$field] ?? '')), 409);
         }
         $items = collect($remote['ProductDocumentDetails'] ?? []);
-        $row['lines'] = $items->pluck('Name')->filter(fn ($v) => is_string($v) && trim($v) !== '')->values()->all();
+        $row['lines'] = $items->map(function ($item) {
+            $name = trim((string) ($item['Name'] ?? ''));
+            $product = trim((string) ($item['Product']['Name'] ?? ''));
+            $notes = trim((string) ($item['Notes'] ?? ''));
+            // Keep a period written in the line notes, without importing unrelated notes.
+            $label = $name ?: $product;
+            if ($product && !DocumentObservation::months($label) && DocumentObservation::months($product.' '.$label)) {
+                $label = $product.' '.$label;
+            }
+            if ($notes && !DocumentObservation::months($label) && DocumentObservation::months($label.' '.$notes)) {
+                $label .= ' '.$notes;
+            }
+
+            return trim($label);
+        })->filter()->values()->all();
         $payments = collect($remote['Payments'] ?? []);
         $row['payment_cents'] = $payments->isNotEmpty() && $payments->every(fn ($p) => is_numeric($p['Amount'] ?? null) && $p['Amount'] > 0)
             ? $payments->sum(fn ($p) => (int) round($p['Amount'] * 100)) : null;
-        $row['detail_blocked'] = count($row['lines']) !== $items->count();
-        foreach (['IsCancelled', 'IsCanceled', 'Cancelled', 'Canceled', 'IsDeleted', 'IsVoided', 'CancellationDate'] as $flag) {
-            $row['detail_blocked'] = $row['detail_blocked'] || !empty($remote[$flag]);
+        $row['detail_blocked'] = $items->isEmpty() || count($row['lines']) !== $items->count();
+        $row['cancelled'] = false;
+        foreach (['IsCancelled', 'IsCanceled', 'Cancelled', 'Canceled', 'IsDeleted', 'IsVoided', 'CancellationDate', 'DeletedDate'] as $flag) {
+            $row['cancelled'] = $row['cancelled'] || !empty($remote[$flag]);
         }
-        $row['embedded'] = true;
+        $row['embedded'] = 2;
         $row['detail_at'] = now()->timestamp;
         DB::transaction(function () use ($scope, $query, $cipher, $row) {
             $current = DB::table('wintouch_settings')->lockForUpdate()->find(1);

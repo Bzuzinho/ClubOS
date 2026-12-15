@@ -1,4 +1,3 @@
-import { WintouchObservation } from './WintouchObservation';
 import { FinancePeriodContext, financePeriod, PeriodPicker } from './FinancePeriod';
 import { Head, usePage } from '@inertiajs/react';
 import { Suspense, lazy, useEffect, useState } from 'react';
@@ -165,8 +164,8 @@ export default function FinanceiroIndex({
   }, [products]);
 
   useEffect(() => {
-    if (activeTab === 'importacao-recibos' && !hasReceiptImportViewPermission) {
-      setActiveTab('dashboard');
+    if (activeTab === 'importacao-recibos') {
+      setActiveTab('banco');
     }
   }, [activeTab, hasReceiptImportViewPermission, setActiveTab]);
 
@@ -230,7 +229,7 @@ export default function FinanceiroIndex({
       header={
         <ModuleHeader
           title="Financeiro"
-          description="Mensalidades, movimentos, banco, importação de recibos, fiscalidade e relatórios."
+          description="No Banco, importe o extrato e confira os pagamentos com os recibos Wintouch."
         />
       }
     >
@@ -255,12 +254,6 @@ export default function FinanceiroIndex({
                 <Bank size={14} />
                 <span>Banco</span>
               </TabsTrigger>
-              {hasReceiptImportViewPermission ? (
-                <TabsTrigger value="importacao-recibos" className="flex h-8 items-center justify-center gap-1 px-2 py-1 text-[11px] leading-none sm:h-7 sm:text-xs">
-                  <Receipt size={14} />
-                  <span>Importar recibos</span>
-                </TabsTrigger>
-              ) : null}
               <TabsTrigger value="relatorios" className="flex h-8 items-center justify-center gap-1 px-2 py-1 text-[11px] leading-none sm:h-7 sm:text-xs">
                 <ChartBar size={14} />
                 <span>Relatórios</span>
@@ -335,6 +328,7 @@ export default function FinanceiroIndex({
             {activeTab === 'banco' ? (
               <Suspense fallback={<TabFallback />}>
                 <BancoTab
+                  wintouch={page.props.auth?.user?.perfil === 'admin'}
                   extratos={extratosState}
                   setExtratos={setExtratos}
                   lancamentos={lancamentosState}
@@ -347,20 +341,10 @@ export default function FinanceiroIndex({
                   centrosCusto={centrosCusto || []}
                   users={users || []}
                 />
+                {hasReceiptImportViewPermission && <details className="my-3"><summary className="cursor-pointer">Importar recibos em PDF ou rever o histórico</summary><ReceiptImportsTab canEdit={canEditReceiptImports} /></details>}
               </Suspense>
             ) : null}
           </TabsContent>
-
-          {hasReceiptImportViewPermission ? (
-            <TabsContent value="importacao-recibos" className={moduleTabbedContentClass}>
-              {activeTab === 'importacao-recibos' ? (
-                <Suspense fallback={<TabFallback />}>
-                  {page.props.auth?.user?.perfil === 'admin' && <WintouchObservation />}
-                  <details className="mb-3"><summary className="cursor-pointer">Importar ou rever ficheiros PDF</summary><ReceiptImportsTab canEdit={canEditReceiptImports} /></details>
-                </Suspense>
-              ) : null}
-            </TabsContent>
-          ) : null}
 
           <TabsContent value="relatorios" className={moduleTabbedContentClass}>
             {activeTab === 'relatorios' ? (

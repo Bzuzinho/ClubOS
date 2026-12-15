@@ -137,7 +137,12 @@ final class WintouchSyncTest extends TestCase
         $this->checkReceipt(false);
     }
 
-    private function checkReceipt(bool $paid): void
+    public function test_september_receipt_covers_fee_and_signup_once(): void
+    {
+        $this->checkReceipt(true, true);
+    }
+
+    private function checkReceipt(bool $paid, bool $signup = false): void
     {
         $entity = (string) Str::uuid();
         $type = (string) Str::uuid();
@@ -148,7 +153,9 @@ final class WintouchSyncTest extends TestCase
             str_contains($request->url(), '/entities') => [['ID' => $entity, 'IsClient' => true, 'Name' => 'Exemplo Teste', 'VATNumber' => '123456789']],
             str_contains($request->url(), '/document_types') => [['ID' => $type, 'Code' => 'FATREC']],
             str_contains($request->url(), '/product_documents/') && ($request['embed'] ?? '') === 'Product_Document_Details.Product,Payments' => $doc + [
-                'Payments' => [['Amount' => 90]], 'ProductDocumentDetails' => [['Name' => 'Mensalidade setembro 2026']],
+                'Payments' => [['Amount' => $signup ? 110 : 90]], 'ProductDocumentDetails' => $signup
+                    ? [['Product' => ['Name' => 'Mensalidade'], 'Notes' => 'setembro 2026'], ['Name' => 'Inscrição']]
+                    : [['Name' => 'Mensalidade setembro 2026']],
             ],
             str_contains($request->url(), '/product_documents') => [$doc],
             default => [],
@@ -171,14 +178,25 @@ final class WintouchSyncTest extends TestCase
             'data_vencimento' => '2026-09-14', 'valor_total' => 90, 'valor_em_aberto' => 90, 'valor_pago' => 0,
             'estado_pagamento' => 'pendente',
         ]);
-        $review = $this->getJson($url)->assertOk()->assertJsonPath('rows.0.reason', null)
-            ->assertJsonPath('rows.0.plan.bank', $bank->id);
+        $review = $this->getJson($url)->assertOk()->assertJsonPath('rows.0.plan.bank', $signup ? null : $bank->id);
         $this->assertDatabaseCount('payments', 0);
         $data = $period + ['run' => $run, 'fingerprint' => $review->json('fingerprint')];
         $apply = route('financeiro.bank-reconciliation-suggestions.confirm-receipts');
         if ($paid) {
             app(\App\Services\Financeiro\BankReconciliationSuggestionService::class)
                 ->receiptCandidate($bank, collect([$fee]), auth()->user(), '1681');
+            if ($signup) {
+                $bank->refresh()->update(['valor' => 110, 'valor_conciliado' => 110]);
+                $payment = $bank->payments()->sole();
+                $payment->update(['amount' => 110, 'allocated_amount' => 110]);
+                $entry = \App\Models\FinancialEntry::create(['user_id' => auth()->id(), 'data' => '2026-09-11',
+                    'tipo' => 'receita', 'categoria' => 'Inscrição', 'descricao' => 'Inscrição', 'valor' => 20,
+                    'estado' => 'pago', 'valor_pago' => 20, 'valor_em_aberto' => 0, 'bank_statement_id' => $bank->id,
+                    'data_pagamento' => '2026-09-14']);
+                $payment->allocations()->create(['financial_entry_id' => $entry->id, 'amount' => 20,
+                    'status' => 'confirmed', 'allocated_at' => now()]);
+                app(\App\Services\Financeiro\FiscalEmissionQueueService::class)->queueFinancialEntry($entry);
+            }
             $this->postJson($apply, $data)->assertStatus(409);
             $review = $this->getJson($url)->assertOk()->assertJsonPath('rows.0.reason', null);
             $data['fingerprint'] = $review->json('fingerprint');
@@ -192,6 +210,9 @@ final class WintouchSyncTest extends TestCase
         $this->postJson($apply, $data)->assertOk()->assertJsonPath('settled', $paid ? 0 : 1)->assertJsonPath('linked', (int) $paid);
         $this->assertDatabaseHas('invoices', ['numero_recibo' => '1681', 'estado_pagamento' => 'pago']);
         $this->assertDatabaseHas('fiscal_document_requests', ['external_document_id' => $doc['ID'], 'status' => 'issued']);
+        if ($signup) {
+            self::assertSame(2, \App\Models\FiscalDocumentRequest::where('external_document_id', $doc['ID'])->where('status', 'issued')->count());
+        }
         self::assertTrue($bank->refresh()->conciliado);
         $this->postJson($apply, $data)->assertStatus(409);
         $this->assertDatabaseCount('payments', 1);

@@ -1,5 +1,6 @@
 # ClubOS · Continuidade da gestão assistida
 
+## Banco e Wintouch em 15 de dezembro de 2026\n\nO Banco substitui o separador de importação de recibos. O administrador importa o extrato uma vez. As sugestões das novas linhas e a atualização dos documentos correm em paralelo no navegador. Mantenha o Banco aberto até terminar. O período filtra as datas bancárias e de emissão. As referências mensais podem ser anteriores a setembro. Uma inscrição anual de 20 € já distribuída no mesmo pagamento de setembro pode partilhar o recibo quando ambas as parcelas e os pedidos coincidem. Não criar uma segunda inscrição.\n\nObjetivo seguinte — completar as operações históricas em falta, agregar equipamentos e despesas de atletas, autorizar a emissão na Wintouch e arquivar o documento no agregado antes do envio. Operações do clube, donativos e provas têm de permanecer distintos das mensalidades.\n
 ## Recibos de 15 de dezembro de 2026
 
 Ao abrir Importar recibos o ClubOS renova os detalhes antigos com Product_Document_Details.Product e Payments. A confirmação em lote distingue pagamentos anteriores de novas liquidações. Apenas associa um pagamento anterior se coincidem titular, mês, valor, alocações e pedido fiscal. A falta de valor na Wintouch mantém o documento em revisão.
