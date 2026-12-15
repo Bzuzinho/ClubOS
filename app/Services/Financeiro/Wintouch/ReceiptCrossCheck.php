@@ -161,7 +161,7 @@ final class ReceiptCrossCheck
                 !$months->count() => 'Mês não identificado no recibo',
                 $multiple => 'Várias mensalidades no agregado',
                 count($missing) > 0 => 'Sem mensalidade no agregado · '.implode(', ', $missing),
-                $registration && !$link => 'Setembro · conferir mensalidade e inscrição única de 20 € no mesmo pagamento',
+                $registration && !$link => 'Setembro · conferir a mensalidade e o movimento de inscrição de 20 € em separado',
                 $ineligible && !$link => 'Verificar titular, saldo ou documento anterior',
                 count($targets) !== $months->count() || $months->contains(fn ($m) => substr($m, 5) === '08' || $m > substr($d['date'], 0, 7)) => 'Verificar período de referência',
                 !$matches => 'Sem transferência identificada em 31 dias',
