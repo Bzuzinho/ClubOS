@@ -15,6 +15,8 @@ final class ReceiptCrossCheck
     /** Attach independent document evidence to the bank engine. No posting in this pass. */
     public function analyse(array $report, ?string $from, ?string $to): array
     {
+        $archive = isset($report['enterprise']) ? SeasonHistory::load($report['enterprise']) : null;
+        $historyData = $archive ? SeasonHistory::group($archive) : null;
         $parser = app(BankDescriptionParser::class);
         $paid = FiscalDocumentRequest::withTrashed()->whereNotNull('external_document_id')
             ->pluck('status', 'external_document_id');
@@ -36,6 +38,8 @@ final class ReceiptCrossCheck
             }
             $id = $d['id'];
             $isReceipt = in_array(strtoupper((string) $d['type']), ['FATREC', 'FR'], true);
+            $past = $isReceipt && !$d['category'] ? ($historyData['receipts'][$d['number']] ?? null) : null;
+            $historic = $past ? SeasonHistory::check($past, $d, ($report['numberCounts'][$d['number']] ?? 0) === 1) : null;
             $fresh = $d['detailAt'] && $d['detailAt'] >= now()->subMinutes(30)->timestamp;
             $registered = $paid->has($id);
             if ($isReceipt && !$fresh && !$registered && !$d['category']) {
@@ -63,7 +67,7 @@ final class ReceiptCrossCheck
                     $targets[] = $options->first();
                 }
             }
-            if ($d['date'] && !$registered && $isReceipt && !$d['category']) {
+            if (!$historic && $d['date'] && !$registered && $isReceipt && !$d['category']) {
                 $date = Carbon::parse($d['date'])->startOfDay();
                 foreach ($bank as $s) {
                     $days = abs($s->data_movimento->diffInDays($date, false));
@@ -145,6 +149,7 @@ final class ReceiptCrossCheck
             $reason = match (true) {
                 $registered => $paid[$id] === 'issued' ? 'Registado no ClubOS' : 'Verificar estado fiscal anterior',
                 (bool) $d['category'] => 'Evento · '.$d['category'],
+                $historic !== null => $historic['reason'] ?? 'Histórico conferido no Excel',
                 !$isReceipt => 'Outro documento comercial',
                 !$d['date'] || !$d['number'] => 'Verificar data ou número',
                 !$fresh => 'Falta obter o detalhe individual',
@@ -171,7 +176,7 @@ final class ReceiptCrossCheck
             $rows[$id] = [
                 'id' => $id, 'series' => $d['series'], 'type' => $d['type'], 'number' => $d['number'], 'date' => $d['date'],
                 'client' => $d['client'], 'cents' => $d['paymentCents'], 'lines' => $d['lines'],
-                'matches' => $matches, 'reason' => $reason, 'months' => $months->all(),
+                'historic' => $historic, 'matches' => $matches, 'reason' => $reason, 'months' => $months->all(),
                 'fees' => collect($targets)->map(fn ($f) => ['name' => $f->user?->name, 'month' => $f->mes,
                     'status' => $f->estado_pagamento, 'cents' => (int) round($f->valor_em_aberto * 100)])->all(),
                 'plan' => $reason === null ? ['restore' => $restore, 'link' => $link, 'bank' => $exact[0]->id, 'invoices' => $ids, 'amount' => $total] : null,
@@ -198,7 +203,12 @@ final class ReceiptCrossCheck
                 'cents' => (int) round($r->amount * 100), 'kind' => $r->invoice_id ? 'Mensalidade ou fatura' : 'Movimento',
             ])->values());
 
-        return ['fiscal' => $fiscal, 'fingerprint' => $fingerprint, 'rows' => array_values($rows), 'run' => $report['documentRun'], 'refresh' => $refresh];
+        $historySummary = $historyData ? [
+            'carry' => $historyData['carry'], 'unread' => $historyData['unread'],
+            'missing' => count($historyData['missing']), 'receipts' => count($historyData['receipts']),
+        ] : null;
+
+        return ['history' => $historySummary, 'fiscal' => $fiscal, 'fingerprint' => $fingerprint, 'rows' => array_values($rows), 'run' => $report['documentRun'], 'refresh' => $refresh];
     }
 
     private function historicalFee(array $restore, int $cents, string $document): Invoice

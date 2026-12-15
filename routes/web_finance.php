@@ -94,6 +94,9 @@ Route::prefix('financeiro')->name('financeiro.')->middleware('module.access:fina
         ->middleware('permission.access:financeiro.dashboard,edit')
         ->whereUuid('bankStatement')
         ->name('bank-statements.generate-suggestions');
+    Route::post('bank/season-history', \App\Http\Controllers\Financeiro\SeasonHistoryController::class)
+        ->middleware(['permission.access:financeiro.dashboard,edit', 'permission.access:financeiro.importacao_recibos,edit', 'throttle:6,1'])
+        ->name('bank.season-history');
     Route::post('bank-reconciliation-suggestions/confirm-receipts', [BankReconciliationSuggestionController::class, 'applyReceipts'])
         ->middleware('permission.access:financeiro.dashboard,edit')
         ->middleware('permission.access:financeiro.importacao_recibos,edit')
