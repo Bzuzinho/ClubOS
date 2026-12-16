@@ -1332,3 +1332,7 @@ Implementar sem atualizar contexto cria dívida. Atualizar contexto sem validar 
 O fluxo correto mantém-se:
 
 `implementar → validar → registar`
+
+### 16/12/2026 — Conferência da fila fiscal
+
+FinanceiroController apresenta recibos pendentes de operações pagas. FiscalDocumentsTab usa a data do pagamento e FaturasTab mostra o número guardado. Movimentos recebe o estado de conciliação. Acerto limitado às seis mensalidades identificadas pela parcela histórica 1091. Sem nova emissão nem data fiscal presumida. Percentagens mantidas.

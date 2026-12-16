@@ -55,7 +55,7 @@ export function PeriodPicker({period,apply,tab}:{period:Period;apply:(value:Peri
     banco:'Data do movimento bancário.',
     'importacao-recibos':'Data de emissão. Recibos sem data ficam identificados para revisão.',
     relatorios:'Fluxos por pagamento. Mensalidades faturadas por mês de referência.',
-    'emissao-fiscal':'Data de emissão ou, para pedidos por emitir, data de criação.',
+    'emissao-fiscal':'Data de pagamento ou, na sua ausência, data de criação do pedido.',
   };
   const draft=financePeriod(mode,mode==='custom'?from:mode==='recovery'?today:year+'-'+month+'-01',to);
   const style='h-8 max-w-full rounded-md border bg-background px-2 text-xs';

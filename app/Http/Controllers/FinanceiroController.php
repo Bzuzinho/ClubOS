@@ -392,6 +392,9 @@ class FinanceiroController extends Controller
     {
         return FinancialEntry::with([
                 'bankStatement:id,conciliado,conciliacao_status',
+                'paymentAllocations' => fn ($q) => $q->where('status','confirmed')
+                    ->whereHas('payment', fn ($p) => $p->where('status','confirmed')->whereNotNull('bank_statement_id'))
+                    ->select('id','financial_entry_id','amount'),
                 'usuario:id,name,nome_completo',
                 'usuario.dadosPessoais:id,user_id,nome_completo',
             ])
@@ -407,6 +410,11 @@ class FinanceiroController extends Controller
     private function buildFiscalRequestsPayload(bool $full = false): Collection
     {
         return FiscalDocumentRequest::query()
+            ->whereIn('status', ['pending', 'in_progress', 'error_data', 'api_error'])
+            ->whereIn('document_type', ['receipt','invoice_receipt'])
+            ->whereNull('issued_at')
+            ->whereNull('external_document_id')
+            ->where(fn ($q) => $q->whereNull('external_document_number')->orWhere('external_document_number', ''))
             ->with([
                 'invoice:id,user_id,valor_total,estado_pagamento,numero_recibo,referencia_pagamento,tipo',
                 'user:id,name,nome_completo,email,nif,morada,codigo_postal,localidade',
@@ -416,10 +424,13 @@ class FinanceiroController extends Controller
             ->where(function ($query): void {
                 $query
                     ->whereHas('invoice', function ($invoiceQuery): void {
-                        $invoiceQuery->where('tipo', 'mensalidade');
+                        $invoiceQuery->where('tipo', 'mensalidade')->where('estado_pagamento', 'pago')
+                            ->whereNull('receipt_import_item_id')->whereNull('recibo_emitido_em')
+                            ->where(fn ($q) => $q->whereNull('numero_recibo')->orWhere('numero_recibo', ''));
                     })
                     ->orWhereHas('financialEntry', function ($entryQuery): void {
-                        $entryQuery->where('tipo', 'receita');
+                        $entryQuery->where('tipo', 'receita')->where('estado', 'pago')
+                            ->where(fn ($q) => $q->whereNull('origem_tipo')->orWhere('origem_tipo','!=','opening_2526'));
                     });
             })
             ->latest('created_at')
@@ -1305,6 +1316,11 @@ class FinanceiroController extends Controller
             'valor_em_aberto' => $openAmount,
             'estado_pagamento' => $paymentState,
             'estado_pagamento_exibicao' => $displayPaymentState,
+            'estado_conciliacao' => $movement?->estado_conciliacao === 'divergente' ? 'divergente'
+                : ($entry->relationLoaded('paymentAllocations') && $totalAmount > 0
+                    && round($entry->paymentAllocations->sum('amount'), 2) === round($totalAmount, 2)
+                    ? 'conciliado' : ($movement?->estado_conciliacao ?? ($bankStatementReconciled ? 'conciliado' : 'nao_conciliado'))),
+            'estado_documental' => $movement?->estado_documental,
             'numero_recibo' => $movement?->numero_recibo ?? $entry->documento_ref,
             'referencia_pagamento' => $movement?->referencia_pagamento ?? $entry->documento_ref,
             'metodo_pagamento' => $movement?->metodo_pagamento ?? $entry->metodo_pagamento,
@@ -1344,6 +1360,8 @@ class FinanceiroController extends Controller
             'id' => (string) $movement->id,
             'movimento_id' => (string) $movement->id,
             'financial_entry_id' => null,
+            'estado_conciliacao' => $movement->estado_conciliacao,
+            'estado_documental' => $movement->estado_documental,
             'source_kind' => 'movement',
             'read_only' => false,
             'user_id' => $movement->user_id,

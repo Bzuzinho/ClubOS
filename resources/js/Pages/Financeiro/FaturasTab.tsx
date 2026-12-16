@@ -1967,7 +1967,7 @@ export function FaturasTab({
                           {competenceLabel && (
                             <p className="text-[10px] text-muted-foreground">Ref. {competenceLabel}</p>
                           )}
-                          <p className="text-xs">Pagamento {periodDate(fatura.data_pagamento)} · Recibo {periodDate(fatura.recibo_emitido_em)}</p>
+                          <p className="text-xs">Pagamento {periodDate(fatura.data_pagamento)} · {fatura.numero_recibo ? `Wintouch n.º ${fatura.numero_recibo}${fatura.recibo_emitido_em ? ' · ' + periodDate(fatura.recibo_emitido_em) : ''}` : fatura.estado_pagamento === 'pago' ? 'Sem número de recibo' : 'Recibo —'}</p>
                           <div className="text-sm font-semibold text-primary mt-1">€{toNumber(fatura.valor_total).toFixed(2)}</div>
                           <div className="mt-2 grid grid-cols-2 gap-2 text-[10px] text-muted-foreground">
                             <div>
@@ -2105,7 +2105,7 @@ export function FaturasTab({
                           <TableCell label="Valor" className="font-semibold text-xs text-right">€{toNumber(fatura.valor_total).toFixed(2)}</TableCell>
                           <TableCell label="Pago" className="text-xs text-right">€{paidAmount.toFixed(2)}
                             <div>Pagamento {periodDate(fatura.data_pagamento)}</div>
-                            <div>Recibo {periodDate(fatura.recibo_emitido_em)}</div>
+                            <div>{fatura.numero_recibo ? `Wintouch n.º ${fatura.numero_recibo}${fatura.recibo_emitido_em ? ' · ' + periodDate(fatura.recibo_emitido_em) : ''}` : fatura.estado_pagamento === 'pago' ? 'Sem número de recibo' : 'Recibo —'}</div>
                           </TableCell>
                           <TableCell label="Em aberto" className="text-xs text-right">€{outstandingAmount.toFixed(2)}</TableCell>
                           <TableCell label="Estado" className="text-xs">{getEstadoBadge(fatura.estado_pagamento)}</TableCell>
