@@ -1336,3 +1336,5 @@ O fluxo correto mantém-se:
 ### 16/12/2026 — Conferência da fila fiscal
 
 FinanceiroController apresenta recibos pendentes de operações pagas. FiscalDocumentsTab usa a data do pagamento e FaturasTab mostra o número guardado. Movimentos recebe o estado de conciliação. Acerto limitado às seis mensalidades identificadas pela parcela histórica 1091. Sem nova emissão nem data fiscal presumida. Percentagens mantidas.
+
+Inscrições em Movimentos e na ficha exigem pagamento e alocação bancária confirmados para mostrar Conciliado. Uma marca antiga isolada deixou de bastar. Sem alteração de saldos.
