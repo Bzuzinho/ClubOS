@@ -15,6 +15,14 @@ final class SeasonHistoryController
     {
         abort_unless($authority->isAdministrator($request->user()), 403);
         abort_unless($request->isJson() && $request->expectsJson(), 415);
+        if ($request->input('action') === 'settle-opening-2526') {
+            $lines = app(\App\Services\Financeiro\Wintouch\OpeningSettlement::class)->apply($request->user()->getKey());
+            foreach (['financeiro:index', 'financeiro:faturas'] as $key) {
+                \Illuminate\Support\Facades\Cache::forget($key);
+            }
+
+            return response()->json(['lines' => $lines]);
+        }
         $data = $request->validate(['run' => 'required|uuid', 'token' => 'required|string|size:64']);
         $count = $carry->apply($data['token'], $data['run'], $request->user()->getKey());
         foreach (['financeiro:index', 'financeiro:faturas'] as $key) {

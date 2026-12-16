@@ -139,9 +139,19 @@ export function WintouchObservation({ bankMode, sync, statements, onBankRows, on
     return () => controller.abort();
   }, [from, to, revision, sync, retry, onBankRows, statements]);
 
-  const rows = report?.rows ?? [];
+  const rows = (report?.rows ?? []).filter(r => !r.reason?.startsWith('Época 2025/26 ·'));
+  async function settleOpening() {
+    setPosting(true);
+    try {
+      const {data} = await axios.post(route('financeiro.bank.season-history.apply'),{action:'settle-opening-2526'});
+      setResult(data.lines.join(' | '));
+      setRevision(n => n + 1);
+      onApplied?.();
+    } catch { setResult('Falha ao atualizar os saldos de abertura.'); }
+    finally { setPosting(false); }
+  }
   const pending = report?.pending ?? [];
-  const entries = pending.filter(r => r.kind === 'bank');
+  const entries = pending.filter(r => r.kind === 'bank' && !(r.date === '2026-09-01' && r.cents === 1160347 && r.title.includes('Lançamento de acerto')));
   const unpaidDocs = pending.filter(r => r.kind !== 'bank');
   const filtered = (view === 4 ? entries : unpaidDocs).filter(r => r.title?.toLowerCase().includes(search.trim().toLowerCase()));
   const exact = rows.filter(r => r.plan);
@@ -211,7 +221,12 @@ export function WintouchObservation({ bankMode, sync, statements, onBankRows, on
     <div role="status">{result} {progress}</div>
     {!bankMode && !report && !progress.startsWith('A ') && <RecoveryObservation />}
     {report && <>
-      {bankMode && !report.history && <details><summary className="cursor-pointer">Acerto inicial · importar Excel de 2025/26</summary>
+      {bankMode && Object.keys(report.opening ?? {}).length > 0 && <details>
+        <summary className="cursor-pointer">Transição de 2025/26</summary>
+        <p>Aplica as parcelas da época anterior no extrato de setembro e os saldos de abertura verificados. Não emite documentos fiscais.</p>
+        <Button type="button" disabled={posting} onClick={settleOpening}>Aplicar saldos e conciliar setembro</Button>
+      </details>}
+      {bankMode && !report.history && !Object.keys(report.opening ?? {}).length && <details><summary className="cursor-pointer">Acerto inicial · importar Excel de 2025/26</summary>
         <p>Escolha o ficheiro com as folhas 2526, 2627 e Conciliação. Guarda uma única versão por empresa, sem importar novos movimentos no banco.</p>
         <input type="file" accept=".xlsx" disabled={posting} onChange={event=>{const file=event.target.files?.[0];event.target.value='';if(file) void importSeason(file);}}/>
       </details>}
