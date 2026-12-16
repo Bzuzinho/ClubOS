@@ -1934,7 +1934,8 @@ export function BancoTab({
           <Input
             value={extratoSearchTerm}
             onChange={(event) => setExtratoSearchTerm(event.target.value)}
-            placeholder="Pesquisar descrição, referência, atleta ou recibo"
+            placeholder="Pesquisar descricao, referencia, conta ou centro de custo"
+            title="Também pode pesquisar por atleta, época ou recibo Wintouch"
             className="w-full md:w-[320px]"
           />
           <Select value={conciliadoFilter} onValueChange={setConciliadoFilter}>
