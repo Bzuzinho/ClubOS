@@ -157,6 +157,24 @@ export function BancoTab({
       only: ['extratos', 'movimentosFinanceiros', 'mensalidadesFaturas', 'faturas', 'lancamentos', 'fiscalRequests', 'dashboardData'],
     });
   };
+  const [capBusy, setCapBusy] = useState(false);
+  const capAction = (row: ExtratoBancario & {cap_sale?: boolean}) => row.cap_sale && (
+    <Button type="button" size="sm" variant="outline" className="block mt-1" disabled={capBusy}
+      onClick={async () => {
+        if (!window.confirm('Registar uma touca BSCN de 5 € para o atleta desta mensalidade, conciliar o saldo e retirar uma unidade do stock?')) return;
+        setCapBusy(true);
+        try {
+          const result = await fetch(buildRouteUrl('financeiro.bank-statements.cap-sale', row.id), {
+            method:'POST', headers:buildJsonHeaders(), credentials:'same-origin', body:'{}',
+          });
+          const data = await result.json();
+          if (!result.ok) { toast.error(data.message || 'Verifique o pagamento e o stock.'); return; }
+          toast.success('Touca conciliada · ' + data.name + ' · Stock ' + data.stock);
+          refreshFinanceiroData();
+        } catch { toast.error('Atualize o extrato antes de repetir a operação.'); }
+        finally { setCapBusy(false); }
+      }}>Registar touca · 5 €</Button>
+  );
   const isOpening = (s: ExtratoBancario) => s.data_movimento?.slice(0,10) === '2026-09-01'
     && s.descricao?.trim() === 'Lançamento de acerto' && toNumber(s.valor) === 11603.47;
   const getStatementStatus = (extrato: ExtratoBancario): 'unreconciled' | 'partial' | 'reconciled' => {
@@ -2354,7 +2372,7 @@ export function BancoTab({
                     <span className="text-right">€{reconciledAmount.toFixed(2)}
                           {extrato.historico_liquidado && <span className="block max-w-56 whitespace-normal break-words text-xs text-muted-foreground">{extrato.historico_liquidado}</span>}</span>
                     <span className="text-muted-foreground">Por conciliar</span>
-                    <span className="text-right">€{remainingAmount.toFixed(2)}</span>
+                    <span className="text-right">€{remainingAmount.toFixed(2)}{capAction(extrato)}</span>
                   </div>
 
                   <div className="flex flex-wrap gap-2 pt-1">
@@ -2502,7 +2520,7 @@ export function BancoTab({
                           {extrato.historico_liquidado && <span className="block max-w-56 whitespace-normal break-words text-xs text-muted-foreground">{extrato.historico_liquidado}</span>}
                         </TableCell>
                         <TableCell label="Por Conciliar" className="text-xs md:text-sm whitespace-nowrap">
-                          €{remainingAmount.toFixed(2)}
+                          €{remainingAmount.toFixed(2)}{capAction(extrato)}
                         </TableCell>
                         <TableCell label="Centro Custo" className="text-xs md:text-sm md:max-w-none break-words">
                           {getCentroCustoName(extrato.centro_custo_id)}

@@ -94,6 +94,8 @@ Route::prefix('financeiro')->name('financeiro.')->middleware('module.access:fina
         ->middleware('permission.access:financeiro.dashboard,edit')
         ->whereUuid('bankStatement')
         ->name('bank-statements.generate-suggestions');
+    Route::post('bank-statements/{bankStatement}/cap-sale', [FinanceiroController::class, 'settleCap'])
+        ->middleware('permission.access:financeiro.dashboard,edit')->whereUuid('bankStatement')->name('bank-statements.cap-sale');
     Route::post('bank/season-history/apply', [\App\Http\Controllers\Financeiro\SeasonHistoryController::class, 'apply'])
         ->middleware(['permission.access:financeiro.dashboard,edit', 'permission.access:financeiro.importacao_recibos,edit', 'throttle:6,1'])
         ->name('bank.season-history.apply');
