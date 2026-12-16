@@ -1020,7 +1020,7 @@ export function BancoTab({
       return <Badge className="text-[10px] md:text-xs whitespace-nowrap bg-amber-100 text-amber-800">Parcial</Badge>;
     }
 
-    if ((suggestionCounts[extrato.id] || 0) > 0) {
+    if (bankReceipts[extrato.id]?.length || (suggestionCounts[extrato.id] || 0) > 0) {
       return <Badge className="text-[10px] md:text-xs whitespace-nowrap bg-blue-100 text-blue-800">Sugestoes encontradas</Badge>;
     }
 
@@ -2325,7 +2325,7 @@ export function BancoTab({
                       <div className="text-sm font-semibold">
                         {format(new Date(extrato.data_movimento), 'dd/MM/yyyy')}
                       </div>
-                      <div className="mt-1 break-words text-xs text-muted-foreground">{extrato.descricao}{receiptStatus(extrato.id)}</div>
+                      <div className="mt-1 break-words text-xs text-muted-foreground">{extrato.descricao}</div>
                       {movementDocumentalState ? (
                         <div className="mt-2 flex flex-wrap gap-1">
                           <MovementDocumentStatusBadge status={movementDocumentalState} className="text-[10px] md:text-xs whitespace-nowrap" />
@@ -2483,7 +2483,7 @@ export function BancoTab({
                         <TableCell label="Data" className="text-xs md:text-sm whitespace-nowrap">
                           {format(new Date(extrato.data_movimento), 'dd/MM/yyyy')}
                         </TableCell>
-                        <TableCell label="Descricao" className="text-xs md:text-sm md:max-w-xs break-words">{extrato.descricao}{receiptStatus(extrato.id)}</TableCell>
+                        <TableCell label="Descricao" className="text-xs md:text-sm md:max-w-xs break-words">{extrato.descricao}</TableCell>
                         <TableCell label="Valor" className={`text-xs md:text-sm font-semibold whitespace-nowrap ${toNumber(extrato.valor) >= 0 ? 'text-green-600' : 'text-red-600'}`}>
                           {toNumber(extrato.valor) >= 0 ? '+' : ''}€{toNumber(extrato.valor).toFixed(2)}
                         </TableCell>
@@ -3032,6 +3032,12 @@ export function BancoTab({
                 </div>
               </Card>
 
+              {!!bankReceipts[selectedSuggestionExtrato.id]?.length && (
+                <section className="rounded-lg border p-4">
+                  <h4 className="font-semibold">Documentos e alertas</h4>
+                  {receiptStatus(selectedSuggestionExtrato.id)}
+                </section>
+              )}
               <div className="flex justify-end">
                 <Button variant="outline" onClick={() => void handleGenerateSuggestions(selectedSuggestionExtrato, true)} disabled={suggestionActionId === selectedSuggestionExtrato.id}>
                   Gerar novamente
@@ -3043,7 +3049,7 @@ export function BancoTab({
               ) : reconciliationSuggestions.length === 0 ? (
                 <div className="space-y-4 rounded-lg border border-dashed p-5 text-center">
                   <div className="text-sm text-muted-foreground">
-                    Sem correspondencias para esta linha bancaria.
+                    Sem propostas automáticas de liquidação.
                   </div>
                   {toNumber(selectedSuggestionExtrato.valor) < 0 ? (
                     <Button onClick={() => openExpenseCreationDialog(selectedSuggestionExtrato)}>
