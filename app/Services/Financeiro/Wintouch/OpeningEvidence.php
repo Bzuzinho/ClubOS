@@ -25,6 +25,60 @@ final class OpeningEvidence
         return hash('sha256', $s->data_movimento->toDateString().'|'.strtoupper(trim(preg_replace('/\s+/', ' ', (string) $s->descricao))));
     }
 
+    // Folha 2526. Cada documento aponta para um titular. Não repartir referências conjuntas.
+    private const ATHLETES = [
+        1677 => '84067c923ed6ee7e530f364a192dba6335dd5137c9090e2bb2f02d99631e86b5',
+        1678 => '26abdc0630fc61ab4aea5deef764a551a85408dd510375461c0264c19abe88d4',
+        1680 => '3240153713d353a0db4c0d2a937945b051f270320db86ed9cc6dea65dab6f924',
+        1685 => '0f6412580fd546ce8eab2ef09585256e4ccb49fb1d826f619c795fd2e884d30c',
+        1687 => 'ae27b70f4bae4c432df555b859807562b437962f69e862fd63b8079c987c18e2',
+        1688 => '4cf765b6e5c4b55deeea9b574e5a07c0bcb16d9fddbebeae9267750f4c3d3fb0',
+        1691 => 'fb0b6b29cbfea1137a970c84c908c226c96db198133dd8372b0fee597bcc8514',
+    ];
+
+    public static function settled(\Illuminate\Support\Collection $statements): array
+    {
+        $matches = $statements->filter(fn ($row) => isset(self::ROWS[self::key($row)]));
+        if ($matches->isEmpty()) {
+            return [];
+        }
+        $entries = \App\Models\FinancialEntry::where('origem_tipo', 'opening_2526')
+            ->whereIn('origem_id', $matches->pluck('id'))->where('estado', 'pago')
+            ->with(['paymentAllocations' => fn ($q) => $q->where('status','confirmed'),
+                'paymentAllocations.payment:id,bank_statement_id,status'])
+            ->get()->groupBy('origem_id');
+        if ($entries->isEmpty()) {
+            return [];
+        }
+        $resolver = app(\App\Services\Members\MemberIdentityDisplayResolver::class);
+        $names = \App\Models\User::with('dadosPessoais')->get()->map(fn ($user) => $resolver->displayName($user))
+            ->groupBy(function ($name) {
+                $words = preg_split('/\s+/', strtolower(trim(\Illuminate\Support\Str::ascii($name))));
+                return hash('sha256', $words[0].' '.end($words));
+            });
+        $result = [];
+        foreach ($matches as $row) {
+            [, $expected, $refs, $part] = self::ROWS[self::key($row)];
+            $group = $entries->get($row->id);
+            if (!$group || $group->count() !== 1 || !$part || (int) round($row->valor * 100) !== $expected) {
+                continue;
+            }
+            $applied = $group->first()->paymentAllocations
+                ->filter(fn ($link) => $link->payment?->status === 'confirmed'
+                    && $link->payment->bank_statement_id === $row->id)->sum('amount');
+            if ((int) round($applied * 100) !== $part) {
+                continue;
+            }
+            $details = [];
+            foreach (explode('+', $refs) as $ref) {
+                $people = $names->get(self::ATHLETES[$ref] ?? '', collect());
+                $details[] = 'Wintouch '.$ref.($people->count() === 1 ? ' · '.$people->first() : ' · titular a confirmar');
+            }
+            $result[$row->id] = '2025/26 · '.number_format($part / 100, 2, ',', ' ').' € · '.implode(' / ', $details);
+        }
+        return $result;
+    }
+
     public static function hints(iterable $bank, array $counts): array
     {
         $groups = [];

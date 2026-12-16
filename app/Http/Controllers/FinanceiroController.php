@@ -1233,7 +1233,7 @@ class FinanceiroController extends Controller
                 }
 
                 return $entry->origem_tipo === null
-                    || !in_array($entry->origem_tipo, ['payment_allocation', 'account_credit'], true);
+                    || !in_array($entry->origem_tipo, ['payment_allocation', 'account_credit', 'opening_2526'], true);
             })
             ->values();
 
@@ -2066,8 +2066,10 @@ class FinanceiroController extends Controller
             ->get(['id', 'estado_documental'])
             ->keyBy(fn (Movement $movement) => (string) $movement->id);
 
-        return $statements->map(function (BankStatement $extrato) use ($movementIdsByStatement, $movementMap) {
-            return $this->serializeBankStatementForResponse($extrato, $movementIdsByStatement, $movementMap);
+        $history = \App\Services\Financeiro\Wintouch\OpeningEvidence::settled($statements);
+        return $statements->map(function (BankStatement $extrato) use ($movementIdsByStatement, $movementMap, $history) {
+            return $this->serializeBankStatementForResponse($extrato, $movementIdsByStatement, $movementMap)
+                + ['historico_liquidado' => $history[$extrato->id] ?? null];
         });
     }
 

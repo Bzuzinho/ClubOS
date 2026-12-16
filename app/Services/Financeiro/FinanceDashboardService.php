@@ -160,7 +160,7 @@ class FinanceDashboardService
 
                 return [
                     'tipo' => $first['type'],
-                    'label' => $first['origem_tipo'] ?: 'Sem categoria',
+                    'label' => $first['origem_tipo'] === 'opening_2526' ? 'Pagamentos de 2025/26' : ($first['origem_tipo'] ?: 'Sem categoria'),
                     'total' => round((float) $group->sum('amount'), 2),
                 ];
             })
