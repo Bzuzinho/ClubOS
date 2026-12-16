@@ -45,10 +45,10 @@ it('obtém o detalhe automaticamente, separa as exceções e aguarda autorizaç�
     { from: '2026-09-01', to: '2027-07-31', run: 'sync', fingerprint: 'hash' }));
 });
 
-it('atualiza o índice após o extrato, espera pelas sugestões e identifica diferenças na linha bancária', async () => {
+it('atualiza o índice após o extrato, espera pelas sugestões e usa a parcela do Excel sem calcular diferenças pelo nome', async () => {
   vi.stubGlobal('route', (name: string) => '/' + name);
   const read = vi.fn(async () => ({ ok: true, json: async () => ({
-    refresh: [], rows: [{ ...row, cents: 6000, reason: 'Conferir valor' }],
+    refresh: [], opening: {bank:['Parcela registada 50,00 €']}, rows: [{ ...row, cents: 6000, reason: 'Conferir valor' }],
     fiscal: {bank: [{kind:'Movimento', cents: 2000, status:'pending'}]},
   }) }));
   vi.stubGlobal('fetch', read);
@@ -64,7 +64,7 @@ it('atualiza o índice após o extrato, espera pelas sugestões e identifica dif
   expect(axios.post).toHaveBeenCalledTimes(5);
   resolve();
   await screen.findByText(/Ver detalhes e exceções/);
-  expect(labels).toHaveBeenLastCalledWith({bank: [expect.stringContaining('Diferença de 30,00'), expect.stringContaining('conferir recibos')]});
+  expect(labels).toHaveBeenLastCalledWith({bank: ['Parcela registada 50,00 €', expect.stringContaining('conferir recibos')]});
   expect(axios.post).toHaveBeenCalledTimes(5);
 });
 

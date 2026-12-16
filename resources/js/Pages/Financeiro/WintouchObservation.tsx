@@ -21,7 +21,7 @@ interface Row {
 const pendingLabels = { bank: 'Entrada sem conciliação exata', check: 'Mensalidade paga · verificar emissão', queued: 'Mensalidade paga · emissão pendente', review: 'Pedido fiscal a rever' };
 type Pending = { id: string; kind: keyof typeof pendingLabels; date: string; title: string; cents: number; suggestions?: { name: string | null }[] };
 type Fiscal = { status: string; number: string | null; cents: number; kind: string };
-type Report = { history?: {token:string|null;carry:{reason:string|null;paid:number;open:number;bankCount:number;bankAmount:number;plan:{months:string[];rate:number}|null;row:number;name:string;description:string;amount:number}[];unread:number[];missing:number;receipts:number} | null; fiscal?: Record<string,Fiscal[]>; pending?: Pending[]; rows: Row[]; refresh: string[]; run: string; fingerprint: string };
+type Report = { opening?: Record<string,string[]>; history?: {token:string|null;carry:{reason:string|null;paid:number;open:number;bankCount:number;bankAmount:number;plan:{months:string[];rate:number}|null;row:number;name:string;description:string;amount:number}[];unread:number[];missing:number;receipts:number} | null; fiscal?: Record<string,Fiscal[]>; pending?: Pending[]; rows: Row[]; refresh: string[]; run: string; fingerprint: string };
 const euros = (cents: number) => (cents / 100).toLocaleString('pt-PT', { style: 'currency', currency: 'EUR' });
 const views = ['A resolver', 'Coincidências exatas', 'Já registados', 'Outros documentos', 'Entradas por distribuir', 'Pagas sem recibo local', 'Histórico conferido'];
 function group(row: Row) {
@@ -109,18 +109,16 @@ export function WintouchObservation({ bankMode, sync, statements, onBankRows, on
         data = await read();
       }
       if (!signal.aborted) {
-        const labels: Record<string,string[]> = {};
+        const labels: Record<string,string[]> = {...data.opening};
         for (const row of data.rows) {
           for (const match of row.matches) {
-            if (row.plan && row.plan.bank !== match.id) continue;
+            if (!row.plan || row.plan.bank !== match.id || data.opening?.[match.id]) continue;
             const state = row.plan?.restore ? 'Criar e liquidar ' + row.plan.restore.month : row.plan ? (row.plan.link ? 'Associar ao pagamento' : 'Pronto a conciliar') : 'Possível correspondência · ' + row.reason;
-            const difference = row.cents != null && match.cents !== row.cents
-              ? ' · Diferença de ' + euros(Math.abs(match.cents - row.cents)) : '';
-            (labels[match.id] ??= []).push(row.type + ' ' + row.number + ' · ' + (row.cents == null ? 'valor desconhecido' : euros(row.cents)) + difference + ' · ' + state);
+            (labels[match.id] ??= []).push(row.type + ' ' + row.number + ' · ' + (row.cents == null ? 'valor desconhecido' : euros(row.cents)) + ' · ' + state);
           }
         }
         for (const [id, requests] of Object.entries(data.fiscal ?? {})) {
-          const possible = !!labels[id]?.length || data.refresh.length > 0;
+          const possible = !!labels[id]?.length || data.rows.some(row => row.matches.some(match => match.id === id)) || data.refresh.length > 0;
           for (const item of requests) {
             const status = item.status === 'issued' ? 'Emitido · ' + (item.number ?? 'sem número')
               : item.status === 'error_data' ? 'Corrigir dados fiscais'

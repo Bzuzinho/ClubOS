@@ -26,6 +26,8 @@ final class ReceiptCrossCheck
             ->when($from, fn ($q) => $q->whereDate('data_movimento', '>=', Carbon::parse($from)->subDays(31))
                 ->whereDate('data_movimento', '<=', Carbon::parse($to)->addDays(31)))
             ->with(['suggestions', 'payments.allocations.invoice', 'payments.allocations.financialEntry'])->get();
+        $openingSeason = ($report['enterprise'] ?? '') === '0653';
+        $opening = $openingSeason ? OpeningEvidence::hints($bank, $report['numberCounts'] ?? []) : [];
         $payers = $bank->mapWithKeys(fn ($s) => [$s->id => $parser->normalizeAlias(
             $parser->extractAliasAfterDe((string) $s->descricao) ?? $s->descricao
         )]);
@@ -40,6 +42,9 @@ final class ReceiptCrossCheck
             $isReceipt = in_array(strtoupper((string) $d['type']), ['FATREC', 'FR'], true);
             $past = $isReceipt && !$d['category'] ? ($historyData['receipts'][$d['number']] ?? null) : null;
             $historic = $past ? SeasonHistory::check($past, $d, ($report['numberCounts'][$d['number']] ?? 0) === 1) : null;
+            $previous = $openingSeason && $isReceipt && !$d['category']
+                && str_starts_with((string) $d['date'], '2026-09-')
+                && (int) $d['number'] >= 1641 && (int) $d['number'] <= 1685;
             $fresh = $d['detailAt'] && $d['detailAt'] >= now()->subMinutes(30)->timestamp;
             $registered = $paid->has($id);
             if ($isReceipt && !$fresh && !$registered && !$d['category']) {
@@ -67,9 +72,12 @@ final class ReceiptCrossCheck
                     $targets[] = $options->first();
                 }
             }
-            if (!$historic && $d['date'] && !$registered && $isReceipt && !$d['category']) {
+            if (!$previous && !$historic && $d['date'] && !$registered && $isReceipt && !$d['category']) {
                 $date = Carbon::parse($d['date'])->startOfDay();
                 foreach ($bank as $s) {
+                    if (isset($opening[$s->id])) {
+                        continue;
+                    }
                     $days = abs($s->data_movimento->diffInDays($date, false));
                     if ($days > 31) {
                         continue;
@@ -150,6 +158,7 @@ final class ReceiptCrossCheck
                 $registered => $paid[$id] === 'issued' ? 'Registado no ClubOS' : 'Verificar estado fiscal anterior',
                 (bool) $d['category'] => 'Evento · '.$d['category'],
                 $historic !== null => $historic['reason'] ?? 'Histórico conferido no Excel',
+                $previous => 'Época 2025/26 · consultar a repartição do Excel nas sugestões bancárias',
                 !$isReceipt => 'Outro documento comercial',
                 !$d['date'] || !$d['number'] => 'Verificar data ou número',
                 !$fresh => 'Falta obter o detalhe individual',
@@ -208,7 +217,7 @@ final class ReceiptCrossCheck
             'missing' => count($historyData['missing']), 'receipts' => count($historyData['receipts']),
         ] : null;
 
-        return ['history' => $historySummary, 'fiscal' => $fiscal, 'fingerprint' => $fingerprint, 'rows' => array_values($rows), 'run' => $report['documentRun'], 'refresh' => $refresh];
+        return ['opening' => $opening, 'history' => $historySummary, 'fiscal' => $fiscal, 'fingerprint' => $fingerprint, 'rows' => array_values($rows), 'run' => $report['documentRun'], 'refresh' => $refresh];
     }
 
     private function historicalFee(array $restore, int $cents, string $document): Invoice
