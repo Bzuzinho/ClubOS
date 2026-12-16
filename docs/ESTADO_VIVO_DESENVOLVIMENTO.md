@@ -1342,3 +1342,7 @@ Inscrições em Movimentos e na ficha exigem pagamento e alocação bancária co
 ### 16/12/2026 — Recebimentos históricos no Banco
 
 As parcelas opening_2526 são suporte da conciliação e ficam fora da lista operacional de Movimentos. OpeningEvidence::settled apresenta o valor e referências no Banco apenas com alocação confirmada. A tesouraria conserva cada entrada pela data de recebimento. Sem alteração de saldos ou documentos fiscais.
+
+### Toucas de setembro de 2026
+
+A operação no Banco limita-se aos quatro saldos confirmados de 5 €. CapSale usa a mensalidade conciliada para identificar o atleta, cria um movimento de material com artigo 007, regista saída pelo StockLedgerService e liquida no FinancialSettlementService. A autorização de saldo negativo fica limitada a estas saídas. Sem emissão externa.

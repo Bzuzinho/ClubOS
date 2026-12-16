@@ -2069,7 +2069,7 @@ class FinanceiroController extends Controller
         $history = \App\Services\Financeiro\Wintouch\OpeningEvidence::settled($statements);
         return $statements->map(function (BankStatement $extrato) use ($movementIdsByStatement, $movementMap, $history) {
             return $this->serializeBankStatementForResponse($extrato, $movementIdsByStatement, $movementMap)
-                + ['historico_liquidado' => $history[$extrato->id] ?? null];
+                + ['cap_sale' => app(\App\Services\Financeiro\CapSale::class)->eligible($extrato), 'historico_liquidado' => $history[$extrato->id] ?? null];
         });
     }
 
@@ -3243,6 +3243,18 @@ class FinanceiroController extends Controller
             'movimentos' => $result['movements'],
             'lancamentos_removidos' => $result['removed_entry_ids'],
         ]);
+    }
+
+    public function settleCap(Request $request, BankStatement $bankStatement): JsonResponse
+    {
+        $summary = DB::transaction(function () use ($request, $bankStatement) {
+            $s = BankStatement::lockForUpdate()->findOrFail($bankStatement->id);
+            $sale = app(\App\Services\Financeiro\CapSale::class);
+            abort_unless($sale->eligible($s), 409, 'Saldo ou transferência alterados.');
+            return $sale->apply($s, (string) $request->user()->id);
+        });
+        $this->invalidateFinanceiroCaches();
+        return response()->json($summary);
     }
 
     private function invalidateFinanceiroCaches(): void
