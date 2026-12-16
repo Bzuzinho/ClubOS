@@ -23,13 +23,18 @@ final class OpeningEvidence
     public static function hints(iterable $bank, array $counts): array
     {
         $groups = [];
+        $labels = [];
         foreach ($bank as $s) {
+            // Saldo anterior ao primeiro débito do extrato (linha 243), em cêntimos.
+            if ($s->data_movimento->toDateString() === '2026-09-01' && trim((string) $s->descricao) === 'Lançamento de acerto'
+                && (int) round($s->valor * 100) !== 1160347) {
+                $labels[$s->id][] = 'Saldo inicial divergente · O extrato implica 11 603,47 € antes do primeiro débito. Não distribuir como receita.';
+            }
             $key = hash('sha256', $s->data_movimento->toDateString().'|'.strtoupper(trim(preg_replace('/\s+/', ' ', (string) $s->descricao))));
             if (isset(self::ROWS[$key])) {
                 $groups[$key][] = $s;
             }
         }
-        $labels = [];
         foreach ($groups as $key => $entries) {
             [$line, $expected, $refs, $part] = self::ROWS[$key];
             $money = static fn ($value) => number_format($value / 100, 2, ',', ' ').' €';
@@ -39,7 +44,7 @@ final class OpeningEvidence
                 if (count($entries) > 1) {
                     $labels[$s->id][] = $prefix.'Movimentos repetidos. Verificar a origem.';
                 } elseif ($actual !== $expected) {
-                    $labels[$s->id][] = $prefix.'Excel '.$money($expected).' · ClubOS '.$money($actual).' · Conferir o extrato original antes de distribuir.';
+                    $labels[$s->id][] = $prefix.'Extrato original '.$money($expected).' · ClubOS '.$money($actual).' · Corrigir o valor antes de conciliar.';
                 } elseif ($refs !== '') {
                     $missing = array_filter(explode('+', $refs), fn ($n) => ($counts[$n] ?? 0) !== 1);
                     $labels[$s->id][] = $prefix.'2025/26 · Doc. '.$refs.' · Parcela registada '.$money($part)
