@@ -29,7 +29,7 @@ class FiscalEmissionQueueService
     {
         $financialEntry = $financialEntry->fresh(['usuario']);
 
-        if ($financialEntry->tipo !== 'receita' || $financialEntry->estado !== 'pago') {
+        if ($financialEntry->origem_tipo === 'opening_2526' || $financialEntry->tipo !== 'receita' || $financialEntry->estado !== 'pago') {
             return null;
         }
 

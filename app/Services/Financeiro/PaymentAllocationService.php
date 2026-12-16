@@ -244,6 +244,7 @@ class PaymentAllocationService
 
                 if (
                     $invoice->estado_pagamento === 'pago'
+                    && !(($options['opening_settlement'] ?? null) instanceof \App\Services\Financeiro\Wintouch\OpeningSettlement)
                     && !$invoice->receipt_import_item_id
                     && ($previousStatuses[$invoice->id] ?? null) !== 'pago'
                 ) {

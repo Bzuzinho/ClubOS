@@ -7,8 +7,8 @@ namespace App\Services\Financeiro\Wintouch;
 final class OpeningEvidence
 {
     // Conciliação, transição 25/26. Data e descrição normalizada -> linha, cêntimos, Registado, parcela.
-    // Exclusivamente para consulta. Uma referência composta consome a parcela uma única vez.
-    private const ROWS = [
+    // Uma referência composta consome a parcela uma única vez.
+    public const ROWS = [
         '3fe1fe9ba8f1bbefc99e8a825339e3426654ab8e1193ba4e67681662eb4677ec' => [1065, 6000, '', 0],
         'e8a1252929a1fba6e39ac567b75b420712c385ad4dfd10899217951434ebf277' => [1066, 5000, '', 0],
         '854a050de74521e2ce073b4e039b75715c77af90b27a276f507f2b84ad2e8261' => [1073, 2500, '1685', 2500],
@@ -20,6 +20,11 @@ final class OpeningEvidence
         '0ba7faac1e8547589be5d087e39dd29b707294987eaf1ba3dd66e7bf3e0bdb2b' => [1091, 21000, '1690', 18000],
     ];
 
+    public static function key(object $s): string
+    {
+        return hash('sha256', $s->data_movimento->toDateString().'|'.strtoupper(trim(preg_replace('/\s+/', ' ', (string) $s->descricao))));
+    }
+
     public static function hints(iterable $bank, array $counts): array
     {
         $groups = [];
@@ -30,7 +35,7 @@ final class OpeningEvidence
                 && (int) round($s->valor * 100) !== 1160347) {
                 $labels[$s->id][] = 'Saldo inicial divergente · O extrato implica 11 603,47 € antes do primeiro débito. Não distribuir como receita.';
             }
-            $key = hash('sha256', $s->data_movimento->toDateString().'|'.strtoupper(trim(preg_replace('/\s+/', ' ', (string) $s->descricao))));
+            $key = self::key($s);
             if (isset(self::ROWS[$key])) {
                 $groups[$key][] = $s;
             }
@@ -46,10 +51,8 @@ final class OpeningEvidence
                 } elseif ($actual !== $expected) {
                     $labels[$s->id][] = $prefix.'Extrato original '.$money($expected).' · ClubOS '.$money($actual).' · Corrigir o valor antes de conciliar.';
                 } elseif ($refs !== '') {
-                    $missing = array_filter(explode('+', $refs), fn ($n) => ($counts[$n] ?? 0) !== 1);
-                    $labels[$s->id][] = $prefix.'2025/26 · Doc. '.$refs.' · Parcela registada '.$money($part)
-                        .' · Por identificar '.$money($actual - $part)
-                        .($missing ? ' · Verificar referência na Wintouch' : ' · Referência no índice Wintouch');
+                    $labels[$s->id][] = $prefix.'Liquidação de 2025/26 · '.$money($part)
+                        .' · Disponível no banco '.$money((int) round($s->valor_por_conciliar * 100));
                 }
                 if (count($entries) === 1 && in_array($line, [1065, 1066], true)) {
                     $labels[$s->id][] = $line === 1065

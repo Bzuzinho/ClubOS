@@ -157,6 +157,8 @@ export function BancoTab({
       only: ['extratos', 'movimentosFinanceiros', 'mensalidadesFaturas', 'faturas', 'lancamentos', 'fiscalRequests', 'dashboardData'],
     });
   };
+  const isOpening = (s: ExtratoBancario) => s.data_movimento?.slice(0,10) === '2026-09-01'
+    && s.descricao?.trim() === 'Lançamento de acerto' && toNumber(s.valor) === 11603.47;
   const getStatementStatus = (extrato: ExtratoBancario): 'unreconciled' | 'partial' | 'reconciled' => {
     if (extrato.conciliacao_status === 'partial' || extrato.conciliacao_status === 'reconciled' || extrato.conciliacao_status === 'unreconciled') {
       return extrato.conciliacao_status;
@@ -174,6 +176,7 @@ export function BancoTab({
       : 0;
   };
   const getStatementRemainingAmount = (extrato: ExtratoBancario) => {
+    if (isOpening(extrato)) return 0;
     if (extrato.valor_por_conciliar !== null && extrato.valor_por_conciliar !== undefined) {
       return Math.max(0, toNumber(extrato.valor_por_conciliar, 0));
     }
@@ -499,7 +502,7 @@ export function BancoTab({
         if (conciliadoFilter === 'pendentes') return !isStatementFullyReconciled(extrato);
         if (conciliadoFilter === 'all') return true;
         if (conciliadoFilter === 'conciliado') return status === 'reconciled';
-        if (conciliadoFilter === 'nao-conciliado') return status === 'unreconciled';
+        if (conciliadoFilter === 'nao-conciliado') return !isOpening(extrato) && status === 'unreconciled';
         if (conciliadoFilter === 'parcial') return status === 'partial';
         return true;
       })();
@@ -684,7 +687,7 @@ export function BancoTab({
       const activeSuggestionCount = suggestionCounts[extrato.id]
         ?? Number(extrato.suggestion_count || 0);
 
-      return getStatementStatus(extrato) !== 'reconciled'
+      return !isOpening(extrato) && getStatementStatus(extrato) !== 'reconciled'
         && Math.abs(toNumber(extrato.valor)) > 0.009
         && activeSuggestionCount === 0;
     });
@@ -1010,6 +1013,7 @@ export function BancoTab({
   };
 
   const getReconciliationBadge = (extrato: ExtratoBancario) => {
+    if (isOpening(extrato)) return <Badge variant="outline">Saldo inicial</Badge>;
     const statementStatus = getStatementStatus(extrato);
 
     if (statementStatus === 'reconciled') {
