@@ -477,6 +477,9 @@ class FinanceiroController extends Controller
             'items.centroCusto:id,nome',
             'documents.supplier:id,nome',
             'documents.validator:id,name,nome_completo',
+            'financialEntries.paymentAllocations' => fn ($q) => $q->where('status','confirmed')
+                ->whereHas('payment', fn ($p) => $p->where('status','confirmed')->whereNotNull('bank_statement_id'))
+                ->select('id','financial_entry_id','amount'),
             'financialEntries.bankStatement:id,data_movimento,descricao,valor,referencia,conciliado,conciliacao_status,valor_conciliado,valor_por_conciliar,lancamento_id',
             'financialEntries.reconciliationMap:id,lancamento_id,extrato_id,regra_usada,created_at',
         ]);
@@ -1264,6 +1267,27 @@ class FinanceiroController extends Controller
             });
     }
 
+    private function bankState(?Movement $movement, ?FinancialEntry $entry, bool $bankReconciled = false): string
+    {
+        if ($movement?->estado_conciliacao === 'divergente') {
+            return 'divergente';
+        }
+
+        $total = abs((float) $entry?->valor);
+        $applied = $entry?->relationLoaded('paymentAllocations')
+            ? round($entry->paymentAllocations->sum('amount'), 2) : 0.0;
+        if ($total > 0 && $applied === round($total, 2) && $entry->estado === 'pago') {
+            return 'conciliado';
+        }
+
+        // Uma marca antiga de inscrição pode sobreviver à reversão do pagamento.
+        if ($movement?->tipo === 'inscricao') {
+            return $movement->estado_conciliacao === 'sugerido' ? 'sugerido' : 'nao_conciliado';
+        }
+
+        return $movement?->estado_conciliacao ?? ($bankReconciled ? 'conciliado' : 'nao_conciliado');
+    }
+
     private function mapCanonicalFinancialMovement(FinancialEntry $entry, ?Movement $movement = null): array
     {
         $classificacao = $entry->tipo === 'despesa' ? 'despesa' : 'receita';
@@ -1316,10 +1340,7 @@ class FinanceiroController extends Controller
             'valor_em_aberto' => $openAmount,
             'estado_pagamento' => $paymentState,
             'estado_pagamento_exibicao' => $displayPaymentState,
-            'estado_conciliacao' => $movement?->estado_conciliacao === 'divergente' ? 'divergente'
-                : ($entry->relationLoaded('paymentAllocations') && $totalAmount > 0
-                    && round($entry->paymentAllocations->sum('amount'), 2) === round($totalAmount, 2)
-                    ? 'conciliado' : ($movement?->estado_conciliacao ?? ($bankStatementReconciled ? 'conciliado' : 'nao_conciliado'))),
+            'estado_conciliacao' => $this->bankState($movement, $entry, $bankStatementReconciled),
             'estado_documental' => $movement?->estado_documental,
             'numero_recibo' => $movement?->numero_recibo ?? $entry->documento_ref,
             'referencia_pagamento' => $movement?->referencia_pagamento ?? $entry->documento_ref,
@@ -1360,7 +1381,7 @@ class FinanceiroController extends Controller
             'id' => (string) $movement->id,
             'movimento_id' => (string) $movement->id,
             'financial_entry_id' => null,
-            'estado_conciliacao' => $movement->estado_conciliacao,
+            'estado_conciliacao' => $this->bankState($movement, null),
             'estado_documental' => $movement->estado_documental,
             'source_kind' => 'movement',
             'read_only' => false,
@@ -1507,7 +1528,7 @@ class FinanceiroController extends Controller
             'data_vencimento' => optional($movement->data_vencimento)?->toDateString(),
             'estado_pagamento' => $movement->estado_pagamento,
             'estado_documental' => $movement->estado_documental,
-            'estado_conciliacao' => $movement->estado_conciliacao,
+            'estado_conciliacao' => $this->bankState($movement, $mainEntry),
             'origem_tipo' => $movement->origem_tipo,
             'origem_id' => $movement->origem_id,
             'metodo_pagamento' => $movement->metodo_pagamento,
