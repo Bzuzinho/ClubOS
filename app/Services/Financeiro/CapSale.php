@@ -66,7 +66,7 @@ final class CapSale
             ['movement_id' => $movement->id, 'amount' => 5],
         ], ['created_by' => $actor, 'allocated_at' => $date, 'map_rule' => 'cap_sale']);
         abort_unless($s->fresh()->conciliado && $movement->fresh()->estado_pagamento === 'pago'
-            && $article->refresh()->stock === $before - 1, 409, 'Operação incompleta. Alterações revertidas.');
+            && ($before - 1) === $article->refresh()->stock, 409, 'Operação incompleta. Alterações revertidas.');
         return ['name' => $name, 'stock' => $article->stock];
     }
 }
