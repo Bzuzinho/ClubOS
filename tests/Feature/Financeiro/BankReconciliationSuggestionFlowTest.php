@@ -1406,6 +1406,25 @@ class BankReconciliationSuggestionFlowTest extends TestCase
             ->assertJsonCount(0, 'suggestions');
     }
 
+    public function test_edit_after_unreconciliation_retires_only_the_empty_payment(): void
+    {
+        $admin = User::factory()->admin()->create();
+        $center = CostCenter::firstOrCreate(['codigo' => 'CC-EDIT'], ['nome' => 'Banco', 'tipo' => 'departamento', 'ativo' => true]);
+        $row = $this->createBankStatement(25, 'Teste');
+        $payment = $this->createConfirmedPaymentHistory($admin, 25);
+        $payment->forceFill(['source' => Payment::SOURCE_RECONCILIATION, 'bank_statement_id' => $row->id])->save();
+        $edit = fn () => $this->actingAs($admin)->putJson(route('financeiro.extratos.update', $row), [
+            'valor' => 20, 'data_movimento' => '2026-05-05', 'descricao' => 'Teste', 'centro_custo_id' => $center->id,
+        ]);
+        $edit()->assertUnprocessable();
+        $payment->allocations()->update(['status' => PaymentAllocation::STATUS_CANCELLED]);
+        $payment->allocations()->delete();
+        $payment->forceFill(['allocated_amount' => 0, 'unallocated_amount' => 25])->save();
+        $edit()->assertOk();
+        $this->assertSame(Payment::STATUS_CANCELLED, $payment->fresh()->status);
+        $this->assertEquals(20, $row->fresh()->valor_por_conciliar);
+    }
+
     public function test_reconciled_bank_statement_blocks_value_change_and_deletion(): void
     {
         $admin = User::factory()->admin()->create();

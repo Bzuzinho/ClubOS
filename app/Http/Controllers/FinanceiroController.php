@@ -2908,21 +2908,6 @@ class FinanceiroController extends Controller
             'centro_custo_id' => ['required', 'exists:cost_centers,id'],
         ]);
 
-        $hasReconciliation = (bool) $extrato->conciliado
-            || in_array($extrato->conciliacao_status, ['partial', 'reconciled'], true)
-            || (float) ($extrato->valor_conciliado ?? 0) > 0.009
-            || $extrato->payments()->confirmed()->exists()
-            || $extrato->reconciliationMaps()->where('status', 'confirmado')->exists();
-
-        if ($hasReconciliation && (
-            round((float) $data['valor'], 2) !== round((float) $extrato->valor, 2)
-            || Carbon::parse($data['data_movimento'])->toDateString() !== optional($extrato->data_movimento)->toDateString()
-        )) {
-            throw ValidationException::withMessages([
-                'extrato' => 'Desconcilie o movimento antes de alterar a data ou o valor bancario.',
-            ]);
-        }
-
         $duplicateAttributes = $this->buildBankStatementAttributes([
             'conta' => $extrato->conta,
             'data_movimento' => $data['data_movimento'],
@@ -2940,6 +2925,38 @@ class FinanceiroController extends Controller
         }
 
         $extrato = DB::transaction(function () use ($extrato, $data): BankStatement {
+            $extrato = BankStatement::query()->lockForUpdate()->findOrFail($extrato->id);
+            $changed = round((float) $data['valor'], 2) !== round((float) $extrato->valor, 2);
+            if ($changed || Carbon::parse($data['data_movimento'])->toDateString() !== $extrato->data_movimento->toDateString()) {
+                $blocked = static function (): void {
+                    throw ValidationException::withMessages([
+                        'extrato' => 'Desconcilie o movimento antes de alterar a data ou o valor bancario.',
+                    ]);
+                };
+                if ($extrato->conciliado || in_array($extrato->conciliacao_status, ['partial', 'reconciled'], true)
+                    || abs((float) $extrato->valor_conciliado) > 0.009
+                    || $extrato->reconciliationMaps()->where('status', 'confirmado')->exists()
+                    || $extrato->bankTransactionAllocations()->where('status', 'confirmed')->exists()) {
+                    $blocked();
+                }
+                // A desconciliação antiga mantinha o pagamento vazio confirmado para reutilização.
+                foreach ($extrato->payments()->confirmed()->lockForUpdate()->get() as $payment) {
+                    if (!in_array($payment->source, [Payment::SOURCE_BANK_STATEMENT, Payment::SOURCE_RECONCILIATION], true)
+                        || (float) $payment->allocated_amount !== 0.0
+                        || (float) $payment->unallocated_amount !== (float) $payment->amount
+                        || $payment->allocations()->exists() || $payment->reversals()->exists()
+                        || $payment->credits()->where('status', '!=', \App\Models\AccountCredit::STATUS_CANCELLED)->exists()
+                        || !$payment->allocations()->onlyTrashed()->where('status', PaymentAllocation::STATUS_CANCELLED)->exists()) {
+                        $blocked();
+                    }
+                    $payment->forceFill([
+                        'status' => Payment::STATUS_CANCELLED, 'cancelled_by' => auth()->id(), 'cancelled_at' => now(),
+                        'notes' => trim($payment->notes."\nCorreção do extrato após desconciliação integral."),
+                    ])->save();
+                }
+                $extrato->valor_por_conciliar = abs((float) $data['valor']);
+                $extrato->suggestions()->where('status', 'suggested')->update(['status' => 'rejected']);
+            }
             $extrato->update([
                 'data_movimento' => $data['data_movimento'],
                 'descricao' => $data['descricao'],
