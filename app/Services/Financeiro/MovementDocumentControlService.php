@@ -117,9 +117,11 @@ class MovementDocumentControlService
             ->orderByRaw('case when movement_type is null then 1 else 0 end')
             ->first();
 
+        $pid = $movement->isMunicipalPid2526();
+
         return [
-            'requires_invoice' => $rule?->requires_invoice ?? true,
-            'requires_receipt' => $rule?->requires_receipt ?? false,
+            'requires_invoice' => !$pid && ($rule?->requires_invoice ?? true),
+            'requires_receipt' => !$pid && ($rule?->requires_receipt ?? false),
             'requires_payment_proof' => $rule?->requires_payment_proof ?? true,
             'requires_bank_match' => $rule?->requires_bank_match ?? true,
         ];

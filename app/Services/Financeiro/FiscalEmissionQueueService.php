@@ -5,6 +5,7 @@ namespace App\Services\Financeiro;
 use App\Models\FiscalDocumentRequest;
 use App\Models\FinancialEntry;
 use App\Models\Invoice;
+use App\Models\Movement;
 use App\Services\Members\MemberFiscalDataResolver;
 
 class FiscalEmissionQueueService
@@ -29,6 +30,11 @@ class FiscalEmissionQueueService
         $financialEntry = $financialEntry->fresh(['usuario']);
 
         if ($financialEntry->tipo !== 'receita' || $financialEntry->estado !== 'pago') {
+            return null;
+        }
+
+        if ($financialEntry->origem_tipo === 'movement' && $financialEntry->origem_id
+            && Movement::find($financialEntry->origem_id)?->isMunicipalPid2526()) {
             return null;
         }
 
