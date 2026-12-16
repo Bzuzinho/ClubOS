@@ -36,6 +36,29 @@ class FinanceDashboardFlowTest extends TestCase
         parent::tearDown();
     }
 
+    public function test_historical_receipts_are_cash_once_but_not_new_operational_movements(): void
+    {
+        $ids = [];
+        foreach ([25, 50, 60, 90, 35, 30] as $amount) {
+            $ids[] = FinancialEntry::create([
+                'data' => '2026-09-11', 'tipo' => 'receita', 'categoria' => 'Histórico',
+                'descricao' => 'Parcela anterior', 'valor' => $amount, 'valor_pago' => $amount,
+                'valor_em_aberto' => 0, 'estado' => 'pago', 'data_pagamento' => '2026-09-11',
+                'origem_tipo' => 'opening_2526', 'origem_id' => (string) \Illuminate\Support\Str::uuid(),
+            ])->id;
+        }
+        $facts = app(\App\Services\Financeiro\FinancialReportingFactService::class)
+            ->paidFacts(Carbon::parse('2026-09-01'), Carbon::parse('2026-09-30'))
+            ->whereIn('source_id', $ids);
+        $this->assertCount(6, $facts);
+        $this->assertSame(290.0, (float) $facts->sum('amount'));
+        Cache::flush();
+        $admin = User::where('email', 'admin@test.com')->firstOrFail();
+        $response = $this->inertiaGetAs($admin, route('financeiro.index', ['fresh' => 1]))->assertOk();
+        $this->assertIsArray($response->json('props.movimentosFinanceiros'));
+        $this->assertCount(0, collect($response->json('props.movimentosFinanceiros'))->whereIn('financial_entry_id', $ids));
+    }
+
     public function test_dashboard_ignores_hidden_and_future_monthly_invoices(): void
     {
         $costCenter = CostCenter::query()->firstOrFail();

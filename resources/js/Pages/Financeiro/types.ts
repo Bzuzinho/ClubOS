@@ -100,6 +100,7 @@ export interface LancamentoFinanceiro {
 }
 
 export interface ExtratoBancario {
+  historico_liquidado?: string | null;
   id: string;
   conta?: string | null;
   data_movimento: string;

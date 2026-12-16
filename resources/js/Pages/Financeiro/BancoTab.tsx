@@ -518,6 +518,7 @@ export function BancoTab({
       const haystack = [
         extrato.descricao,
         extrato.referencia,
+        extrato.historico_liquidado,
         extrato.conta,
         getCentroCustoName(extrato.centro_custo_id),
         getMovementDateKey(extrato.data_movimento),
@@ -1934,6 +1935,7 @@ export function BancoTab({
             value={extratoSearchTerm}
             onChange={(event) => setExtratoSearchTerm(event.target.value)}
             placeholder="Pesquisar descricao, referencia, conta ou centro de custo"
+            title="Também pode pesquisar por atleta, época ou recibo Wintouch"
             className="w-full md:w-[320px]"
           />
           <Select value={conciliadoFilter} onValueChange={setConciliadoFilter}>
@@ -2349,7 +2351,8 @@ export function BancoTab({
                     <span className="text-muted-foreground">Centro Custo</span>
                     <span className="text-right break-words">{getCentroCustoName(extrato.centro_custo_id)}</span>
                     <span className="text-muted-foreground">Conciliado</span>
-                    <span className="text-right">€{reconciledAmount.toFixed(2)}</span>
+                    <span className="text-right">€{reconciledAmount.toFixed(2)}
+                          {extrato.historico_liquidado && <span className="block max-w-56 whitespace-normal break-words text-xs text-muted-foreground">{extrato.historico_liquidado}</span>}</span>
                     <span className="text-muted-foreground">Por conciliar</span>
                     <span className="text-right">€{remainingAmount.toFixed(2)}</span>
                   </div>
@@ -2496,6 +2499,7 @@ export function BancoTab({
                         </TableCell>
                         <TableCell label="Conciliado" className="text-xs md:text-sm whitespace-nowrap">
                           €{reconciledAmount.toFixed(2)}
+                          {extrato.historico_liquidado && <span className="block max-w-56 whitespace-normal break-words text-xs text-muted-foreground">{extrato.historico_liquidado}</span>}
                         </TableCell>
                         <TableCell label="Por Conciliar" className="text-xs md:text-sm whitespace-nowrap">
                           €{remainingAmount.toFixed(2)}
