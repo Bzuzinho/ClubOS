@@ -46,6 +46,17 @@ class Movement extends Model
         'valor_total' => 'decimal:2',
     ];
 
+    /** Club decision for this grant only. Do not exempt other municipal receipts. */
+    public function isMunicipalPid2526(): bool
+    {
+        $payer = strtolower(trim(\Illuminate\Support\Str::ascii((string) $this->nome_manual)));
+
+        return $this->classificacao === 'receita'
+            && !$this->user_id && !$this->supplier_id
+            && in_array($payer, ['camara alcobaca', 'camara municipal de alcobaca', 'municipio de alcobaca', 'municipio alcobaca'], true)
+            && preg_match('/^\[ORIGEM_REF\]\h+PID\h+25\/26\h*\r?$/mi', (string) $this->observacoes) === 1;
+    }
+
     public function user(): BelongsTo
     {
         return $this->belongsTo(User::class, 'user_id');

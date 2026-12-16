@@ -105,6 +105,26 @@ class FiscalEmissionQueueServiceCanonicalDataTest extends TestCase
         $this->assertStringContainsString('NIF do cliente em falta.', $request->last_error);
     }
 
+    public function test_only_the_designated_municipal_grant_skips_fiscal_emission(): void
+    {
+        $entry = $this->createPaidRevenueEntry(User::factory()->create());
+        $movement = \App\Models\Movement::create([
+            'classificacao' => 'receita', 'tipo' => 'patrocinio', 'nome_manual' => 'Câmara Alcobaça',
+            'observacoes' => '[ORIGEM_REF] PID 25/26', 'valor_total' => 45,
+            'estado_pagamento' => 'pago', 'data_emissao' => '2026-10-08', 'data_vencimento' => '2026-10-08',
+        ]);
+        $entry->update(['origem_tipo' => 'movement', 'origem_id' => $movement->id, 'user_id' => null]);
+        $queue = app(FiscalEmissionQueueService::class);
+        $this->assertNull($queue->queueFinancialEntry($entry));
+        $this->assertFalse(FiscalDocumentRequest::where('financial_entry_id', $entry->id)->exists());
+        $missing = app(\App\Services\Financeiro\MovementDocumentControlService::class)->missingDocuments($movement);
+        $this->assertNotContains('invoice', $missing);
+        $this->assertNotContains('receipt', $missing);
+        $this->assertFalse((clone $movement)->fill(['nome_manual' => 'Outra entidade'])->isMunicipalPid2526());
+        $movement->update(['observacoes' => '[ORIGEM_REF] PID 26/27']);
+        $this->assertNotNull($queue->queueFinancialEntry($entry));
+    }
+
     private function createPaidRevenueEntry(User $user): FinancialEntry
     {
         return FinancialEntry::query()->create([
