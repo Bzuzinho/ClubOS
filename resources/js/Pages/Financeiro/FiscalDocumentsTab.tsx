@@ -193,11 +193,11 @@ async function parseJsonResponse(response: Response) {
 
 function getRequestOriginLabel(request: FiscalDocumentRequest) {
   if (request.invoice_id) {
-    return 'Mensalidade / invoice';
+    return request.description || 'Mensalidade';
   }
 
   if (request.financial_entry_id) {
-    return 'Movimento de receita / financial_entry';
+    return request.description || 'Movimento de receita';
   }
 
   return 'Origem fiscal';
@@ -223,7 +223,10 @@ function normalizeStatusFilter(status: string): FiscalDocumentRequestStatus | 'a
 export function FiscalDocumentsTab({ fiscalRequests: allRequests }: FiscalDocumentsTabProps) {
   const period = useFinancePeriod();
   const fiscalRequests = useMemo(()=>allRequests.filter(r=>{
-    const value = r.issued_at || r.created_at;
+    if (!['pending','in_progress','error_data','api_error'].includes(r.status)
+        || r.issued_at || r.external_document_number?.trim() || r.external_document_id
+        || r.invoice?.numero_recibo?.trim()) return false;
+    const value = r.paid_at || r.created_at;
     return matchesPeriod(period, value && value.includes('T') ? lisbonToday(new Date(value)) : value);
   }),[allRequests,period]);
   const [filters, setFilters] = useState<Filters>(DEFAULT_FILTERS);
@@ -410,10 +413,7 @@ export function FiscalDocumentsTab({ fiscalRequests: allRequests }: FiscalDocume
       {
         pending: 0,
         in_progress: 0,
-        issued: 0,
         error_data: 0,
-        cancelled: 0,
-        not_applicable: 0,
         api_error: 0,
       } as Record<FiscalDocumentRequestStatus, number>
     );
@@ -468,7 +468,7 @@ export function FiscalDocumentsTab({ fiscalRequests: allRequests }: FiscalDocume
         {!hasExternalDocument ? (
           <Button type="button" size="sm" variant="outline" onClick={() => openIssuedModal(request)}>
             <CheckCircle size={16} className="mr-1.5" />
-            Tratar manualmente
+            Registar recibo Wintouch
           </Button>
         ) : null}
 
@@ -506,11 +506,11 @@ export function FiscalDocumentsTab({ fiscalRequests: allRequests }: FiscalDocume
           <div>
             <h2 className="text-sm font-semibold text-foreground">Emissão fiscal</h2>
             <p className="mt-1 text-xs text-muted-foreground">
-              Cada linha corresponde a um pedido. Um único recibo pode abranger várias linhas. Consulte o Banco antes de emitir para evitar duplicados. A emissão na Wintouch continua manual.
+              Só pagamentos com recibo por registar. Um recibo pode abranger várias linhas. Após a emissão na Wintouch, registe o número em cada linha abrangida.
             </p>
           </div>
 
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 xl:grid-cols-7">
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 xl:grid-cols-4">
             {Object.entries(summary).map(([status, total]) => (
               <div key={status} className="rounded-lg border bg-muted/30 px-3 py-2">
                 <div className="text-[11px] text-muted-foreground">{STATUS_LABELS[status as FiscalDocumentRequestStatus]}</div>
@@ -532,7 +532,7 @@ export function FiscalDocumentsTab({ fiscalRequests: allRequests }: FiscalDocume
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="all">Todos</SelectItem>
-                  {Object.entries(STATUS_LABELS).map(([value, label]) => (
+                  {Object.entries(STATUS_LABELS).filter(([key]) => key in summary).map(([value, label]) => (
                     <SelectItem key={value} value={value}>{label}</SelectItem>
                   ))}
                 </SelectContent>
@@ -752,13 +752,13 @@ export function FiscalDocumentsTab({ fiscalRequests: allRequests }: FiscalDocume
       <Dialog open={issuedOpen} onOpenChange={setIssuedOpen}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Tratar manualmente</DialogTitle>
+            <DialogTitle>Registar recibo Wintouch</DialogTitle>
             <DialogDescription>Registe o numero do documento fiscal externo e conclua este pedido.</DialogDescription>
           </DialogHeader>
 
           <div className="grid gap-3 py-2">
             <div className="space-y-1.5">
-              <Label htmlFor="issued-number">Numero documento fiscal externo</Label>
+              <Label htmlFor="issued-number">Número do recibo Wintouch</Label>
               <Input
                 id="issued-number"
                 value={issuedForm.external_document_number}

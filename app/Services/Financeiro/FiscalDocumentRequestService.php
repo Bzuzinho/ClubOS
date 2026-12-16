@@ -47,7 +47,7 @@ class FiscalDocumentRequestService
     {
         $invoice = $invoice->loadMissing(['user', 'items']);
 
-        if ($invoice->estado_pagamento === 'pago' && $invoice->receipt_import_item_id) {
+        if ($invoice->estado_pagamento === 'pago' && ($invoice->receipt_import_item_id || filled($invoice->numero_recibo) || $invoice->recibo_emitido_em)) {
             return null;
         }
 
@@ -257,6 +257,11 @@ class FiscalDocumentRequestService
 
         if ($existingRequest) {
             return $existingRequest;
+        }
+
+        if ($documentType !== FiscalDocumentRequest::DOCUMENT_TYPE_CREDIT_NOTE
+            && (filled($resolvedInvoice->numero_recibo) || $resolvedInvoice->recibo_emitido_em)) {
+            throw ValidationException::withMessages(['invoice_id' => 'Já existe um recibo nesta mensalidade.']);
         }
 
         $reusableRequest = FiscalDocumentRequest::query()

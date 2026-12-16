@@ -245,7 +245,7 @@ class PaymentAllocationService
                 if (
                     $invoice->estado_pagamento === 'pago'
                     && !(($options['opening_settlement'] ?? null) instanceof \App\Services\Financeiro\Wintouch\OpeningSettlement)
-                    && !$invoice->receipt_import_item_id
+                    && !$invoice->receipt_import_item_id && blank($invoice->numero_recibo) && !$invoice->recibo_emitido_em
                     && ($previousStatuses[$invoice->id] ?? null) !== 'pago'
                 ) {
                     $this->fiscalDocumentRequestService->createFromInvoice($invoice, [
