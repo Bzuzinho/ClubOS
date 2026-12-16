@@ -26,7 +26,7 @@ final class ReceiptCrossCheck
             ->when($from, fn ($q) => $q->whereDate('data_movimento', '>=', Carbon::parse($from)->subDays(31))
                 ->whereDate('data_movimento', '<=', Carbon::parse($to)->addDays(31)))
             ->with(['suggestions', 'payments.allocations.invoice', 'payments.allocations.financialEntry'])->get();
-        $openingSeason = ($report['enterprise'] ?? '') === '0653';
+        $openingSeason = ($report['enterpriseCode'] ?? '') === '0653';
         $opening = $openingSeason ? OpeningEvidence::hints($bank, $report['numberCounts'] ?? []) : [];
         $payers = $bank->mapWithKeys(fn ($s) => [$s->id => $parser->normalizeAlias(
             $parser->extractAliasAfterDe((string) $s->descricao) ?? $s->descricao
