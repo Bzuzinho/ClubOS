@@ -51,6 +51,11 @@ final class OpeningEvidence
                         .' · Por identificar '.$money($actual - $part)
                         .($missing ? ' · Verificar referência na Wintouch' : ' · Referência no índice Wintouch');
                 }
+                if (count($entries) === 1 && in_array($line, [1065, 1066], true)) {
+                    $labels[$s->id][] = $line === 1065
+                        ? '2526 · AN30 · Saldo de 120,00 € para setembro e outubro. Inclui agosto e setembro (linhas 1050 e 1065). Não somar à transferência.'
+                        : '2526 · AN74 · Crédito anterior de 35,00 € para setembro. Não somar à transferência.';
+                }
             }
         }
 
