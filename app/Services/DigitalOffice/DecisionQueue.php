@@ -24,7 +24,7 @@ final class DecisionQueue
     public function recordForRun(string $runId): int
     {
         $run = DB::table('digital_office_runs')
-            ->where('id', $runId)->where('agent_key', FinanceObservationAgent::KEY)
+            ->where('id', $runId)->whereIn('agent_key', ObservationCatalogue::keys())
             ->where('mode', 'observation')->whereIn('decision', self::KINDS)->first();
 
         if ($run === null) {
@@ -47,7 +47,7 @@ final class DecisionQueue
         }
 
         $ids = DB::table('digital_office_runs as runs')
-            ->where('runs.agent_key', FinanceObservationAgent::KEY)
+            ->whereIn('runs.agent_key', ObservationCatalogue::keys())
             ->where('runs.mode', 'observation')->whereIn('runs.decision', self::KINDS)
             ->whereNotExists(static function ($query): void {
                 $query->selectRaw('1')->from('digital_office_decisions as decisions')
@@ -107,14 +107,20 @@ final class DecisionQueue
             return ['available' => false, 'pending_count' => null, 'items' => []];
         }
 
-        $query = DB::table('digital_office_decisions');
+        $query = DB::table('digital_office_decisions as decisions')
+            ->join('digital_office_runs as runs', 'runs.id', '=', 'decisions.run_id')
+            ->whereIn('runs.agent_key', ObservationCatalogue::keys())
+            ->where('runs.mode', 'observation');
         $pending = (clone $query)->where('status', 'pending')->count();
         $items = $query->orderByRaw("CASE WHEN status = 'pending' THEN 0 ELSE 1 END")
-            ->orderByDesc('created_at')->orderByDesc('id')->limit(20)
-            ->get(['id', 'run_id', 'kind', 'status', 'created_at', 'reviewed_at', 'review_reason', 'review_channel'])
+            ->orderByDesc('decisions.created_at')->orderByDesc('decisions.id')->limit(20)
+            ->get(['decisions.id', 'decisions.run_id', 'decisions.kind', 'decisions.status', 'decisions.created_at',
+                'decisions.reviewed_at', 'decisions.review_reason', 'decisions.review_channel', 'runs.agent_key'])
             ->map(static fn (object $row): array => [
                 'id' => (string) $row->id,
                 'run_id' => (string) $row->run_id,
+                'agent_key' => (string) $row->agent_key,
+                'agent_label' => ObservationCatalogue::definition($row->agent_key)['label'],
                 'kind' => in_array($row->kind, self::KINDS, true) ? $row->kind : 'unknown',
                 'status' => in_array($row->status, ['pending', 'acknowledged', 'dismissed'], true) ? $row->status : 'unknown',
                 'created_at' => Carbon::parse($row->created_at)->toIso8601String(),

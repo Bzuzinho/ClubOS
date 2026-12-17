@@ -14,14 +14,16 @@ final class AgentExecutionPolicy
     // Explicit, deny-by-default capability list. No tool dispatch or external provider.
     public function allows(string $key, string $capability, string $source, int $limit): bool
     {
-        if ($key !== FinanceObservationAgent::KEY || $capability !== 'observe' || $limit < 1) {
+        if (! in_array($key, ObservationCatalogue::keys(), true) || $capability !== 'observe' || $limit < 1) {
             return false;
         }
 
+        $definition = ObservationCatalogue::definition($key);
+
         return match ($source) {
-            'web_authenticated' => $limit <= self::WEB_LIMIT,
-            'console' => $limit <= self::CONSOLE_LIMIT,
-            'scheduled' => $limit === ObservationSchedule::LIMIT && app(ObservationSchedule::class)->isEnabled(),
+            'web_authenticated' => $limit <= $definition['web_limit'],
+            'console' => $limit <= $definition['console_limit'],
+            'scheduled' => $key === FinanceObservationAgent::KEY && $limit === ObservationSchedule::LIMIT && app(ObservationSchedule::class)->isEnabled(),
             default => false,
         };
     }
@@ -33,14 +35,15 @@ final class AgentExecutionPolicy
         }
     }
 
-    public function summary(): array
+    public function summary(string $key = FinanceObservationAgent::KEY): array
     {
+        $definition = ObservationCatalogue::definition($key);
         return [
-            'manual_web_limit' => self::WEB_LIMIT,
-            'manual_console_limit' => self::CONSOLE_LIMIT,
+            'manual_web_limit' => $definition['web_limit'],
+            'manual_console_limit' => $definition['console_limit'],
             'business_writes' => false,
             'external_calls' => false,
-            'scheduled' => app(ObservationSchedule::class)->isEnabled(),
+            'scheduled' => $key === FinanceObservationAgent::KEY && app(ObservationSchedule::class)->isEnabled(),
         ];
     }
 }
