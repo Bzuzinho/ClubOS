@@ -220,6 +220,57 @@ function normalizeStatusFilter(status: string): FiscalDocumentRequestStatus | 'a
   }
 }
 
+interface TrialResult {
+  role: string;
+  recipient: string | null;
+  self: string | null;
+  connected: boolean;
+  pdf: string;
+  sent: boolean;
+}
+
+function ReceiptTrial({ id }: { id: string }) {
+  const [result, setResult] = useState<TrialResult | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  async function run(action: 'preview' | 'self') {
+    setBusy(true);
+    setError('');
+    try {
+      const response = await fetch(route('financeiro.fiscal-document-requests.mark-issued', id), {
+        method: 'POST',
+        headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'X-CSRF-TOKEN': getCsrfToken() },
+        body: JSON.stringify({ receipt_trial: action }),
+      });
+      const data = await response.json();
+      if (!response.ok) {
+        setError([409, 422, 429].includes(response.status) ? data.message : 'Não foi possível testar este pedido.');
+        return;
+      }
+      setResult(data);
+    } catch {
+      setError('Sem confirmação do servidor. Verifica antes de repetir.');
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div className="space-y-2 rounded-md border bg-blue-50 p-3 text-sm">
+      <Button type="button" variant="outline" disabled={busy} onClick={() => run('preview')}>Testar sem emitir</Button>
+      {busy && <p role="status">A processar…</p>}
+      {result && <>
+        <p>Wintouch · {result.connected ? 'Leitura confirmada' : 'Leitura não confirmada'}. PDF simulado pelo ClubOS. Nenhum recibo emitido.</p>
+        <p>Destinatário previsto · {result.role} {result.recipient}</p>
+        <a className="block underline" download="teste-clubos.pdf" href={'data:application/pdf;base64,' + result.pdf}>Guardar PDF de teste</a>
+        {result.self && <p>Caixa de teste · {result.self}</p>}
+        {result.sent ? <p role="status">O servidor de email aceitou o teste.</p> :
+          <Button type="button" disabled={busy || !result.self} onClick={() => run('self')}>Enviar teste só para mim</Button>}
+      </>}
+      {error && <p role="alert">{error}</p>}
+    </div>
+  );
+}
+
 export function FiscalDocumentsTab({ fiscalRequests: allRequests }: FiscalDocumentsTabProps) {
   const period = useFinancePeriod();
   const fiscalRequests = useMemo(()=>allRequests.filter(r=>{
@@ -750,11 +801,12 @@ export function FiscalDocumentsTab({ fiscalRequests: allRequests }: FiscalDocume
       </Card>
 
       <Dialog open={issuedOpen} onOpenChange={setIssuedOpen}>
-        <DialogContent>
+        <DialogContent className="max-h-[90vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>Registar recibo Wintouch</DialogTitle>
-            <DialogDescription>Registe o numero do documento fiscal externo e conclua este pedido.</DialogDescription>
+            <DialogDescription>Para testar, usa apenas a caixa azul. Preenche os campos seguintes só se já emitiste o documento na Wintouch.</DialogDescription>
           </DialogHeader>
+          {selectedRequest && <ReceiptTrial key={selectedRequest.id} id={selectedRequest.id} />}
 
           <div className="grid gap-3 py-2">
             <div className="space-y-1.5">
