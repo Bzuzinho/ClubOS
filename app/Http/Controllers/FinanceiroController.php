@@ -438,6 +438,7 @@ class FinanceiroController extends Controller
     private function movementRows(bool $full = false): Collection
     {
         return Movement::with(['user:id,name,nome_completo', 'user.dadosPessoais:id,user_id,nome_completo'])
+                ->withoutCorrectedInferredCapSales()
                 ->orderBy('data_emissao', 'desc')->when(!$full, fn ($query) => $query->limit(1000))->get()->map(function ($movimento) {
                 $movimento->valor_total = (float) $movimento->valor_total;
 
@@ -447,7 +448,7 @@ class FinanceiroController extends Controller
 
     private function movementLines(bool $full = false): Collection
     {
-        return MovementItem::orderBy('created_at', 'desc')->when(!$full, fn ($query) => $query->limit(3000))->get();
+        return MovementItem::query()->whereNotIn('movimento_id', Movement::query()->correctedInferredCapSales()->select('id'))->orderBy('created_at', 'desc')->when(!$full, fn ($query) => $query->limit(3000))->get();
     }
 
     private function entryRows(bool $full = false): Collection
@@ -460,6 +461,10 @@ class FinanceiroController extends Controller
                 'usuario:id,name,nome_completo',
                 'usuario.dadosPessoais:id,user_id,nome_completo',
             ])
+                ->whereNotExists(Movement::query()->correctedInferredCapSales()
+                    ->selectRaw('1')->whereColumn('movements.id', 'financial_entries.origem_id')
+                    ->where('financial_entries.origem_tipo', 'movement')
+                    ->where('financial_entries.estado', 'cancelado'))
                 ->orderBy('data', 'desc')
                 ->when(!$full, fn ($query) => $query->limit(1000))
                 ->get()
