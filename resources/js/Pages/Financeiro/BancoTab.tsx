@@ -158,22 +158,23 @@ export function BancoTab({
     });
   };
   const [capBusy, setCapBusy] = useState(false);
-  const capAction = (row: ExtratoBancario & {cap_sale?: boolean}) => row.cap_sale && (
+  const capAction = (row: ExtratoBancario & {cap_sale_reverse?: boolean}) => row.cap_sale_reverse && (
     <Button type="button" size="sm" variant="outline" className="block mt-1" disabled={capBusy}
       onClick={async () => {
-        if (!window.confirm('Registar uma touca BSCN de 5 € para o atleta desta mensalidade, conciliar o saldo e retirar uma unidade do stock?')) return;
+        if (!window.confirm('Confirma que esta touca foi criada indevidamente e que não corresponde a material entregue? Serão libertados apenas 5 € da transferência, cancelada a venda e reposta uma unidade no stock. As restantes parcelas ficam intactas.')) return;
         setCapBusy(true);
         try {
           const result = await fetch(buildRouteUrl('financeiro.bank-statements.cap-sale', row.id), {
-            method:'POST', headers:buildJsonHeaders(), credentials:'same-origin', body:'{}',
+            method:'POST', headers:buildJsonHeaders(), credentials:'same-origin',
+            body:JSON.stringify({action:'reverse_inferred_sale',confirm:true}),
           });
           const data = await result.json();
-          if (!result.ok) { toast.error(data.message || 'Verifique o pagamento e o stock.'); return; }
-          toast.success('Touca conciliada · ' + data.name + ' · Stock ' + data.stock);
+          if (!result.ok) { toast.error(data.message || 'Não foi possível corrigir a venda com segurança.'); return; }
+          toast.success('Venda indevida cancelada · 5 € libertados para nova conciliação');
           refreshFinanceiroData();
         } catch { toast.error('Atualize o extrato antes de repetir a operação.'); }
         finally { setCapBusy(false); }
-      }}>Registar touca · 5 €</Button>
+      }}>Corrigir touca inferida · 5 €</Button>
   );
   const isOpening = (s: ExtratoBancario) => s.data_movimento?.slice(0,10) === '2026-09-01'
     && s.descricao?.trim() === 'Lançamento de acerto' && toNumber(s.valor) === 11603.47;
