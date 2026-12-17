@@ -1365,3 +1365,7 @@ CapSale é mantido exclusivamente como guard de compatibilidade: elegibilidade s
 | Data | Módulo | Desenvolvimento / análise | Evidência | Percentagem antes | Percentagem depois | Pendências |
 |---|---|---|---|---:|---:|---|
 | 2026-12-17 | Gabinete Digital | Registo explícito de agente de observação financeira, histórico agregado e comandos manuais sem chamada externa nem escrita financeira. | `app/Services/DigitalOffice`, `digital_office_runs`, `tests/Feature/DigitalOffice/ObservationAgentTest.php`, `docs/GABINETE_DIGITAL.md` | Planeado | 10% (base parcial, não operacional) | CI, migration, staging e caixa de decisões; API, orçamento executável, permissões web e Dot ainda não integrados. |
+
+### 2026-12-17 · Correção seletiva das vendas de touca inferidas
+
+Financeiro > Banco apresenta a correção apenas em linhas com mapa confirmado cap_sale. CapSaleCorrection exige confirmação explícita, origem de setembro, identidade integral do movimento, uma única alocação de 5 €, pedido fiscal não emitido e saída de stock original. Reutiliza a reabertura canónica exclusivamente para essa alocação, cancela movimento e entrada sem eliminar o histórico, regista reposição no ledger, conserva o pagamento e restantes alocações e verifica o incremento de 5 € por conciliar. Não há devolução bancária, emissão fiscal nem reatribuição presumida do saldo. PaymentAllocationFlowTest cobre o caminho seletivo, repetição e bloqueio fiscal. Percentagens mantidas; CI e aplicação individual em produção pendentes.
