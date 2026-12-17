@@ -701,6 +701,36 @@ class FinanceDashboardFlowTest extends TestCase
         ));
     }
 
+    public function test_material_sales_are_visible_once_and_paid_sales_enter_fiscal_queue(): void
+    {
+        $admin = User::where('email', 'admin@test.com')->firstOrFail();
+        $user = User::factory()->athlete()->create();
+        $sales = collect(['logistics_request', 'store_order'])->map(function ($origin) use ($user) {
+            return Invoice::create([
+                'user_id' => $user->id, 'tipo' => 'material', 'origem_tipo' => $origin,
+                'origem_id' => (string) \Illuminate\Support\Str::uuid(),
+                'data_fatura' => now()->toDateString(), 'data_emissao' => now()->toDateString(),
+                'data_vencimento' => now()->addDay()->toDateString(), 'valor_total' => 35,
+                'valor_pago' => 0, 'valor_em_aberto' => 35, 'estado_pagamento' => 'pendente', 'oculta' => false,
+            ]);
+        });
+        $paid = $sales->last();
+        $paid->update(['valor_pago' => 35, 'valor_em_aberto' => 0, 'estado_pagamento' => 'pago', 'data_pagamento' => now()->toDateString()]);
+        Cache::flush();
+        $response = $this->inertiaGetAs($admin, route('financeiro.index', ['fresh' => 1]))->assertOk();
+        $rows = collect($response->json('props.movimentosFinanceiros'));
+        foreach ($sales as $sale) {
+            $matches = $rows->where('invoice_id', $sale->id);
+            $this->assertCount(1, $matches);
+            $this->assertSame($user->id, $matches->first()['user_id']);
+            $this->assertSame('material', $matches->first()['tipo']);
+        }
+        $this->assertSame(35.0, (float) $rows->firstWhere('invoice_id', $sales->first()->id)['valor_em_aberto']);
+        $this->assertTrue(collect($response->json('props.fiscalRequests'))->contains('invoice_id', $paid->id));
+        $this->assertFalse(collect($response->json('props.fiscalRequests'))->contains('invoice_id', $sales->first()->id));
+        $this->getJson(route('financeiro.invoices.open', ['user_id' => $user->id]))->assertOk()->assertJsonFragment(['id' => $sales->first()->id]);
+    }
+
     private function inertiaGetAs(User $user, string $uri)
     {
         $inertiaVersion = app(HandleInertiaRequests::class)->version(request());

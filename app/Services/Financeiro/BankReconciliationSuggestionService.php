@@ -614,6 +614,12 @@ class BankReconciliationSuggestionService
             $explanations[] = 'Existe tambem um movimento faturado em aberto com o mesmo valor; confirme manualmente o alvo.';
         }
 
+        if (collect($candidateInvoices)->contains(fn (array $candidate): bool => $candidate['invoice']->tipo === 'material')) {
+            $score = min($score, 99);
+            $rules[] = 'material_sale_requires_review';
+            $explanations[] = 'Confirme a compra de material e a distribuição do pagamento antes de conciliar.';
+        }
+
         return [
             'score' => $score,
             'confidence_label' => $this->resolveConfidenceLabel($score),
@@ -2073,18 +2079,21 @@ class BankReconciliationSuggestionService
             ];
         }
 
+        $materialSets = $this->materialSaleCandidateSets($candidateInvoices, $statementAmount, $bankStatement);
+
         if (($context['repository_match'] ?? false) === true) {
             return $this->dedupeCandidateSets(array_merge(
+                $materialSets,
                 $this->generateRepositoryCandidateInvoiceSets($candidateInvoices->all(), $statementAmount, $bankStatement),
                 $referenceMonthSets,
             ));
         }
 
         if ($referenceMonthSequence && count($referenceMonthSequence) > 1) {
-            return $this->dedupeCandidateSets($referenceMonthSets);
+            return $this->dedupeCandidateSets(array_merge($materialSets, $referenceMonthSets));
         }
 
-        $sets = $referenceMonthSets;
+        $sets = array_merge($materialSets, $referenceMonthSets);
         $invoiceArray = $this->prioritizeCandidateInvoices(
             $candidateInvoices,
             $statementAmount,
@@ -2133,6 +2142,39 @@ class BankReconciliationSuggestionService
         }
 
         return $this->dedupeCandidateSets($sets);
+    }
+
+    private function materialSaleCandidateSets(Collection $candidates, float $amount, ?BankStatement $bank): array
+    {
+        if (!$bank?->data_movimento) {
+            return [];
+        }
+
+        $eligible = $candidates->filter(function (array $candidate) use ($bank): bool {
+            $invoice = $candidate['invoice'];
+            $issued = $invoice->data_emissao ?? $invoice->data_fatura;
+
+            return $issued && $issued->startOfDay()->lte($bank->data_movimento->copy()->startOfDay());
+        })->values();
+        $isMaterial = fn (array $candidate): bool => $candidate['invoice']->tipo === 'material'
+            && in_array($candidate['invoice']->origem_tipo, MaterialSaleService::ORIGINS, true);
+        $sales = $eligible->filter($isMaterial)->values();
+        if ($sales->isEmpty()) {
+            return [];
+        }
+
+        $sets = $sales->filter(fn (array $candidate): bool => abs($candidate['open_amount'] - $amount) <= 0.009)
+            ->map(fn (array $candidate): array => [array_merge($candidate, [
+                'amount' => $candidate['open_amount'], 'reason' => 'Venda de material registada com valor exato',
+            ])])->all();
+        $pool = $sales->concat($eligible->reject($isMaterial))->take(self::MAX_INVOICES_PER_CONTEXT)->values()->all();
+        foreach ($this->findBestCombinationSets($pool, $amount, true) as $set) {
+            if (collect($set)->contains($isMaterial)) {
+                $sets[] = $set;
+            }
+        }
+
+        return $sets;
     }
 
     private function generateRepositoryCandidateInvoiceSets(array $invoiceArray, float $statementAmount, ?BankStatement $bankStatement): array
