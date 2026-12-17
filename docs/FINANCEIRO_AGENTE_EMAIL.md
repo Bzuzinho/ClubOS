@@ -1,0 +1,34 @@
+# Agente financeiro — comprovativos de pagamento e extrato
+
+## Contrato de operação
+
+O comprovativo recebido é uma alegação de pagamento, não uma entrada bancária comprovada. A fila de evidências não substitui Payment, PaymentAllocation, BankStatement, MapaConciliacao ou FiscalDocumentRequest. Não emitir antes de confirmar crédito, mesmo que o comprovativo pareça concluído. Não criar material a partir de diferenças de valor.
+
+### Lote 1: receção operacional, sem alterações financeiras
+
+OAuth Gmail exclusivamente de leitura (`https://www.googleapis.com/auth/gmail.readonly`), com identidade verificada por perfil. Configurar no ambiente do servidor, nunca no repositório, e ativar apenas após autorização do clube:
+
+- FINANCE_GMAIL_ENABLED (false por defeito)
+- FINANCE_GMAIL_MAILBOX
+- FINANCE_GMAIL_CLIENT_ID
+- FINANCE_GMAIL_CLIENT_SECRET
+- FINANCE_GMAIL_REFRESH_TOKEN
+- FINANCE_GMAIL_SINCE (início da época por defeito)
+- FINANCE_GMAIL_BENEFICIARY_IBAN
+- FINANCE_GMAIL_STATEMENT_ACCOUNT (valor exato de bank_statements.conta)
+
+A ligação Gmail do ChatGPT não fornece credenciais ao ClubOS. Gerar OAuth próprio para a app Google com acesso offline e scope mínimo. Não partilhar tokens no chat.
+
+`php artisan finance:receive-payment-evidence` recebe candidatos não enviados pelo clube, por termos financeiros desde a data configurada; até 20 páginas por execução, mensagens raw completas até 5 MB cifradas, com hash e unicidade por conta/ID; formatos e tamanhos não abrangidos ficam em revisão. Nenhuma etiqueta, leitura ou mensagem é modificada no Gmail. Se ligado, scheduler reavalia a cada cinco minutos mesmo se a leitura Gmail falhar. O parser inicial suporta apenas aviso textual explícito BPI, beneficiário configurado, data, valor e descritivo. PDF e imagem conservados no MIME cifrado, sem OCR nesta fase. A consulta administrativa expõe assunto, estado, data e montante, nunca conteúdo, IBAN ou segredo.
+
+O motor procura linha positiva na conta exata, data, valor e descritivo/referência completos, verifica disponibilidade e sinaliza duplicidade. Sem extrato recente: waiting_statement. A importação posterior é detetada no próximo ciclo. Uma linha candidata não confirma alocação nem determina atleta. Zero escrita em tabelas financeiras, zero emissão, zero envio.
+
+### Próximos lotes (não ativados)
+
+1. Extração de PDF/imagens em sandbox e revisão de ambiguidades, vínculo a membro/família e obrigações preexistentes; repetir validação no servidor, uma única combinação de alocações e sem divergências nem duplicações. Não consumir IA sem política de orçamento autorizada.
+2. Confirmação transacional (serviços PaymentAllocationService / FinancialSettlementService / BankReconciliationSuggestionService) com autoridade explícita, locks de linha, recheck de saldo, reversões, idempotência e auditoria. Comprovativo sem extrato só prepara, nunca liquida. Eventual coincidência de data, valor e descrição não prova, por si só, a identidade.
+3. Reutilizar FiscalDocumentRequest: preflight e identidade fiscal; adaptar Wintouch Cloud real (atualmente ReceiptIssueTrial limitado a testes e manual_wintouch em produção). Evitar repetição de POST após timeout; verificar documento por ID/referência e guardar PDF oficial antes do envio.
+4. Envio exclusivamente pelo pipeline de Comunicação, destinatário canónico (atleta, encarregado, responsável familiar), outbox idempotente e confirmação de entrega. Não enviar documentos sintéticos nem repetir um recibo existente.
+5. Incluir testes concorrentes e de recuperação de falha/timeout. Só permitir emissão autónoma depois de validação controlada da empresa real e autorização explícita de ativação.
+
+Rollback: desligar FINANCE_GMAIL_ENABLED e reiniciar cache de configuração; manter a fila cifrada enquanto existir finalidade operacional e definir retenção antes da ativação real. Não reverter migration com evidências existentes sem backup.

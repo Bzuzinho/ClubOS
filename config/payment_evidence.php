@@ -1,0 +1,16 @@
+<?php
+
+declare(strict_types=1);
+
+return [
+    // Explicit opt-in; the ChatGPT Gmail connection is not a ClubOS credential.
+    'gmail_enabled' => env('FINANCE_GMAIL_ENABLED', false),
+    'mailbox' => env('FINANCE_GMAIL_MAILBOX'),
+    'client_id' => env('FINANCE_GMAIL_CLIENT_ID'),
+    'client_secret' => env('FINANCE_GMAIL_CLIENT_SECRET'),
+    'refresh_token' => env('FINANCE_GMAIL_REFRESH_TOKEN'),
+    'since' => env('FINANCE_GMAIL_SINCE', '2026-09-01'),
+    'beneficiary_iban' => env('FINANCE_GMAIL_BENEFICIARY_IBAN'),
+    // Exact account code as stored on BankStatement.conta, not an inferred account.
+    'statement_account' => env('FINANCE_GMAIL_STATEMENT_ACCOUNT'),
+];

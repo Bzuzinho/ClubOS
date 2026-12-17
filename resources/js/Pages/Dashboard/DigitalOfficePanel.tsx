@@ -36,6 +36,7 @@ interface OfficeAgent {
 
 export interface OfficeOverview {
     available: boolean;
+    payment_evidence?: { available: boolean; enabled: boolean; total: number | null; waiting_statement: number | null; bank_candidates: number | null; items: { id: string; received_at: string; subject: string | null; status: string; reason: string | null; amount_cents: number | null }[] };
     agent: OfficeAgent;
     additional_agents?: { agent: OfficeAgent; runs: OfficeRun[] }[];
     budget?: {
@@ -348,6 +349,7 @@ export function DigitalOfficePanel({ office, onRefresh, refreshing = false }: {
     const failures = office.runs.filter(run => run.decision === 'failed' || run.decision === 'unknown').length;
 
     return <div className="space-y-4">
+        {office.payment_evidence && <PaymentEvidencePanel evidence={office.payment_evidence} />}
         <Card className="p-4">
             <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="min-w-0">
@@ -458,4 +460,24 @@ export function DigitalOfficePanel({ office, onRefresh, refreshing = false }: {
                 </Card>
             </>}
     </div>;
+}
+
+function PaymentEvidencePanel({ evidence }: { evidence: NonNullable<OfficeOverview['payment_evidence']> }) {
+    const statuses: Record<string, string> = { review_extraction: 'Comprovativo por interpretar', waiting_statement: 'A aguardar extrato', bank_candidate: 'Candidato bancário localizado', review_bank: 'Rever correspondência bancária' };
+    const reasons: Record<string, string> = { unsupported_proof_format: 'Formato por interpretar', attachment_size_limit: 'Mensagem acima do limite', import_statement: 'Importar extrato', exact_bank_candidate: '  Correspondência exata de data, valor e descritivo', duplicate_claim: 'Possível comprovativo repetido', already_or_partially_allocated: 'Movimento já alocado total ou parcialmente', ambiguous_bank_rows: 'Vários movimentos correspondentes', bank_not_matched: 'Sem correspondência exata', invalid_evidence: 'Dados insuficientes' };
+    return <Card className="p-4 space-y-3">
+        <div className="flex flex-wrap justify-between gap-2"><h2 className="font-semibold">Agente financeiro · Comprovativos recebidos</h2><Badge variant="outline">{evidence.enabled ? 'Receção autorizada' : 'Gmail por configurar'}</Badge></div>
+        {!evidence.available ? <p role="status">Histórico indisponível. Confirme a migração.</p> : <>
+            <div className="grid gap-2 grid-cols-1 sm:grid-cols-3">
+                {([['Emails recebidos', evidence.total], ['A aguardar extrato', evidence.waiting_statement], ['Candidatos bancários', evidence.bank_candidates]] as const).map(([label, count]) => <div key={label} className="rounded-md border p-3"><p className="text-sm text-muted-foreground">{label}</p><p className="text-xl font-semibold">{count ?? '—'}</p></div>)}
+            </div>
+            {!evidence.items.length ? <p className="text-sm">Ainda não foram recebidos comprovativos pelo ClubOS.</p> : <ul className="divide-y">
+                {evidence.items.map(item => <li key={item.id} className="py-2 space-y-1">
+                    <div className="flex flex-wrap justify-between gap-2"><p className="text-sm font-medium break-words">{item.subject ?? 'Sem assunto'}</p><Badge variant="outline">{statuses[item.status] ?? 'Rever'}</Badge></div>
+                    <p className="text-xs text-muted-foreground">{new Date(item.received_at).toLocaleString('pt-PT')} · {item.amount_cents === null ? 'Valor por interpretar' : new Intl.NumberFormat('pt-PT', { style: 'currency', currency: 'EUR' }).format(item.amount_cents / 100)} · {reasons[item.reason ?? ''] ?? 'Rever evidência'}</p>
+                </li>)}
+            </ul>}
+        </>}
+        <p className="text-xs text-muted-foreground">Últimas 20 mensagens. Um candidato não equivale a pagamento confirmado. Esta fase não liquida nem emite recibos.</p>
+    </Card>;
 }
