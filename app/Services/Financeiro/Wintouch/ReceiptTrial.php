@@ -56,6 +56,7 @@ final class ReceiptTrial
             && $item->paid_at && $item->amount > 0, 409, 'Escolhe um pagamento pendente de recibo.');
 
         [$role, $recipient] = $this->recipient($item->user);
+        $customerCheck = app(ReceiptCustomerCheck::class)->check($item);
         $self = $this->address($operator);
         $pdf = $this->sample((float) $item->amount);
         $connected = false;
@@ -81,7 +82,7 @@ final class ReceiptTrial
         }
 
         return ['role' => $role, 'recipient' => $recipient, 'self' => $self,
-            'connected' => $connected, 'pdf' => base64_encode($pdf), 'sent' => $send];
+            'connected' => $connected, 'customer_check' => $customerCheck, 'pdf' => base64_encode($pdf), 'sent' => $send];
     }
 
     public function sample(float $amount): string
