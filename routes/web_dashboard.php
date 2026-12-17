@@ -6,6 +6,7 @@ use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\DigitalOffice\AiSimulationController;
 use App\Http\Controllers\DigitalOffice\DecisionReviewController;
 use App\Http\Controllers\DigitalOffice\ObservationController;
+use App\Http\Controllers\DigitalOffice\ObservationScheduleController;
 use Illuminate\Support\Facades\Route;
 
 // The controller dispatches athlete/guardian versus administrative dashboards.
@@ -23,3 +24,6 @@ Route::post('/dashboard/gabinete-digital/observar', [ObservationController::clas
 Route::post('/dashboard/gabinete-digital/simular', [AiSimulationController::class, '__invoke'])
     ->middleware('throttle:6,1')
     ->name('digital-office.simulations.run');
+
+Route::post('/dashboard/gabinete-digital/agendamento', [ObservationScheduleController::class, '__invoke'])
+    ->name('digital-office.schedule.update');
