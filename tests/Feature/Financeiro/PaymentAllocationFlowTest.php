@@ -34,6 +34,86 @@ class PaymentAllocationFlowTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_inferred_cap_correction_releases_only_five_euros_and_restores_stock(): void
+    {
+        [$admin, $invoice, $statement, $movement, $product, $payment, $entry] = $this->createInferredCapFixture();
+        $route = route('financeiro.bank-statements.cap-sale', $statement);
+        $this->actingAs($admin)->postJson($route, [])->assertStatus(409);
+        $this->actingAs($admin)->postJson($route, ['action' => 'reverse_inferred_sale', 'confirm' => true])
+            ->assertOk()->assertJsonPath('available', 5);
+
+        $this->assertSame('cancelado', $movement->refresh()->estado_pagamento);
+        $this->assertSame('cancelado', $entry->refresh()->estado);
+        $this->assertSame('0.00', $entry->valor_em_aberto);
+        $this->assertSame('pago', $invoice->refresh()->estado_pagamento);
+        $this->assertSame('50.00', $invoice->valor_pago);
+        $this->assertSame('50.00', $statement->refresh()->valor_conciliado);
+        $this->assertSame('5.00', $statement->valor_por_conciliar);
+        $this->assertSame('partial', $statement->conciliacao_status);
+        $this->assertSame(Payment::STATUS_CONFIRMED, $payment->refresh()->status);
+        $this->assertSame('5.00', $payment->unallocated_amount);
+        $this->assertSame(2, (int) $product->refresh()->stock);
+        $this->assertDatabaseHas('payment_allocations', [
+            'financial_entry_id' => $entry->id, 'status' => PaymentAllocation::STATUS_CANCELLED,
+        ]);
+        $this->assertDatabaseHas('payment_allocations', [
+            'invoice_id' => $invoice->id, 'status' => PaymentAllocation::STATUS_CONFIRMED,
+        ]);
+        $this->assertFalse(FiscalDocumentRequest::query()->where('financial_entry_id', $entry->id)->exists());
+        $this->assertTrue(FiscalDocumentRequest::query()->where('invoice_id', $invoice->id)->exists());
+
+        $this->actingAs($admin)->postJson($route, ['action' => 'reverse_inferred_sale', 'confirm' => true])->assertStatus(409);
+        $this->assertSame(2, (int) $product->refresh()->stock);
+        $this->assertSame('5.00', $statement->refresh()->valor_por_conciliar);
+    }
+
+    public function test_inferred_cap_correction_blocks_a_fiscal_document(): void
+    {
+        [$admin, $invoice, $statement, $movement, $product, $payment, $entry] = $this->createInferredCapFixture();
+        FiscalDocumentRequest::query()->where('financial_entry_id', $entry->id)
+            ->update(['status' => FiscalDocumentRequest::STATUS_ISSUED, 'external_document_number' => 'TEST-1']);
+        $this->actingAs($admin)->postJson(route('financeiro.bank-statements.cap-sale', $statement), [
+            'action' => 'reverse_inferred_sale', 'confirm' => true,
+        ])->assertStatus(409);
+        $this->assertSame('pago', $movement->refresh()->estado_pagamento);
+        $this->assertSame('pago', $invoice->refresh()->estado_pagamento);
+        $this->assertSame('0.00', $statement->refresh()->valor_por_conciliar);
+        $this->assertSame(1, (int) $product->refresh()->stock);
+        $this->assertSame(Payment::STATUS_CONFIRMED, $payment->refresh()->status);
+    }
+
+    private function createInferredCapFixture(): array
+    {
+        $admin = User::factory()->admin()->create();
+        [$invoice] = $this->createInvoicesForUser([50.00]);
+        $statement = $this->createBankStatement(55.00);
+        $statement->forceFill(['data_movimento' => '2026-09-04'])->save();
+        $product = \App\Models\Product::create(['codigo' => '007', 'nome' => 'Toucas - BSCN', 'stock' => 2, 'preco' => 5]);
+        $movement = Movement::create([
+            'classificacao' => 'receita', 'tipo' => 'material', 'origem_tipo' => 'stock',
+            'user_id' => $invoice->user_id, 'centro_custo_id' => $invoice->centro_custo_id, 'valor_total' => 5,
+            'estado_pagamento' => 'pendente', 'data_emissao' => '2026-09-04', 'data_vencimento' => '2026-09-04',
+            'referencia_pagamento' => 'touca-'.$statement->id, 'observacoes' => 'Touca BSCN · 1 unidade',
+        ]);
+        $item = \App\Models\MovementItem::create([
+            'movimento_id' => $movement->id, 'produto_id' => $product->id, 'centro_custo_id' => $invoice->centro_custo_id,
+            'descricao' => $product->nome, 'quantidade' => 1, 'valor_unitario' => 5, 'total_linha' => 5,
+        ]);
+        app(\App\Services\Inventario\StockLedgerService::class)->registerExit($product, 1, [
+            'source_type' => 'manual_movement_stock_create', 'source_id' => $item->id,
+            'created_by' => $admin->id, 'idempotency_key' => 'manual_movement_stock_create-'.$item->id,
+        ]);
+        $settlement = app(FinancialSettlementService::class);
+        $settlement->settleMixedAllocations($statement, [
+            ['invoice_id' => $invoice->id, 'amount' => 50],
+        ], ['created_by' => $admin->id]);
+        $payment = $settlement->settleMixedAllocations($statement->fresh(), [
+            ['movement_id' => $movement->id, 'amount' => 5],
+        ], ['created_by' => $admin->id, 'map_rule' => 'cap_sale']);
+        $entry = FinancialEntry::query()->where('origem_tipo', 'movement')->where('origem_id', $movement->id)->sole();
+        return [$admin, $invoice, $statement, $movement, $product, $payment, $entry];
+    }
+
     public function test_it_pays_an_invoice_in_full_without_receipt_number_and_creates_fiscal_request(): void
     {
         $admin = User::factory()->admin()->create();
