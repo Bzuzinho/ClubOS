@@ -1,0 +1,30 @@
+# Gabinete Digital — arquitetura e primeira entrega
+
+## Decisão de 17/12/2026
+
+O ClubOS continua a ser a fonte de verdade. A conta pessoal do presidente pode coordenar a implementação via Dot/Codex. A gestão operacional, auditoria, permissões e memória do clube deverão permanecer no ClubOS. Não se cria conta institucional nem se ativa a API nesta entrega.
+
+## Nível 0 — observação nativa
+
+O registo de agentes é explícito. O único agente implementado nesta fase é finance.reconciliation-observation, reutilizando ReconciliationObservation. Não repete regras financeiras, não corrige nem concilia movimentos, não cria equipamentos, não envia email, não emite documentos fiscais e não invoca API externa.
+
+Após a migration e validação em ambiente seguro, um operador com acesso à consola pode executar:
+
+```sh
+php artisan agents:observe finance.reconciliation-observation --limit=250
+php artisan agents:history --limit=20
+```
+
+A execução guarda exclusivamente métricas agregadas e classificação de revisão em digital_office_runs, sem nomes, NIF, descrições bancárias, saldos individuais ou IDs de atletas. O mesmo lock da observação financeira existente impede concorrência. Os comandos não estão agendados. O histórico é restrito à consola nesta fase. Não exportar automaticamente dados para o Dot.
+
+Classificações: review_required (divergência ou ambiguidade), insufficient_evidence (amostra sem evidência adequada), observed_without_disagreement (concordância observada, não certificação da correção), failed (falha). A execução nunca certifica uma conciliação e o histórico pode incorporar decisões humanas incorretas. O caso de venda inferida por residual exige revisão própria com evidência real; não se altera neste lote.
+
+## Próximos lotes
+
+1. Validar CI, migration e execução em staging; validar o corpus financeiro e revisar vendas inferidas históricas com evidência de entrega.
+2. Caixa de decisões e interface de direção com RBAC, isolamento de dados e trilho de aprovação.
+3. Adaptador de IA substituível, segredo no servidor, consentimento e minimização, preços parametrizados, reserva transacional de orçamento por pedido e limite global (proposta inicial 10 EUR/mês; não ativar nem faturar antes de confirmar). Contabilizar tentativas, ferramentas e tokens; falhar fechado quando não há orçamento.
+4. Agentes fiscal, tesouraria, documental, secretariado, inventário, institucional, associados, desportivo e comunicação. Construir sobre serviços canónicos e nunca dar escrita direta ou SQL arbitrário a modelos. Cada agente entra primeiro em observação, depois propostas e ações expressamente autorizadas.
+5. Validar integração do Dot por acesso restrito e estabelecer passagem para conta institucional só após estabilização.
+
+Não há agendador novo, fornecedor de IA pago, credenciais, integração Dot ou envio externo neste nível. Não foi realizado deploy nem testes locais neste ambiente (PHP/Composer indisponíveis); aguardar CI.

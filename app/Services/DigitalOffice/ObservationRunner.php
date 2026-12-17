@@ -1,0 +1,95 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Services\DigitalOffice;
+
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+use InvalidArgumentException;
+use RuntimeException;
+use Throwable;
+
+final class ObservationRunner
+{
+    public function __construct(private readonly FinanceObservationAgent $finance) {}
+
+    public function run(string $key, int $limit): array
+    {
+        // Explicit registry: no arbitrary class, prompt, SQL or tool execution.
+        $agent = match ($key) {
+            FinanceObservationAgent::KEY => $this->finance,
+            default => throw new InvalidArgumentException('Agente desconhecido.'),
+        };
+
+        if ($limit < 1 || $limit > 1000) {
+            throw new InvalidArgumentException('A amostra deve estar entre 1 e 1000.');
+        }
+
+        // Reuse the lock of the existing finance observation command.
+        $lock = Cache::lock('financeiro:observar-conciliacao', 300);
+        if (! $lock->get()) {
+            throw new RuntimeException('Observação em curso.');
+        }
+
+        try {
+            $id = (string) Str::uuid();
+            $started = now();
+            $decision = 'failed';
+            $metrics = [];
+            try {
+                $report = $agent->observe($limit);
+                $candidate = $report['decision'];
+                if (! in_array($candidate, ['review_required', 'insufficient_evidence', 'observed_without_disagreement'], true)) {
+                    throw new RuntimeException('Classificação inválida.');
+                }
+                foreach ($report['metrics'] as $name => $value) {
+                    if (! is_string($name) || ! preg_match('/^[a-z_]+$/D', $name)
+                        || (! is_int($value) && ! is_float($value) && $value !== null)
+                        || (is_float($value) && ! is_finite($value))) {
+                        throw new RuntimeException('Métrica inválida.');
+                    }
+                }
+                $metrics = $report['metrics'];
+                $decision = $candidate;
+            } catch (Throwable) {
+                // Never persist exception messages, bank descriptions or member identifiers.
+                $decision = 'failed';
+                $metrics = [];
+            }
+
+            $row = [
+                'id' => $id,
+                'agent_key' => $agent->key(),
+                'mode' => 'observation',
+                'decision' => $decision,
+                'sample_limit' => $limit,
+                'external_calls' => 0,
+                'metrics' => json_encode($metrics, JSON_THROW_ON_ERROR),
+                'started_at' => $started,
+                'finished_at' => now(),
+            ];
+            DB::table('digital_office_runs')->insert($row);
+
+            return array_replace($row, ['metrics' => $metrics]);
+        } finally {
+            $lock->release();
+        }
+    }
+
+    public function history(int $limit = 20): array
+    {
+        if ($limit < 1 || $limit > 100) {
+            throw new InvalidArgumentException('O histórico deve estar entre 1 e 100.');
+        }
+
+        return DB::table('digital_office_runs')
+            ->orderByDesc('finished_at')->orderByDesc('id')->limit($limit)->get()
+            ->map(static function (object $row): array {
+                $result = (array) $row;
+                $result['metrics'] = json_decode($result['metrics'], true, 512, JSON_THROW_ON_ERROR);
+                return $result;
+            })->all();
+    }
+}

@@ -1358,3 +1358,10 @@ No ensaio manual, ReceiptCustomerCheck compara nome e NIF da ficha canónica do 
 ### 2026-12-17 · Desativação da inferência de material na conciliação
 
 CapSale é mantido exclusivamente como guard de compatibilidade: elegibilidade sempre falsa e chamada direta rejeitada com HTTP 409. Um residual bancário, mesmo de 5 €, não comprova uma venda. A obrigação de material deve existir previamente no fluxo de entrega/faturação e ser conciliada como movimento real. Este lote não modifica movimentos históricos, alocações, stock, pedidos fiscais nem recibos. A revisão seletiva dos registos anteriores, comprovação do pagamento e reconciliação de setembro constituem um lote posterior. CapStockTest cobre rejeição da chamada direta e ausência de novos movimentos. CI pendente; percentagens mantidas.
+
+
+### 2026-12-17 · Gabinete Digital — observação nativa inicial
+
+| Data | Módulo | Desenvolvimento / análise | Evidência | Percentagem antes | Percentagem depois | Pendências |
+|---|---|---|---|---:|---:|---|
+| 2026-12-17 | Gabinete Digital | Registo explícito de agente de observação financeira, histórico agregado e comandos manuais sem chamada externa nem escrita financeira. | `app/Services/DigitalOffice`, `digital_office_runs`, `tests/Feature/DigitalOffice/ObservationAgentTest.php`, `docs/GABINETE_DIGITAL.md` | Planeado | 10% (base parcial, não operacional) | CI, migration, staging e caixa de decisões; API, orçamento executável, permissões web e Dot ainda não integrados. |
