@@ -488,7 +488,7 @@ class FinanceiroController extends Controller
                     ->whereHas('invoice', function ($invoiceQuery): void {
                         $invoiceQuery->where(function ($types): void {
                              $types->where('tipo', 'mensalidade')->orWhere(function ($sales): void {
-                                 $sales->where('tipo', 'material')->whereIn('origem_tipo', \\App\\Services\\Financeiro\\MaterialSaleService::ORIGINS);
+                                 $sales->where('tipo', 'material')->whereIn('origem_tipo', \App\Services\Financeiro\MaterialSaleService::ORIGINS);
                              });
                          })->where('estado_pagamento', 'pago')
                             ->whereNull('receipt_import_item_id')->whereNull('recibo_emitido_em')
