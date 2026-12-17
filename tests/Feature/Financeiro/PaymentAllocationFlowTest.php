@@ -2538,6 +2538,58 @@ class PaymentAllocationFlowTest extends TestCase
         ]);
     }
 
+    public function test_bank_statement_allocate_endpoint_converts_only_existing_residual_to_credit(): void
+    {
+        $admin = User::factory()->admin()->create();
+        [$invoice] = $this->createInvoicesForUser([30.00]);
+        $statement = $this->createBankStatement(35.00);
+        $route = route('financeiro.bank-statements.allocate', $statement);
+
+        $this->actingAs($admin)->postJson($route, [
+            'invoices' => [['invoice_id' => $invoice->id, 'amount' => 30.00]],
+        ])->assertOk()->assertJsonPath('summary.bank_statement_partial', true);
+
+        $this->postJson($route, [
+            'create_credit' => true,
+            'credit_user_id' => $invoice->user_id,
+            'notes' => 'Excedente confirmado',
+        ])->assertOk()
+            ->assertJsonPath('summary.created_credit', true)
+            ->assertJsonPath('summary.bank_statement_reconciled', true)
+            ->assertJsonPath('summary.new_fiscal_requests', 0);
+
+        $this->assertDatabaseHas('account_credits', [
+            'user_id' => $invoice->user_id,
+            'amount' => 5.00,
+            'status' => AccountCredit::STATUS_AVAILABLE,
+        ]);
+        $this->assertDatabaseHas('payment_allocations', [
+            'invoice_id' => $invoice->id,
+            'amount' => 30.00,
+        ]);
+
+        $this->postJson($route, [
+            'create_credit' => true,
+            'credit_user_id' => $invoice->user_id,
+        ])->assertStatus(422);
+
+        $this->assertSame(1, AccountCredit::query()->where('user_id', $invoice->user_id)->count());
+    }
+
+    public function test_bank_statement_allocate_endpoint_rejects_credit_only_on_unreconciled_statement(): void
+    {
+        $admin = User::factory()->admin()->create();
+        [$invoice] = $this->createInvoicesForUser([30.00]);
+        $statement = $this->createBankStatement(35.00);
+
+        $this->actingAs($admin)->postJson(route('financeiro.bank-statements.allocate', $statement), [
+            'create_credit' => true,
+            'credit_user_id' => $invoice->user_id,
+        ])->assertStatus(422);
+
+        $this->assertSame(0, AccountCredit::query()->where('user_id', $invoice->user_id)->count());
+    }
+
     public function test_bank_statement_allocate_endpoint_rejects_credit_without_explicit_target(): void
     {
         $admin = User::factory()->admin()->create();

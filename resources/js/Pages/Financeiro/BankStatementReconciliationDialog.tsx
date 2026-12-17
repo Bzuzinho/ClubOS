@@ -417,8 +417,8 @@ export function BankStatementReconciliationDialog({
       }))
       .filter((allocation) => allocation.amount > 0);
 
-    if (invoices.length === 0 && movements.length === 0) {
-      toast.error('Indique pelo menos uma alocacao manual.');
+    if (invoices.length === 0 && movements.length === 0 && !(createCredit && creditTarget && remainingAmount > 0.009)) {
+      toast.error('Indique uma alocacao manual ou um destino explicito para o credito.');
       return;
     }
 
