@@ -2134,9 +2134,12 @@ class FinanceiroController extends Controller
             ->keyBy(fn (Movement $movement) => (string) $movement->id);
 
         $history = \App\Services\Financeiro\Wintouch\OpeningEvidence::settled($statements);
-        return $statements->map(function (BankStatement $extrato) use ($movementIdsByStatement, $movementMap, $history) {
+        $inferredCaps = MapaConciliacao::query()->whereIn('extrato_id', $statementIds)
+            ->where('regra_usada', 'cap_sale')->where('status', 'confirmado')
+            ->pluck('extrato_id')->flip();
+        return $statements->map(function (BankStatement $extrato) use ($movementIdsByStatement, $movementMap, $history, $inferredCaps) {
             return $this->serializeBankStatementForResponse($extrato, $movementIdsByStatement, $movementMap)
-                + ['cap_sale' => app(\App\Services\Financeiro\CapSale::class)->eligible($extrato), 'historico_liquidado' => $history[$extrato->id] ?? null];
+                + ['cap_sale' => false, 'cap_sale_reverse' => $inferredCaps->has($extrato->id), 'historico_liquidado' => $history[$extrato->id] ?? null];
         });
     }
 
@@ -3314,12 +3317,9 @@ class FinanceiroController extends Controller
 
     public function settleCap(Request $request, BankStatement $bankStatement): JsonResponse
     {
-        $summary = DB::transaction(function () use ($request, $bankStatement) {
-            $s = BankStatement::lockForUpdate()->findOrFail($bankStatement->id);
-            $sale = app(\App\Services\Financeiro\CapSale::class);
-            abort_unless($sale->eligible($s), 409, 'Saldo ou transferência alterados.');
-            return $sale->apply($s, (string) $request->user()->id);
-        });
+        abort_unless($request->input('action') === 'reverse_inferred_sale' && $request->boolean('confirm'), 409, 'Confirme explicitamente a correção da venda inferida.');
+        $summary = app(\App\Services\Financeiro\CapSaleCorrection::class)
+            ->reverse($bankStatement, (string) $request->user()->id);
         $this->invalidateFinanceiroCaches();
         return response()->json($summary);
     }
