@@ -100,12 +100,13 @@ final class CapSaleCorrection
             ]);
 
             $s->refresh();
+            $stockAfter = (int) $product->refresh()->stock;
             abort_unless(round((float) $s->valor_por_conciliar - $before, 2) === 5.0
                 && $payment->fresh()->status === Payment::STATUS_CONFIRMED
-                && (int) $product->refresh()->stock === $stockBefore + 1,
+                && $stockAfter === $stockBefore + 1,
                 409, 'A correção não preservou os saldos esperados. Alterações revertidas.');
 
-            return ['movement_id' => $movement->id, 'stock' => $product->stock, 'available' => $s->availableForReceipt()];
+            return ['movement_id' => $movement->id, 'stock' => $stockAfter, 'available' => $s->availableForReceipt()];
         });
     }
 }
