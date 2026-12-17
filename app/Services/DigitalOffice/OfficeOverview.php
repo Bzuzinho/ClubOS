@@ -27,9 +27,10 @@ final class OfficeOverview
         ];
 
         $budget = app(AiBudgetLedger::class)->summary();
+        $simulation = app(AiSimulationRunner::class)->read();
 
         if (! Schema::hasTable('digital_office_runs')) {
-            return ['available' => false, 'budget' => $budget, 'agent' => $agent, 'history_limit' => self::HISTORY_LIMIT, 'runs' => [], 'decision_queue' => ['available' => false, 'pending_count' => null, 'items' => []]];
+            return ['available' => false, 'budget' => $budget, 'simulation' => $simulation, 'agent' => $agent, 'history_limit' => self::HISTORY_LIMIT, 'runs' => [], 'decision_queue' => ['available' => false, 'pending_count' => null, 'items' => []]];
         }
 
         // Read projection only, never dispatch an observation on a GET or prefetch.
@@ -64,6 +65,6 @@ final class OfficeOverview
                 ];
             })->all();
 
-        return ['available' => true, 'budget' => $budget, 'agent' => $agent, 'history_limit' => self::HISTORY_LIMIT, 'runs' => $runs, 'decision_queue' => app(DecisionQueue::class)->read()];
+        return ['available' => true, 'budget' => $budget, 'simulation' => $simulation, 'agent' => $agent, 'history_limit' => self::HISTORY_LIMIT, 'runs' => $runs, 'decision_queue' => app(DecisionQueue::class)->read()];
     }
 }
