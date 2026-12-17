@@ -11,7 +11,7 @@ final class ObservationCatalogue
 {
     public static function keys(): array
     {
-        return [FinanceObservationAgent::KEY, FiscalObservationAgent::KEY, TreasuryObservationAgent::KEY, SecretaryObservationAgent::KEY];
+        return [FinanceObservationAgent::KEY, FiscalObservationAgent::KEY, TreasuryObservationAgent::KEY, SecretaryObservationAgent::KEY, CommunicationObservationAgent::KEY];
     }
 
     public static function definition(string $key): array
@@ -78,6 +78,22 @@ final class ObservationCatalogue
                     'medical_date_past' => 'Data de validade registada ultrapassada',
                     'medical_date_next_30_days' => 'Data de validade registada até 30 dias',
                     'review_athletes' => 'Atletas com sinal para revisão',
+                ],
+            ],
+            CommunicationObservationAgent::KEY => [
+                'label' => 'Observação de Comunicação',
+                'description' => 'Verifica registos recentes de entrega por destinatário através da auditoria existente: falhas esgotadas, processamento parado e referências do fornecedor em falta. Não representa toda a fila, nem prova receção humana. Não envia, reenvia, publica ou cria campanhas.',
+                'sample_label' => 'registos de entrega',
+                'web_limit' => 25,
+                'console_limit' => 100,
+                'lock' => 'digital-office:communication-observation',
+                'metrics' => [
+                    'sample' => 'Registos de entrega na amostra', 'sample_truncated' => 'Amostra parcial (1 = sim)',
+                    'pending' => 'Pendentes', 'processing' => 'Com marca de processamento', 'sent' => 'Registados como enviados',
+                    'delivered' => 'Registados como entregues', 'read' => 'Registados como lidos', 'failed' => 'Falhados',
+                    'retry_due' => 'Novas tentativas devidas', 'retry_waiting' => 'Novas tentativas futuras',
+                    'exhausted' => 'Tentativas esgotadas', 'stale_processing' => 'Processamento parado na auditoria',
+                    'missing_provider' => 'Sucessos sem fornecedor (geridos)', 'missing_provider_reference' => 'Sucessos sem referência (geridos)',
                 ],
             ],
             default => throw new InvalidArgumentException('Agente desconhecido.'),

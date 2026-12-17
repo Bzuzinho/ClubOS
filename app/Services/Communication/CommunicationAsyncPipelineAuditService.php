@@ -114,6 +114,52 @@ final class CommunicationAsyncPipelineAuditService
         ];
     }
 
+    /**
+     * Bounded, read-only view over the same recipient audit predicates.
+     * Scope is recent recipient delivery records, not distinct people or campaigns.
+     * @return array<string,int>
+     */
+    public function observeRecipientSample(int $limit): array
+    {
+        if ($limit < 1 || $limit > 100) {
+            throw new \InvalidArgumentException('Amostra de comunicação fora do limite.');
+        }
+        if (! $this->recipientRetrySchemaReady()
+            || ! Schema::hasColumns('communication_delivery_recipients', ['id', 'status', 'created_at'])) {
+            return [];
+        }
+
+        // Select identifiers only; never load addresses, tokens, error messages or content.
+        $candidates = DB::table('communication_delivery_recipients')
+            ->orderByDesc('created_at')->orderByDesc('id')
+            ->limit($limit + 1)->pluck('id');
+        $ids = $candidates->take($limit)->all();
+        $query = $this->recipientAuditQuery($ids);
+
+        return [
+            'sample' => count($ids),
+            'sample_truncated' => (int) ($candidates->count() > $limit),
+            'pending' => (clone $query)->where('status', 'pending')->count(),
+            'processing' => (clone $query)->whereNotNull('processing_at')->count(),
+            'sent' => (clone $query)->where('status', 'sent')->count(),
+            'delivered' => (clone $query)->where('status', 'delivered')->count(),
+            'read' => (clone $query)->where('status', 'read')->count(),
+            'failed' => (clone $query)->where('status', 'failed')->count(),
+            'retry_due' => $this->retryDueCount($ids),
+            'retry_waiting' => $this->retryWaitingCount($ids),
+            'exhausted' => $this->exhaustedRecipientCount($ids),
+            'stale_processing' => $this->staleProcessingCount($ids),
+            'missing_provider' => $this->managedSuccessMissingProviderCount($ids),
+            'missing_provider_reference' => $this->managedSuccessMissingProviderMessageIdCount($ids),
+        ];
+    }
+
+    private function recipientAuditQuery(?array $ids = null): \Illuminate\Database\Query\Builder
+    {
+        return DB::table('communication_delivery_recipients')
+            ->when($ids !== null, static fn ($query) => $query->whereIn('id', $ids));
+    }
+
     /** @return array<string,mixed> */
     private function schemaDetected(): array
     {
@@ -218,13 +264,13 @@ final class CommunicationAsyncPipelineAuditService
             ->count();
     }
 
-    private function retryDueCount(): int
+    private function retryDueCount(?array $ids = null): int
     {
         if (! $this->recipientRetrySchemaReady()) {
             return 0;
         }
 
-        return DB::table('communication_delivery_recipients')
+        return $this->recipientAuditQuery($ids)
             ->where('status', 'failed')
             ->whereColumn('attempt_count', '<', 'max_attempts')
             ->whereNotNull('next_attempt_at')
@@ -286,13 +332,13 @@ final class CommunicationAsyncPipelineAuditService
             ->count();
     }
 
-    private function retryWaitingCount(): int
+    private function retryWaitingCount(?array $ids = null): int
     {
         if (! $this->recipientRetrySchemaReady()) {
             return 0;
         }
 
-        return DB::table('communication_delivery_recipients')
+        return $this->recipientAuditQuery($ids)
             ->where('status', 'failed')
             ->whereColumn('attempt_count', '<', 'max_attempts')
             ->whereNotNull('next_attempt_at')
@@ -300,50 +346,50 @@ final class CommunicationAsyncPipelineAuditService
             ->count();
     }
 
-    private function exhaustedRecipientCount(): int
+    private function exhaustedRecipientCount(?array $ids = null): int
     {
         if (! $this->recipientRetrySchemaReady()) {
             return 0;
         }
 
-        return DB::table('communication_delivery_recipients')
+        return $this->recipientAuditQuery($ids)
             ->where('status', 'failed')
             ->whereColumn('attempt_count', '>=', 'max_attempts')
             ->count();
     }
 
-    private function staleProcessingCount(): int
+    private function staleProcessingCount(?array $ids = null): int
     {
         if (! $this->recipientRetrySchemaReady()) {
             return 0;
         }
 
-        return DB::table('communication_delivery_recipients')
+        return $this->recipientAuditQuery($ids)
             ->whereNotNull('processing_at')
             ->where('processing_at', '<=', now()->subMinutes(10))
             ->count();
     }
 
-    private function managedSuccessMissingProviderCount(): int
+    private function managedSuccessMissingProviderCount(?array $ids = null): int
     {
         if (! $this->recipientRetrySchemaReady()) {
             return 0;
         }
 
-        return DB::table('communication_delivery_recipients')
+        return $this->recipientAuditQuery($ids)
             ->whereNotNull('idempotency_key')
             ->whereIn('status', ['sent', 'delivered', 'read'])
             ->whereNull('provider')
             ->count();
     }
 
-    private function managedSuccessMissingProviderMessageIdCount(): int
+    private function managedSuccessMissingProviderMessageIdCount(?array $ids = null): int
     {
         if (! $this->recipientRetrySchemaReady()) {
             return 0;
         }
 
-        return DB::table('communication_delivery_recipients')
+        return $this->recipientAuditQuery($ids)
             ->whereNotNull('idempotency_key')
             ->whereIn('status', ['sent', 'delivered', 'read'])
             ->whereNull('provider_message_id')

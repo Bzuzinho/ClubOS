@@ -183,3 +183,23 @@ it('apresenta a Secretaria, encaminha para Membros e executa apenas a chave regi
         selected_agent: 'secretary.member-document-observation',
     }, expect.any(Object));
 });
+
+it('apresenta a observação de Comunicação e encaminha para o módulo sem enviar', () => {
+    render(<DigitalOfficePanel office={{ ...base, decision_queue: { available: true, pending_count: 0, items: [] },
+        additional_agents: [{ agent: {
+            key: 'communication.delivery-observation', label: 'Observação de Comunicação', mode: 'observation',
+            execution: { manual_web_limit: 25, manual_console_limit: 100, business_writes: false, external_calls: false, scheduled: false },
+            sample_label: 'registos de entrega', metric_labels: { exhausted: 'Tentativas esgotadas' },
+        }, runs: [{
+            id: 'communication-run', decision: 'review_required', sample_limit: 25,
+            external_calls: 0, finished_at: '2026-12-17T12:00:00Z', metrics: { exhausted: 1 },
+        }] }],
+    }} onRefresh={vi.fn()} />);
+    expect(screen.getByText('Até 25 registos de entrega')).toBeTruthy();
+    expect(screen.getByText('Tentativas esgotadas')).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Consultar Comunicação' }).getAttribute('href')).toBe('/comunicacao');
+    fireEvent.click(screen.getByRole('button', { name: 'Executar Observação de Comunicação' }));
+    expect(router.post).toHaveBeenCalledWith('/dashboard/gabinete-digital/observar', {
+        selected_agent: 'communication.delivery-observation',
+    }, expect.any(Object));
+});
