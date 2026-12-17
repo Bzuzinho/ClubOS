@@ -353,6 +353,13 @@ export interface Movimento {
 export interface MovimentoFinanceiro extends Movimento {
   movimento_id?: string | null;
   financial_entry_id?: string | null;
+  material_sale?: {
+    origin_label: string;
+    origin_url: string | null;
+    items: { id: string; description: string; quantity: number; unit_price: number; total: number }[];
+    receipt_url: string | null;
+    fiscal_request: { id: string; status: string; external_document_number: string | null; issued_at: string | null } | null;
+  };
   source_kind?: 'movement' | 'financial_entry' | 'material_invoice';
   invoice_id?: string | null;
   estado_pagamento_exibicao?: Movimento['estado_pagamento'] | 'nao_aplicavel';

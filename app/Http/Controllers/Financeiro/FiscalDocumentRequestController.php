@@ -183,6 +183,7 @@ class FiscalDocumentRequestController extends Controller
 
         $validated = $request->validate([
             'external_document_number' => ['required', 'string', 'max:100'],
+            'receipt_pdf' => ['nullable', 'file', 'mimes:pdf', 'max:10240'],
             'document_type' => ['nullable', Rule::in(FiscalDocumentRequest::DOCUMENT_TYPES)],
             'issued_at' => ['nullable', 'date'],
             'external_document_id' => ['nullable', 'string'],
@@ -191,7 +192,9 @@ class FiscalDocumentRequestController extends Controller
             'notes' => ['nullable', 'string'],
         ]);
 
-        $updatedRequest = $this->service->markIssued($fiscalDocumentRequest, $validated, $request->user()?->id);
+        $updatedRequest = $request->hasFile('receipt_pdf')
+            ? $this->service->attachMaterialSaleReceipt($fiscalDocumentRequest, $validated, $request->file('receipt_pdf'), $request->user()?->id)
+            : $this->service->markIssued($fiscalDocumentRequest, $validated, $request->user()?->id);
         $this->invalidateFinanceiroCaches();
 
         return response()->json([

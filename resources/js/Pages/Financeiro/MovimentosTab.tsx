@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { router, usePage } from '@inertiajs/react';
 import { Movimento, MovimentoFinanceiro, MovimentoItem, User, Supplier, CentroCusto, Product, LancamentoFinanceiro, PaymentMethod, ExtratoBancario } from './types';
 import { fetchFinanceiro } from './request';
+import { MaterialSaleDialog } from './MaterialSaleDialog';
 import { useClubSettings } from '@/hooks/useClubSettings';
 import { Button } from '@/Components/ui/button';
 import { Card } from '@/Components/ui/card';
@@ -156,6 +157,7 @@ export function MovimentosTab({
   const [documentalFilter, setDocumentalFilter] = useState<string>('all');
   const [conciliacaoFilter, setConciliacaoFilter] = useState<string>('all');
   const [dialogOpen, setDialogOpen] = useState(false);
+  const [selectedMaterialSale, setSelectedMaterialSale] = useState<MovimentoFinanceiro | null>(null);
   const [dialogReciboOpen, setDialogReciboOpen] = useState(false);
   const [dialogDeleteOpen, setDialogDeleteOpen] = useState(false);
   const [selectedMovimentoId, setSelectedMovimentoId] = useState<string | null>(null);
@@ -1530,7 +1532,7 @@ export function MovimentosTab({
       </div>
 
       <Card className="w-full">
-        <div className="space-y-3 p-3 md:hidden">
+        <div className="space-y-3 p-3 lg:hidden">
           {sortedMovimentos.length === 0 ? (
             <div className="py-8 text-center text-sm text-muted-foreground">Nenhum movimento encontrado</div>
           ) : (
@@ -1587,11 +1589,12 @@ export function MovimentosTab({
                     {movimento.read_only && (
                       <div className="text-xs text-muted-foreground">
                         {movimento.invoice_id && movimento.descricao_financeira && <div>{movimento.descricao_financeira}</div>}
-                        {movimento.invoice_id ? 'Venda de material · liquidação no Banco' : 'Entrada canónica sem Movement associado. Disponível apenas para consulta.'}
+                        {movimento.material_sale ? movimento.material_sale.origin_label : 'Entrada canónica sem Movement associado. Disponível apenas para consulta.'}
                       </div>
                     )}
 
                     <div className="flex flex-wrap gap-2 pt-1">
+                      {movimento.material_sale && <Button size="sm" variant="outline" onClick={() => setSelectedMaterialSale(movimento)}><Files size={16} className="mr-1" />Detalhe / gerir venda</Button>}
                       {actionId && (
                         <>
                           <Button size="sm" variant="outline" onClick={() => router.visit(route('financeiro.movimentos.show', actionId))}>
@@ -1637,133 +1640,75 @@ export function MovimentosTab({
           )}
         </div>
 
-        <div className="hidden w-full md:block">
+        <div className="hidden w-full lg:block">
         <Table className="w-full table-fixed">
           <TableHeader>
             <TableRow>
               <TableHead className="w-10">
-                <Checkbox
-                  checked={selectedMovimentos.size === selectableMovimentoIds.length && selectableMovimentoIds.length > 0}
-                  onCheckedChange={handleToggleAllMovimentos}
-                />
+                <Checkbox aria-label="Selecionar todos os movimentos" checked={selectedMovimentos.size === selectableMovimentoIds.length && selectableMovimentoIds.length > 0} onCheckedChange={handleToggleAllMovimentos} />
               </TableHead>
-              <TableHead className="w-[15%]">Nome</TableHead>
-              <TableHead className="w-[10%]">Classificacao</TableHead>
-              <TableHead className="w-[8%]">Tipo</TableHead>
-              <TableHead className="w-[9%]">Data Emissao</TableHead>
-              <TableHead className="w-[9%]">Vencimento</TableHead>
-              <TableHead className="w-[8%]">Valor</TableHead>
-              <TableHead className="w-[8%]">Pago</TableHead>
-              <TableHead className="w-[8%]">Em Aberto</TableHead>
-              <TableHead className="w-[8%]">Estado</TableHead>
-              <TableHead className="w-[10%]">Documentos</TableHead>
-              <TableHead className="w-[10%]">Centro Custo</TableHead>
-              <TableHead className="w-[12%]">Associacoes</TableHead>
-              <TableHead className="w-[11%] text-right">Acoes</TableHead>
+              <TableHead className="w-[30%]">Entidade / Movimento</TableHead>
+              <TableHead className="w-[16%]">Datas</TableHead>
+              <TableHead className="w-[17%] text-right">Valores</TableHead>
+              <TableHead className="w-[22%]">Estado / Documentos</TableHead>
+              <TableHead className="text-right">Ações</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
-            {sortedMovimentos.length === 0 ? (
-              <TableRow>
-                <TableCell colSpan={14} className="text-center text-muted-foreground py-8">
-                  Nenhum movimento encontrado
-                </TableCell>
-              </TableRow>
-            ) : (
-              sortedMovimentos.map((movimento) => {
-                  const movimentoValor = toNumber(movimento.valor_total);
-                  const actionId = getActionableMovimentoId(movimento);
-                  const paidAmount = getPaidAmount(movimento);
-                  const openAmount = getOpenAmount(movimento);
-                  return (
-                    <TableRow key={movimento.id}>
-                    <TableCell>
-                      <Checkbox
-                        checked={actionId ? selectedMovimentos.has(actionId) : false}
-                        disabled={!actionId}
-                        onCheckedChange={() => actionId && handleToggleMovimentoSelection(actionId)}
-                      />
-                    </TableCell>
-                    <TableCell className="font-medium break-words">
-                      <div>{getNomeDisplay(movimento)}</div>
-                      {movimento.invoice_id && movimento.descricao_financeira && <div className="text-xs text-muted-foreground">{movimento.descricao_financeira}</div>}
-                      {movimento.read_only && (
-                        <div className="text-[11px] text-muted-foreground">{movimento.invoice_id ? 'Venda de material · liquidação no Banco' : 'Entrada canónica sem Movement associado'}</div>
-                      )}
-                    </TableCell>
-                    <TableCell>{getClassificacaoBadge(movimento.classificacao)}</TableCell>
-                    <TableCell>
-                      <Badge variant="outline" className="max-w-full break-words text-center leading-tight">{movimento.tipo}</Badge>
-                    </TableCell>
-                    <TableCell>{format(new Date(movimento.data_emissao), 'dd/MM/yyyy')}</TableCell>
-                    <TableCell>{format(new Date(movimento.data_vencimento), 'dd/MM/yyyy')}</TableCell>
-                    <TableCell className="font-semibold">
-                      <span className={movimentoValor < 0 ? 'text-red-600' : 'text-green-600'}>
-                        €{movimentoValor.toFixed(2)}
-                      </span>
-                    </TableCell>
-                    <TableCell>{formatAmount(paidAmount)}</TableCell>
-                    <TableCell>{formatAmount(openAmount)}</TableCell>
-                    <TableCell>
-                      <div className="flex flex-wrap gap-1">
-                        <MovementPaymentStatusBadge status={movimento.estado_pagamento_exibicao || movimento.estado_pagamento} />
-                        <MovementConciliationStatusBadge status={movimento.estado_conciliacao} />
-                      </div>
-                    </TableCell>
-                    <TableCell><MovementDocumentStatusBadge status={movimento.estado_documental} /></TableCell>
-                    <TableCell className="text-sm break-words">{getCentroCustoName(movimento.centro_custo_id || undefined)}</TableCell>
-                    <TableCell className="text-sm text-muted-foreground break-words leading-snug">
-                      {getFaturasAssociadas(actionId) || '-'}
-                    </TableCell>
-                    <TableCell className="text-right">
-                      <div className="flex flex-wrap items-center justify-end gap-2">
-                        {actionId && (
-                          <>
-                            <Button size="sm" variant="outline" onClick={() => router.visit(route('financeiro.movimentos.show', actionId))} title="Abrir ficha do movimento">
-                              <Files size={16} />
-                            </Button>
-                            <Button size="sm" variant="ghost" onClick={() => handleEditarMovimento(actionId)} title="Editar movimento">
-                              <PencilSimple size={16} />
-                            </Button>
-                            {(movimento.estado_pagamento === 'pendente' || movimento.estado_pagamento === 'por_pagar' || movimento.estado_pagamento === 'vencido') && (
-                              <Button size="sm" variant="outline" onClick={() => handleAbrirDialogoRecibo(actionId)}>
-                                <Check size={16} className="mr-1" />
-                                Liquidar
-                              </Button>
-                            )}
-                            {movimento.estado_pagamento === 'pago' && !movimento.numero_recibo && (
-                              <Button size="sm" variant="outline" onClick={() => handleAbrirDialogoRecibo(actionId)}>
-                                <Check size={16} className="mr-1" />
-                                Recibo
-                              </Button>
-                            )}
-                            {movimento.estado_pagamento === 'pago' && movimento.numero_recibo && (
-                              <div className="flex flex-wrap items-center justify-end gap-2">
-                                <div className="text-xs text-muted-foreground break-all">Recibo: {movimento.numero_recibo}</div>
-                                <Button
-                                  size="sm"
-                                  variant="outline"
-                                  onClick={() => handleAbrirDialogoRecibo(actionId, movimento.numero_recibo, movimento.metodo_pagamento)}
-                                >
-                                  Editar Recibo
-                                </Button>
-                              </div>
-                            )}
-                            <Button size="sm" variant="ghost" onClick={() => handleDeleteSingleMovimento(actionId)}>
-                              <Trash size={16} />
-                            </Button>
-                          </>
-                        )}
-                      </div>
-                    </TableCell>
-                    </TableRow>
-                  );
-                })
-            )}
+            {sortedMovimentos.length === 0 ? <TableRow><TableCell colSpan={6} className="py-8 text-center text-muted-foreground">Nenhum movimento encontrado</TableCell></TableRow> :
+              sortedMovimentos.map(movimento => {
+                const actionId = getActionableMovimentoId(movimento);
+                const valor = toNumber(movimento.valor_total);
+                const associations = getFaturasAssociadas(actionId);
+                const description = movimento.material_sale?.items[0]?.description ?? movimento.descricao_financeira;
+                const extra = (movimento.material_sale?.items.length ?? 0) - 1;
+                return <TableRow key={movimento.id}>
+                  <TableCell className="align-top">
+                    <Checkbox aria-label="Selecionar movimento" checked={actionId ? selectedMovimentos.has(actionId) : false} disabled={!actionId} onCheckedChange={() => actionId && handleToggleMovimentoSelection(actionId)} />
+                  </TableCell>
+                  <TableCell className="align-top whitespace-normal break-words">
+                    <div className="font-semibold">{getNomeDisplay(movimento)}</div>
+                    {description && <div className="text-sm line-clamp-2" title={description}>{description}{extra > 0 ? ` + ${extra} artigo(s)` : ''}</div>}
+                    <div className="mt-1 flex flex-wrap gap-1">{getClassificacaoBadge(movimento.classificacao)}<Badge variant="outline">{movimento.tipo}</Badge></div>
+                    <div className="mt-1 text-xs text-muted-foreground">{movimento.material_sale?.origin_label ?? getCentroCustoName(movimento.centro_custo_id || undefined)}{associations ? ` · ${associations}` : ''}</div>
+                  </TableCell>
+                  <TableCell className="align-top whitespace-normal text-sm">
+                    <div>{format(new Date(movimento.data_emissao), 'dd/MM/yyyy')}</div>
+                    <div className="text-xs text-muted-foreground">Venc. {format(new Date(movimento.data_vencimento), 'dd/MM/yyyy')}</div>
+                  </TableCell>
+                  <TableCell className="align-top text-right tabular-nums whitespace-normal">
+                    <div className={`font-semibold ${valor < 0 ? 'text-red-600' : 'text-green-600'}`}>{formatAmount(valor)}</div>
+                    <div className="text-xs text-muted-foreground">Pago {formatAmount(getPaidAmount(movimento))}</div>
+                    <div className="text-xs">Aberto {formatAmount(getOpenAmount(movimento))}</div>
+                  </TableCell>
+                  <TableCell className="align-top whitespace-normal">
+                    <div className="flex flex-wrap gap-1">
+                      <MovementPaymentStatusBadge status={movimento.estado_pagamento_exibicao || movimento.estado_pagamento} />
+                      <MovementConciliationStatusBadge status={movimento.estado_conciliacao} />
+                      <MovementDocumentStatusBadge status={movimento.estado_documental} />
+                    </div>
+                    {movimento.numero_recibo && <div className="mt-1 text-xs break-words text-muted-foreground">Recibo: {movimento.numero_recibo}</div>}
+                  </TableCell>
+                  <TableCell className="align-top text-right">
+                    <div className="flex flex-wrap justify-end gap-1">
+                      {movimento.material_sale && <Button size="sm" variant="outline" onClick={() => setSelectedMaterialSale(movimento)} title="Abrir ficha da venda">Detalhe</Button>}
+                      {actionId && <>
+                        <Button size="icon" variant="ghost" title="Abrir ficha do movimento" aria-label="Abrir ficha do movimento" onClick={() => router.visit(route('financeiro.movimentos.show', actionId))}><Files size={16} /></Button>
+                        <Button size="icon" variant="ghost" title="Editar movimento" aria-label="Editar movimento" onClick={() => handleEditarMovimento(actionId)}><PencilSimple size={16} /></Button>
+                        {['pendente', 'por_pagar', 'vencido'].includes(movimento.estado_pagamento) && <Button size="sm" variant="outline" onClick={() => handleAbrirDialogoRecibo(actionId)}>Liquidar</Button>}
+                        {movimento.estado_pagamento === 'pago' && <Button size="sm" variant="outline" onClick={() => handleAbrirDialogoRecibo(actionId, movimento.numero_recibo, movimento.metodo_pagamento)}>{movimento.numero_recibo ? 'Editar recibo' : 'Recibo'}</Button>}
+                        <Button size="icon" variant="ghost" title="Apagar movimento" aria-label="Apagar movimento" onClick={() => handleDeleteSingleMovimento(actionId)}><Trash size={16} /></Button>
+                      </>}
+                    </div>
+                  </TableCell>
+                </TableRow>;
+              })}
           </TableBody>
         </Table>
         </div>
       </Card>
+
+      {selectedMaterialSale && <MaterialSaleDialog key={selectedMaterialSale.id} sale={selectedMaterialSale} paymentMethods={paymentMethods} onClose={() => setSelectedMaterialSale(null)} onChanged={refreshMovimentos} />}
 
       <Dialog open={dialogReciboOpen} onOpenChange={setDialogReciboOpen}>
         <DialogContent>

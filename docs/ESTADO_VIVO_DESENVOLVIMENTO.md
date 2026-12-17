@@ -1360,6 +1360,12 @@ No ensaio manual, ReceiptCustomerCheck compara nome e NIF da ficha canónica do 
 CapSale é mantido exclusivamente como guard de compatibilidade: elegibilidade sempre falsa e chamada direta rejeitada com HTTP 409. Um residual bancário, mesmo de 5 €, não comprova uma venda. A obrigação de material deve existir previamente no fluxo de entrega/faturação e ser conciliada como movimento real. Este lote não modifica movimentos históricos, alocações, stock, pedidos fiscais nem recibos. A revisão seletiva dos registos anteriores, comprovação do pagamento e reconciliação de setembro constituem um lote posterior. CapStockTest cobre rejeição da chamada direta e ausência de novos movimentos. CI pendente; percentagens mantidas.
 
 
+### Financeiro / Movimentos — gestão de vendas de material (17/12/2026)
+
+| Data | Módulo | Desenvolvimento / análise | Evidência | Percentagem antes | Percentagem depois | Pendências |
+|---|---|---|---|---|---|---|
+| 2026-12-17 | Financeiro / Logística | Ficha da venda canónica dentro de Movimentos, tabela de seis colunas, pagamento manual por alocação à fatura, PDF privado de recibo externo no pedido fiscal correspondente e acesso à origem exata. Bloqueio de CRUD manual sobre faturas de origem Loja/Logística e serialização da correção logística com a liquidação, preservação de alocações manuais em vendas e rollback de pagamentos manuais quando a alocação falha. | FinanceiroController; MaterialSaleDialog; MovimentosTab; FiscalDocumentRequestService; ManualInvoiceService; LogisticaFlowsTest | 91% | 91% (aguarda validação) | Duas CI verdes; nova CI sobre main atual, teste real com venda de vestuário e recibo; correção/eliminação de venda paga permanece sujeita aos fluxos de reversão da origem; não foram alterados dados produtivos. |
+
 ### 2026-12-17 · Gabinete Digital — observação nativa inicial
 
 | Data | Módulo | Desenvolvimento / análise | Evidência | Percentagem antes | Percentagem depois | Pendências |

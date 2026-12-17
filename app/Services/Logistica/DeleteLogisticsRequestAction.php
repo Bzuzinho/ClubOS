@@ -34,6 +34,11 @@ class DeleteLogisticsRequestAction
                 ->with(['items', 'financialInvoice'])
                 ->firstOrFail();
 
+            // Serialize lifecycle corrections with the canonical payment allocation.
+            if ($logisticsRequest->financial_invoice_id) {
+                Invoice::query()->whereKey($logisticsRequest->financial_invoice_id)->lockForUpdate()->first();
+            }
+
             if ($logisticsRequest->financial_invoice_id && !$this->financialGuardService->canDelete($logisticsRequest)) {
                 throw ValidationException::withMessages([
                     'request' => 'Esta requisição já possui pagamento, conciliação ou documento financeiro associado e não pode ser alterada diretamente.',
