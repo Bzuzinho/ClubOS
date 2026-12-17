@@ -20,7 +20,7 @@ export interface OfficeRun {
     finished_at: string;
     sample_limit: number;
     external_calls: number;
-    trigger_channel?: 'console' | 'web_authenticated' | null;
+    trigger_channel?: 'console' | 'web_authenticated' | 'scheduled' | null;
     metrics: Partial<Record<string, number>>;
 }
 
@@ -41,6 +41,37 @@ export interface OfficeOverview {
         prior_pending_micros: number | null;
         overrun: boolean | null;
         remaining_micros: number | null;
+    };
+    simulation?: {
+        available: boolean;
+        scenarios: Record<string, string>;
+        provider: string;
+        items: {
+            id: string;
+            scenario: string;
+            decision: Decision;
+            provider_version: string;
+            tariff_version: string;
+            sample: number;
+            comparable: number;
+            disagreements: number;
+            input_tokens: number;
+            output_tokens: number;
+            maximum_micros: number;
+            hypothetical_micros: number;
+            created_at: string;
+        }[];
+    };
+    schedule?: {
+        available: boolean;
+        enabled: boolean;
+        effective: boolean;
+        can_enable: boolean;
+        block_reason: 'unavailable' | 'emergency_stop' | 'legacy_schedule' | 'manual_observation_required' | null;
+        time: string;
+        timezone: string;
+        limit: number;
+        updated_at: string | null;
     };
     history_limit: number;
     runs: OfficeRun[];
@@ -86,6 +117,88 @@ function BudgetPanel({ budget }: { budget: NonNullable<OfficeOverview['budget']>
             {budget.prior_pending_micros !== null && budget.prior_pending_micros > 0 && <p role="alert" className="text-sm text-destructive">Existem reservas anteriores por finalizar: {euros(budget.prior_pending_micros)}. Novas reservas bloqueadas.</p>}
         </>}
         <p className="text-xs text-muted-foreground">Valores deste registo interno, não de uma fatura do fornecedor. A observação local não consome orçamento de IA.</p>
+    </Card>;
+}
+
+function SimulationPanel({ simulation }: { simulation: NonNullable<OfficeOverview['simulation']> }) {
+    const [scenario, setScenario] = useState('');
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState('');
+    return <Card className="p-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="font-semibold">Laboratório de IA</h2>
+            <Badge variant="outline">Simulação local</Badge>
+        </div>
+        <p className="text-sm text-muted-foreground">Cenários, tokens e tarifas fictícios. Não usa dados reais, não cria tarefas operacionais e não consome orçamento.</p>
+        {!simulation.available ? <p role="status">Histórico de simulações indisponível. Confirme a migração.</p> : <>
+            <form className="space-y-2" onSubmit={event => {
+                event.preventDefault();
+                if (!scenario || busy) return;
+                setBusy(true);
+                setError('');
+                router.post('/dashboard/gabinete-digital/simular', { scenario }, {
+                    preserveScroll: true,
+                    onError: errors => setError(errors.simulation ?? 'Simulação não concluída. Consulte o histórico.'),
+                    onFinish: () => setBusy(false),
+                });
+            }}>
+                <label htmlFor="ai-scenario" className="block text-sm">Cenário de teste</label>
+                <div className="flex flex-wrap gap-2">
+                    <select id="ai-scenario" value={scenario} onChange={event => setScenario(event.target.value)} disabled={busy}
+                        className="min-w-0 max-w-full rounded-md border bg-background p-2 text-sm" required>
+                        <option value="">Selecionar cenário</option>
+                        {Object.entries(simulation.scenarios).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+                    </select>
+                    <Button type="submit" disabled={!scenario || busy}>{busy ? 'A simular…' : 'Executar simulação'}</Button>
+                </div>
+                {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+            </form>
+            {!simulation.items.length ? <p className="text-sm">Ainda sem simulações.</p> : <ul className="divide-y">
+                {simulation.items.map(item => <li key={item.id} className="py-3 space-y-1">
+                    <div className="flex flex-wrap gap-2 justify-between items-center">
+                        <p className="font-medium text-sm">{simulation.scenarios[item.scenario] ?? 'Cenário desconhecido'}</p>
+                        <Badge variant="outline">{decisions[item.decision]}</Badge>
+                    </div>
+                    <p className="text-xs text-muted-foreground">{formatDate(item.created_at)} · {item.provider_version} · {item.tariff_version}</p>
+                    <p className="text-xs">Amostra fictícia: {item.sample} · Comparáveis: {item.comparable} · Divergências: {item.disagreements}</p>
+                    <p className="text-xs">Tokens fictícios: {item.input_tokens} entrada / {item.output_tokens} saída</p>
+                    <p className="text-xs">Máximo simulado: {euros(item.maximum_micros)} · Custo hipotético: {euros(item.hypothetical_micros)}</p>
+                </li>)}
+            </ul>}
+        </>}
+    </Card>;
+}
+
+const scheduleBlocks = {
+    unavailable: 'Confirme a migração do agendamento.',
+    emergency_stop: 'Bloqueio de emergência ativo no servidor.',
+    legacy_schedule: 'O agendamento financeiro anterior está ativo; não podem coexistir.',
+    manual_observation_required: 'Conclua primeiro uma observação manual e confirme o resultado.',
+} as const;
+
+function SchedulePanel({ schedule }: { schedule: NonNullable<OfficeOverview['schedule']> }) {
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState('');
+    return <Card className="p-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="font-semibold">Agendamento da observação</h2>
+            <Badge variant="outline">{schedule.effective ? 'Ativo' : schedule.enabled ? 'Bloqueado' : 'Desativado'}</Badge>
+        </div>
+        <p className="text-sm">Diariamente às {schedule.time} ({schedule.timezone}), até {schedule.limit} movimentos. Só análise local: não concilia nem emite documentos.</p>
+        {schedule.block_reason && <p className="text-sm text-muted-foreground" role="status">{scheduleBlocks[schedule.block_reason]}</p>}
+        {schedule.available && <Button type="button" variant={schedule.enabled ? 'outline' : 'default'}
+            disabled={busy || (!schedule.enabled && !schedule.can_enable)} onClick={() => {
+                if (busy) return;
+                setBusy(true);
+                setError('');
+                router.post('/dashboard/gabinete-digital/agendamento', { enabled: !schedule.enabled }, {
+                    preserveScroll: true,
+                    onError: errors => setError(errors.schedule ?? 'Não foi possível alterar o agendamento.'),
+                    onFinish: () => setBusy(false),
+                });
+            }}>{busy ? 'A guardar…' : schedule.enabled ? 'Desativar agendamento' : 'Ativar agendamento'}</Button>}
+        {schedule.updated_at && <p className="text-xs text-muted-foreground">Última alteração: {formatDate(schedule.updated_at)}</p>}
+        {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
     </Card>;
 }
 
@@ -199,12 +312,14 @@ export function DigitalOfficePanel({ office, onRefresh, refreshing = false }: {
             </div>}
             <div className="mt-3 flex flex-wrap gap-2">
                 <Badge variant="outline">Agente só de leitura</Badge>
-                <Badge variant="outline">Sem agendamento</Badge>
+                <Badge variant="outline">{office.schedule?.effective ? 'Agendamento ativo' : 'Sem agendamento'}</Badge>
                 <Badge variant="outline">Sem API externa</Badge>
             </div>
             <p className="mt-3 text-sm text-muted-foreground">O agente compara sugestões anteriores com distribuições registadas. Não confirma a correção dos pagamentos, não concilia e não emite documentos.</p>
         </Card>
+        {office.schedule && <SchedulePanel schedule={office.schedule} />}
         {office.budget && <BudgetPanel budget={office.budget} />}
+        {office.simulation && <SimulationPanel simulation={office.simulation} />}
         {office.decision_queue && <Card className="p-4 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2 className="font-semibold">Caixa de decisões</h2>
@@ -238,7 +353,7 @@ export function DigitalOfficePanel({ office, onRefresh, refreshing = false }: {
                         <h2 className="font-semibold">Última observação</h2>
                         <Badge variant="outline">{decisions[latest.decision]}</Badge>
                     </div>
-                    <p className="text-xs text-muted-foreground">{formatDate(latest.finished_at)} · {latest.trigger_channel === 'web_authenticated' ? 'Sessão autenticada' : latest.trigger_channel === 'console' ? 'Consola' : 'Origem histórica'} · Limite: {latest.sample_limit} · Chamadas externas: {latest.external_calls}</p>
+                    <p className="text-xs text-muted-foreground">{formatDate(latest.finished_at)} · {latest.trigger_channel === 'web_authenticated' ? 'Sessão autenticada' : latest.trigger_channel === 'console' ? 'Consola' : latest.trigger_channel === 'scheduled' ? 'Agendamento' : 'Origem histórica'} · Limite: {latest.sample_limit} · Chamadas externas: {latest.external_calls}</p>
                     <div className="grid gap-2 grid-cols-2 sm:grid-cols-3 xl:grid-cols-5">
                         {metricFields.map(field => {
                             const value = latest.metrics[field.key];

@@ -65,7 +65,7 @@ final class WebRouteTopologyAuditTest extends TestCase
         $route = Route::getRoutes()->getByName('dashboard');
 
         $this->assertTrue($routeFiles['routes/web_dashboard.php']['loaded']);
-        $this->assertSame(3, $routeFiles['routes/web_dashboard.php']['route_call_count']);
+        $this->assertSame(5, $routeFiles['routes/web_dashboard.php']['route_call_count']);
         $this->assertStringContainsString("require __DIR__.'/web_dashboard.php';", $webRoutes);
         $this->assertStringNotContainsString('DashboardController::class', $webRoutes);
         $this->assertStringContainsString("Route::get('/dashboard', [DashboardController::class, 'index'])", $dashboardRoutes);

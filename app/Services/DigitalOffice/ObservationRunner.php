@@ -32,7 +32,16 @@ final class ObservationRunner
         return $this->runAllowed($key, $limit, 'web_authenticated', (string) $actor->getKey());
     }
 
-    private function runAllowed(string $key, int $limit, string $source, ?string $actorId): array
+    public function runScheduled(): ?array
+    {
+        if (! app(ObservationSchedule::class)->isEnabled()) {
+            return null;
+        }
+
+        return $this->runAllowed(FinanceObservationAgent::KEY, ObservationSchedule::LIMIT, 'scheduled', null);
+    }
+
+    private function runAllowed(string $key, int $limit, string $source, ?string $actorId): ?array
     {
         app(AgentExecutionPolicy::class)->assertObservationAllowed($key, $source, $limit);
         // Explicit registry: no arbitrary class, prompt, SQL or tool execution.
@@ -48,6 +57,18 @@ final class ObservationRunner
         }
 
         try {
+            $scheduledFor = null;
+            if ($source === 'scheduled') {
+                // Check after acquiring the shared finance lock. Opt-out does not cancel a run already started.
+                if (! app(ObservationSchedule::class)->isEnabled()) {
+                    return null;
+                }
+                $scheduledFor = now(ObservationSchedule::TIMEZONE)->toDateString();
+                if (DB::table('digital_office_runs')->where('agent_key', $agent->key())->where('scheduled_for', $scheduledFor)->exists()) {
+                    return null;
+                }
+            }
+
             $id = (string) Str::uuid();
             $started = now();
             $decision = 'failed';
@@ -79,6 +100,7 @@ final class ObservationRunner
                 'mode' => 'observation',
                 'trigger_channel' => $source,
                 'triggered_by' => $actorId,
+                'scheduled_for' => $scheduledFor,
                 'decision' => $decision,
                 'sample_limit' => $limit,
                 'external_calls' => 0,

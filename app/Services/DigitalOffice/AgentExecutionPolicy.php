@@ -21,6 +21,7 @@ final class AgentExecutionPolicy
         return match ($source) {
             'web_authenticated' => $limit <= self::WEB_LIMIT,
             'console' => $limit <= self::CONSOLE_LIMIT,
+            'scheduled' => $limit === ObservationSchedule::LIMIT && app(ObservationSchedule::class)->isEnabled(),
             default => false,
         };
     }
@@ -39,7 +40,7 @@ final class AgentExecutionPolicy
             'manual_console_limit' => self::CONSOLE_LIMIT,
             'business_writes' => false,
             'external_calls' => false,
-            'scheduled' => false,
+            'scheduled' => app(ObservationSchedule::class)->isEnabled(),
         ];
     }
 }

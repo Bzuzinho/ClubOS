@@ -27,9 +27,11 @@ final class OfficeOverview
         ];
 
         $budget = app(AiBudgetLedger::class)->summary();
+        $simulation = app(AiSimulationRunner::class)->read();
+        $schedule = app(ObservationSchedule::class)->state();
 
         if (! Schema::hasTable('digital_office_runs')) {
-            return ['available' => false, 'budget' => $budget, 'agent' => $agent, 'history_limit' => self::HISTORY_LIMIT, 'runs' => [], 'decision_queue' => ['available' => false, 'pending_count' => null, 'items' => []]];
+            return ['available' => false, 'budget' => $budget, 'simulation' => $simulation, 'schedule' => $schedule, 'agent' => $agent, 'history_limit' => self::HISTORY_LIMIT, 'runs' => [], 'decision_queue' => ['available' => false, 'pending_count' => null, 'items' => []]];
         }
 
         // Read projection only, never dispatch an observation on a GET or prefetch.
@@ -59,11 +61,11 @@ final class OfficeOverview
                     'finished_at' => Carbon::parse($row->finished_at)->toIso8601String(),
                     'sample_limit' => (int) $row->sample_limit,
                     'external_calls' => (int) $row->external_calls,
-                    'trigger_channel' => in_array($row->trigger_channel, ['console', 'web_authenticated'], true) ? $row->trigger_channel : null,
+                    'trigger_channel' => in_array($row->trigger_channel, ['console', 'web_authenticated', 'scheduled'], true) ? $row->trigger_channel : null,
                     'metrics' => (object) $metrics,
                 ];
             })->all();
 
-        return ['available' => true, 'budget' => $budget, 'agent' => $agent, 'history_limit' => self::HISTORY_LIMIT, 'runs' => $runs, 'decision_queue' => app(DecisionQueue::class)->read()];
+        return ['available' => true, 'budget' => $budget, 'simulation' => $simulation, 'schedule' => $schedule, 'agent' => $agent, 'history_limit' => self::HISTORY_LIMIT, 'runs' => $runs, 'decision_queue' => app(DecisionQueue::class)->read()];
     }
 }

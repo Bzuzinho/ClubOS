@@ -21,6 +21,7 @@ return Application::configure(basePath: dirname(__DIR__))
     )
     ->withCommands([
         \App\Console\Commands\DigitalOffice\ObserveAgentCommand::class,
+        \App\Console\Commands\DigitalOffice\ScheduledObservationCommand::class,
         \App\Console\Commands\DigitalOffice\AgentHistoryCommand::class,
         \App\Console\Commands\DigitalOffice\DecisionSyncCommand::class,
         \App\Console\Commands\DigitalOffice\DecisionReviewCommand::class,

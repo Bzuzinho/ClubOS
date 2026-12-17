@@ -1406,6 +1406,20 @@ Financeiro > Banco apresenta a correção apenas em linhas com mapa confirmado c
 | 2026-12-17 | Gabinete Digital | Livro transacional de reservas em micro-EUR, bloqueio global e idempotência, liquidação de custo real e reconciliação de pendências; projeção administrativa e limite de 0 EUR desativado. PR #446 verde e integrada. | AiBudgetLedger, config/digital_office.php, migrations budget, AiBudgetLedgerTest, PostgresAiBudgetConcurrencyTest e painel | 40% | 45% (parcial, CI desta fase pendente) | CI, deploy, primeira observação real, adaptador simulado, tarifas, controlo de fornecedor, autorização de ativação, agendamento e Dot. |
 
 
+### 2026-12-17 · Gabinete Digital — laboratório de IA simulado
+
+| Data | Módulo | Desenvolvimento / análise | Evidência | Percentagem antes | Percentagem depois | Pendências |
+|---|---|---|---|---:|---:|---|
+| 2026-12-17 | Gabinete Digital | Contrato tipado de adaptador, simulação local com três fixtures, cálculo inteiro de tarifas fictícias, POST administrativo e histórico separado. PR #447 verde e integrada; nenhum custo real ou ação de negócio. | AiAssessmentProvider; SimulatedAiProvider; AiCostCalculator; AiSimulationRunner; AiSimulationTest; laboratório no Dashboard; migration e baseline | 45% | 50% (parcial, CI pendente) | CI, deploy, primeira observação real, tarifas e adaptador real apenas com autorização, agendamento, agentes e Dot. |
+
+
+### 2026-12-17 · Gabinete Digital — agendamento local com opt-in
+
+| Data | Módulo | Desenvolvimento / análise | Evidência | Percentagem antes | Percentagem depois | Pendências |
+|---|---|---|---|---:|---:|---|
+| 2026-12-17 | Gabinete Digital | Scheduler diário 06:30 Lisboa, amostra fixa 25, opção administrativa por defeito desligada após ensaio manual; proteção legacy e emergência, lock partilhado e unicidade por agente/dia. PR #450 verde e integrada. | ObservationSchedule; ScheduledObservationCommand; ObservationScheduleTest; Dashboard; migration scheduled_for; routes/console.php | 50% | 55% (fluxo local parcial, CI pendente) | CI, deploy, primeira observação real, confirmação do cron VM, ativação explícita, agentes especializados, API e Dot. |
+
+
 ### Financeiro / Movimentos — gestão de vendas de material (17/12/2026)
 
 | Data | Módulo | Desenvolvimento / análise | Evidência | Percentagem antes | Percentagem depois | Pendências |

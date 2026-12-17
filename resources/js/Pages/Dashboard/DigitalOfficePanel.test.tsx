@@ -84,3 +84,31 @@ it('distingue orçamento desativado e reservas de custo registado', () => {
     expect(screen.getByText('Custo registado')).toBeTruthy();
     expect(screen.getByText('Disponível para reservar')).toBeTruthy();
 });
+
+
+it('executa somente o cenário fictício escolhido e distingue simulações do histórico real', () => {
+    render(<DigitalOfficePanel office={{ ...base, simulation: {
+        available: true, scenarios: { divergences: 'Divergências na amostra' }, provider: 'simulated-v1', items: [],
+    } }} onRefresh={vi.fn()} />);
+    expect(screen.getByText('Simulação local')).toBeTruthy();
+    expect(screen.getByText('Ainda sem simulações.')).toBeTruthy();
+    const button = screen.getByRole('button', { name: 'Executar simulação' }) as HTMLButtonElement;
+    expect(button.disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText('Cenário de teste'), { target: { value: 'divergences' } });
+    fireEvent.click(button);
+    expect(router.post).toHaveBeenCalledWith('/dashboard/gabinete-digital/simular', { scenario: 'divergences' }, expect.any(Object));
+});
+
+
+it('bloqueia a ativação até existir observação manual e permite opt-in explícito', () => {
+    const schedule = {
+        available: true, enabled: false, effective: false, can_enable: false,
+        block_reason: 'manual_observation_required' as const, time: '06:30', timezone: 'Europe/Lisbon', limit: 25, updated_at: null,
+    };
+    const { rerender } = render(<DigitalOfficePanel office={{ ...base, schedule }} onRefresh={vi.fn()} />);
+    const button = screen.getByRole('button', { name: 'Ativar agendamento' }) as HTMLButtonElement;
+    expect(button.disabled).toBe(true);
+    rerender(<DigitalOfficePanel office={{ ...base, schedule: { ...schedule, can_enable: true, block_reason: null } }} onRefresh={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Ativar agendamento' }));
+    expect(router.post).toHaveBeenCalledWith('/dashboard/gabinete-digital/agendamento', { enabled: true }, expect.any(Object));
+});
