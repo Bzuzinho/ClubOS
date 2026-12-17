@@ -163,3 +163,23 @@ it('não permite executar Tesouraria quando a caixa de decisões está indispon�
     expect(screen.getByText('Observação de Tesouraria')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Executar Observação de Tesouraria' })).toBeNull();
 });
+
+it('apresenta a Secretaria, encaminha para Membros e executa apenas a chave registada', () => {
+    render(<DigitalOfficePanel office={{ ...base, decision_queue: { available: true, pending_count: 0, items: [] },
+        additional_agents: [{ agent: {
+            key: 'secretary.member-document-observation', label: 'Observação de Secretaria', mode: 'observation',
+            execution: { manual_web_limit: 25, manual_console_limit: 100, business_writes: false, external_calls: false, scheduled: false },
+            sample_label: 'membros ativos', metric_labels: { review_athletes: 'Atletas com sinal para revisão' },
+        }, runs: [{
+            id: 'secretary-run', decision: 'review_required', sample_limit: 25,
+            external_calls: 0, finished_at: '2026-12-17T12:00:00Z', metrics: { review_athletes: 3 },
+        }] }],
+    }} onRefresh={vi.fn()} />);
+    expect(screen.getByText('Até 25 membros ativos')).toBeTruthy();
+    expect(screen.getByText('Atletas com sinal para revisão')).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Consultar Membros' }).getAttribute('href')).toBe('/membros');
+    fireEvent.click(screen.getByRole('button', { name: 'Executar Observação de Secretaria' }));
+    expect(router.post).toHaveBeenCalledWith('/dashboard/gabinete-digital/observar', {
+        selected_agent: 'secretary.member-document-observation',
+    }, expect.any(Object));
+});

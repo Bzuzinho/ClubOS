@@ -11,7 +11,7 @@ final class ObservationCatalogue
 {
     public static function keys(): array
     {
-        return [FinanceObservationAgent::KEY, FiscalObservationAgent::KEY, TreasuryObservationAgent::KEY];
+        return [FinanceObservationAgent::KEY, FiscalObservationAgent::KEY, TreasuryObservationAgent::KEY, SecretaryObservationAgent::KEY];
     }
 
     public static function definition(string $key): array
@@ -60,6 +60,24 @@ final class ObservationCatalogue
                     'gross_debt_eur' => 'Bruto em aberto (€)', 'available_credit_eur' => 'Créditos disponíveis (€)',
                     'manual_adjustment_eur' => 'Ajustes manuais (€)', 'net_balance_eur' => 'Saldo líquido (€, positivo = devedor)',
                     'classified_overdue_eur' => 'Classificado como vencido (€)',
+                ],
+            ],
+            SecretaryObservationAgent::KEY => [
+                'label' => 'Observação de Secretaria',
+                'description' => 'Amostra de membros ativos por ordem de ID; analisa os atletas desportivamente ativos, estados documentais e datas registadas. Um sinal não certifica validade, obrigações ou aptidão médica. Não abre anexos, altera registos ou envia avisos.',
+                'sample_label' => 'membros ativos',
+                'web_limit' => 25,
+                'console_limit' => 100,
+                'lock' => 'digital-office:secretary-observation',
+                'metrics' => [
+                    'sample' => 'Membros ativos na amostra', 'sample_truncated' => 'Amostra parcial (1 = sim)',
+                    'active_athletes' => 'Atletas ativos analisados',
+                    'registration_file_unrecorded' => 'Ficha sem ficheiro na configuração',
+                    'rgpd_unvalidated' => 'RGPD sem validação registada', 'federation_unvalidated' => 'Federação sem validação registada',
+                    'medical_date_unrecorded' => 'Atestado sem data válida registada',
+                    'medical_date_past' => 'Data de validade registada ultrapassada',
+                    'medical_date_next_30_days' => 'Data de validade registada até 30 dias',
+                    'review_athletes' => 'Atletas com sinal para revisão',
                 ],
             ],
             default => throw new InvalidArgumentException('Agente desconhecido.'),
