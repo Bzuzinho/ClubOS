@@ -63,8 +63,8 @@ final class AccountCreditService
             }
 
             $credit = AccountCredit::query()->create([
-                'user_id' => $options['user_id'] ?? $lockedPayment->user_id,
-                'family_id' => $options['family_id'] ?? $lockedPayment->family_id,
+                'user_id' => !empty($options['explicit_credit_target']) ? ($options['user_id'] ?? null) : ($options['user_id'] ?? $lockedPayment->user_id),
+                'family_id' => !empty($options['explicit_credit_target']) ? ($options['family_id'] ?? null) : ($options['family_id'] ?? $lockedPayment->family_id),
                 'payment_id' => $lockedPayment->id,
                 'amount' => $requestedAmount,
                 'remaining_amount' => $requestedAmount,
