@@ -4,6 +4,7 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Concerns\HasVersion4Uuids as HasUuids;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -45,6 +46,27 @@ class Movement extends Model
         'data_vencimento' => 'date',
         'valor_total' => 'decimal:2',
     ];
+
+    /**
+     * Reversed cap_sale shortcuts are not real sales. Keep their accounting
+     * and stock audit records, but omit them from operational movement lists.
+     */
+    public function scopeCorrectedInferredCapSales(Builder $query): Builder
+    {
+        return $query->where('estado_pagamento', 'cancelado')
+            ->where('classificacao', 'receita')
+            ->where('tipo', 'material')
+            ->where('origem_tipo', 'stock')
+            ->whereNull('origem_id')
+            ->where('valor_total', 5)
+            ->where('referencia_pagamento', 'like', 'touca-%')
+            ->where('observacoes', 'like', '%Correção de venda inferida pelo residual bancário; sem devolução de dinheiro.%');
+    }
+
+    public function scopeWithoutCorrectedInferredCapSales(Builder $query): Builder
+    {
+        return $query->whereNotIn('movements.id', self::query()->correctedInferredCapSales()->select('movements.id'));
+    }
 
     /** Club decision for this grant only. Do not exempt other municipal receipts. */
     public function isMunicipalPid2526(): bool
