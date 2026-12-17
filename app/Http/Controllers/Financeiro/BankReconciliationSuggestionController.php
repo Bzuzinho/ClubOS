@@ -575,7 +575,8 @@ class BankReconciliationSuggestionController extends Controller
             ->values()
             ->all();
 
-        if ($invoiceAllocations === [] && $movementAllocations === [] && $financialEntryAllocations === []) {
+        if ($invoiceAllocations === [] && $movementAllocations === [] && $financialEntryAllocations === []
+            && !(bool) ($data['create_credit'] ?? false)) {
             throw ValidationException::withMessages([
                 'allocations' => 'Indique pelo menos uma alocacao de fatura ou movimento.',
             ]);
