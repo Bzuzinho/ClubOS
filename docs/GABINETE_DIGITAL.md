@@ -34,3 +34,14 @@ Não há agendador novo, fornecedor de IA pago, credenciais, integração Dot ou
 Aceder a Início → Gabinete Digital (administração). A subvista usa a rota existente de Dashboard com section=gabinete-digital; a autorização é verificada no servidor pela AdministratorAuthority, não pelo nome editável de um tipo. O link é exposto apenas à autoridade administrativa efetiva. A projeção mostra o agente financeiro e as últimas 20 execuções reais em modo observation, métricas agregadas selecionadas por whitelist, disponibilidade do schema e estado da última execução. A atualização é GET exclusivamente de leitura. Não dispara trabalhos. As contagens são de execuções e não de movimentos únicos nem decisões pendentes. Se não houver execuções, apresentar estado vazio; não inventar dados. Nenhuma nova migração ou rota web.
 
 O painel não cria tarefas nem permite aprovar ou executar operações; o próximo lote é a caixa persistente de decisões com trilho de autorização. A execução inicial permanece manual na consola. A UI e controlos de acesso têm testes backend/frontend adicionados; CI e ensaio real continuam necessários. O deploy do nível 0 ainda decorria no início deste lote.
+
+
+## Nível 0.2 — caixa persistente de triagem
+
+Cada execução financeira de observação com review_required, insufficient_evidence ou failed gera uma única tarefa vinculada por UUID. A criação é transacional com o histórico; não há tarefa por cada movimento, nem deduplicação de divergências entre execuções distintas. A concordância observada não gera tarefa nem certifica pagamentos.
+
+Após aplicar a migração, o operador pode recuperar observações anteriores com `php artisan agents:decisions-sync --limit=100` (repetível, só inclui execuções elegíveis ainda sem tarefa). O painel administrativo apresenta a contagem real de pendentes e até 20 tarefas, pendentes primeiro. Consultar o painel não cria tarefas.
+
+Triagem manual de consola: `php artisan agents:decision-review UUID_TAREFA UUID_ADMIN acknowledged investigation_required`. Aceita acknowledged com investigation_required, evidence_requested ou technical_followup; dismissed com duplicate_observation ou outdated_observation. A identidade é **declarada pelo operador com acesso à consola** e validada como administrador canónico, não autenticada pelo ClubOS nessa sessão. Não equivale a assinatura, aprovação fiscal ou resolução da divergência. A transição é única, só a partir de pending. A UI continua em leitura; será necessária uma ação web autenticada e auditável para aprovações efetivas futuras.
+
+Nenhuma alteração a pagamentos, material, recibos ou alocações e nenhuma ligação à API/Dot; não existe agendamento. CI, migração e ensaio real pendentes.

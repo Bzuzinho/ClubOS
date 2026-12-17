@@ -27,3 +27,17 @@ it('mostra divergências reais e filtra observações sem as transformar em tare
     fireEvent.change(screen.getByLabelText('Filtrar histórico'), { target: { value: 'failed' } });
     expect(screen.getByText('Sem execuções nesta seleção.')).toBeTruthy();
 });
+
+
+it('mostra tarefas persistidas, distintas das classificações do histórico', () => {
+    render(<DigitalOfficePanel office={{ ...base, decision_queue: {
+        available: true, pending_count: 7, items: [
+            { id: 'task-a', run_id: 'run-a', kind: 'review_required', status: 'pending', created_at: '2026-12-17T12:00:00Z', reviewed_at: null },
+        ],
+    } }} onRefresh={vi.fn()} />);
+    expect(screen.getByText('Caixa de decisões')).toBeTruthy();
+    expect(screen.getByText('7 pendentes')).toBeTruthy();
+    expect(screen.getByText('Pendente')).toBeTruthy();
+    expect(screen.getByText('Tarefa: task-a')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /aprovar/i })).toBeNull();
+});

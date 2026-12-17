@@ -45,6 +45,8 @@ final class OfficeOverviewTest extends TestCase
             ->assertJsonPath('props.office.runs.0.metrics.wrong_amount', 3)
             ->assertJsonMissingPath('props.office.runs.0.metrics.private_data');
         $this->assertDatabaseCount('digital_office_runs', 1);
+        $this->assertDatabaseCount('digital_office_decisions', 0);
+        $response->assertJsonPath('props.office.decision_queue.pending_count', 0);
         Http::assertNothingSent();
 
         $this->viewAs($admin, '/dashboard?mode=admin')->assertJsonPath(

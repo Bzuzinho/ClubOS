@@ -27,7 +27,26 @@ export interface OfficeOverview {
     agent: { key: string; label: string; mode: 'observation' };
     history_limit: number;
     runs: OfficeRun[];
+    decision_queue?: {
+        available: boolean;
+        pending_count: number | null;
+        items: {
+            id: string;
+            run_id: string;
+            kind: Decision;
+            status: 'pending' | 'acknowledged' | 'dismissed' | 'unknown';
+            created_at: string;
+            reviewed_at: string | null;
+        }[];
+    };
 }
+
+const queueStatus = {
+    pending: 'Pendente',
+    acknowledged: 'Encaminhada',
+    dismissed: 'Arquivada',
+    unknown: 'Estado desconhecido',
+} as const;
 
 const reviewText: Record<Decision, string> = {
     review_required: 'Conferir as divergências no Banco e respetivos documentos antes de decidir. Esta análise não identifica por si só a alocação correta.',
@@ -82,6 +101,27 @@ export function DigitalOfficePanel({ office, onRefresh, refreshing = false }: {
             </div>
             <p className="mt-3 text-sm text-muted-foreground">O agente compara sugestões anteriores com distribuições registadas. Não confirma a correção dos pagamentos, não concilia e não emite documentos.</p>
         </Card>
+        {office.decision_queue && <Card className="p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="font-semibold">Caixa de decisões</h2>
+                {office.decision_queue.available && <Badge variant="outline">{office.decision_queue.pending_count} pendentes</Badge>}
+            </div>
+            <p className="text-sm text-muted-foreground">Tarefas de triagem por execução, não por movimento. Encaminhar ou arquivar uma tarefa não valida uma conciliação.</p>
+            {!office.decision_queue.available ? <p role="status">Caixa indisponível. Confirme a migração.</p>
+                : !office.decision_queue.items.length ? <p className="text-sm">Sem tarefas registadas.</p>
+                : <ul className="divide-y">
+                    {office.decision_queue.items.map(item => <li key={item.id} className="flex flex-wrap justify-between gap-2 py-3">
+                        <div className="min-w-0">
+                            <p className="text-sm font-medium">{decisions[item.kind]}</p>
+                            <p className="text-xs text-muted-foreground">{formatDate(item.created_at)}{item.reviewed_at && ' · Triagem: ' + formatDate(item.reviewed_at)}</p>
+                            <p className="text-xs text-muted-foreground break-all">Execução: {item.run_id}</p>
+                            <p className="text-xs text-muted-foreground break-all">Tarefa: {item.id}</p>
+                        </div>
+                        <Badge variant="outline">{queueStatus[item.status]}</Badge>
+                    </li>)}
+                </ul>}
+            <p className="text-xs text-muted-foreground">Até 20 tarefas, pendentes primeiro. A triagem é registada na consola; não há aprovação financeira pelo painel.</p>
+        </Card>}
         {!office.available ? <Card className="p-4"><p role="status">Histórico indisponível. Confirme a migração do Gabinete Digital.</p></Card>
             : !latest ? <Card className="p-4"><h2 className="font-semibold">Ainda sem execuções</h2><p className="mt-2 text-sm text-muted-foreground">A primeira observação é iniciada por um operador autorizado na consola. Atualizar o histórico não executa o agente.</p></Card>
             : <>
