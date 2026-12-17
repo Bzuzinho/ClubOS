@@ -31,6 +31,7 @@ interface Props {
         upcomingEvents: number;
         monthlyRevenue: number;
     };
+    digitalOfficeUrl?: string | null;
     recentEvents: Event[];
     recentActivity: FinancialEntry[];
     minorsWithoutGuardian?: {
@@ -63,7 +64,7 @@ interface PageProps {
     };
 }
 
-export default function Dashboard({ stats, recentEvents = [], recentActivity = [], minorsWithoutGuardian }: Props) {
+export default function Dashboard({ stats, recentEvents = [], recentActivity = [], minorsWithoutGuardian, digitalOfficeUrl }: Props) {
     const { communicationAlerts } = usePage<PageProps & Record<string, unknown>>().props;
     // Validação de dados
     const toNumber = (value: unknown, fallback = 0) => {
@@ -149,6 +150,15 @@ export default function Dashboard({ stats, recentEvents = [], recentActivity = [
 
             <div className={moduleViewportClass}>
                 <div className={`${moduleScrollableContentClass} space-y-2 sm:space-y-3`}>
+                {digitalOfficeUrl && (
+                    <Card className="flex flex-col gap-3 p-3 sm:flex-row sm:items-center sm:justify-between">
+                        <div>
+                            <h2 className="text-sm font-semibold">Gabinete Digital</h2>
+                            <p className="text-xs text-muted-foreground">Agentes, histórico de observações e sinais para revisão.</p>
+                        </div>
+                        <Button variant="outline" onClick={() => router.visit(digitalOfficeUrl)}>Abrir Gabinete Digital</Button>
+                    </Card>
+                )}
                 {/* Stats Cards - 5 cards */}
                 <div className="grid gap-2 grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
                     {statsConfig.map((stat) => {

@@ -1,0 +1,29 @@
+import { fireEvent, render, screen } from '@testing-library/react';
+import { expect, it, vi } from 'vitest';
+import { DigitalOfficePanel, type OfficeOverview } from './DigitalOfficePanel';
+
+const base: OfficeOverview = {
+    available: true,
+    agent: { key: 'finance.reconciliation-observation', label: 'Observação da conciliação bancária', mode: 'observation' },
+    history_limit: 20,
+    runs: [],
+};
+
+it('distingue ausência de evidência de uma execução e atualiza só o histórico', () => {
+    const refresh = vi.fn();
+    render(<DigitalOfficePanel office={base} onRefresh={refresh} />);
+    expect(screen.getByText('Ainda sem execuções')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Atualizar histórico' }));
+    expect(refresh).toHaveBeenCalledTimes(1);
+});
+
+it('mostra divergências reais e filtra observações sem as transformar em tarefas', () => {
+    render(<DigitalOfficePanel office={{ ...base, runs: [
+        { id: 'a', decision: 'review_required', finished_at: '2026-12-17T12:00:00Z', sample_limit: 250, external_calls: 0, metrics: { sample: 8, wrong_amount: 2 } },
+        { id: 'b', decision: 'insufficient_evidence', finished_at: '2026-12-16T12:00:00Z', sample_limit: 250, external_calls: 0, metrics: { sample: 1 } },
+    ] }} onRefresh={vi.fn()} />);
+    expect(screen.getByText('Montante divergente')).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Consultar Financeiro' })).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('Filtrar histórico'), { target: { value: 'failed' } });
+    expect(screen.getByText('Sem execuções nesta seleção.')).toBeTruthy();
+});

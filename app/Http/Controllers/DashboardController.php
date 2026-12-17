@@ -20,6 +20,8 @@ use App\Services\Members\MemberIdentityDisplayResolver;
 use App\Services\Members\MinorWithoutGuardianService;
 use App\Services\Performance\AuthenticatedModuleWarmupService;
 use App\Services\AccessControl\UserTypeAccessControlService;
+use App\Services\AccessControl\AdministratorAuthority;
+use App\Services\DigitalOffice\OfficeOverview;
 use App\Services\Family\FamilyService;
 use App\Services\Eventos\EventAudienceResolver;
 use Illuminate\Support\Collection;
@@ -57,6 +59,17 @@ class DashboardController extends Controller
     {
         /** @var User $user */
         $user = auth()->user();
+
+        // This read-only administrative subview shares the existing dashboard route.
+        // An editable user-type name or access to the generic dashboard is not authority.
+        if (request()->string('section')->value() === 'gabinete-digital') {
+            abort_unless(app(AdministratorAuthority::class)->isAdministrator($user), 403);
+
+            return Inertia::render('Dashboard/DigitalOffice', [
+                'office' => app(OfficeOverview::class)->read(),
+            ]);
+        }
+
         $accessControl = app(UserTypeAccessControlService::class)->getCurrentUserAccess($user);
         $familyService = app(FamilyService::class);
 
@@ -125,6 +138,8 @@ class DashboardController extends Controller
 
         return Inertia::render('Dashboard', [
             'stats' => $stats,
+            'digitalOfficeUrl' => app(AdministratorAuthority::class)->isAdministrator($user)
+                ? route('dashboard', ['mode' => 'admin', 'section' => 'gabinete-digital']) : null,
             'recentEvents' => $recentEvents,
             'recentActivity' => $recentActivity,
             'userTypes' => $userTypes,

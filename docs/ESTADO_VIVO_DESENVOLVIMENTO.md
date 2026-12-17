@@ -1369,3 +1369,10 @@ CapSale é mantido exclusivamente como guard de compatibilidade: elegibilidade s
 ### 2026-12-17 · Correção seletiva das vendas de touca inferidas
 
 Financeiro > Banco apresenta a correção apenas em linhas com mapa confirmado cap_sale. CapSaleCorrection exige confirmação explícita, origem de setembro, identidade integral do movimento, uma única alocação de 5 €, pedido fiscal não emitido e saída de stock original. Reutiliza a reabertura canónica exclusivamente para essa alocação, cancela movimento e entrada sem eliminar o histórico, regista reposição no ledger, conserva o pagamento e restantes alocações e verifica o incremento de 5 € por conciliar. Não há devolução bancária, emissão fiscal nem reatribuição presumida do saldo. PaymentAllocationFlowTest cobre o caminho seletivo, repetição e bloqueio fiscal. Percentagens mantidas; CI e aplicação individual em produção pendentes.
+
+
+### 2026-12-17 · Gabinete Digital — painel administrativo
+
+| Data | Módulo | Desenvolvimento / análise | Evidência | Percentagem antes | Percentagem depois | Pendências |
+|---|---|---|---|---:|---:|---|
+| 2026-12-17 | Gabinete Digital | Subvista administrativa read-only no Dashboard, autorização canónica, histórico real e classificação da última observação, filtro de execuções e estado vazio. | OfficeOverview; DashboardController; Dashboard/DigitalOffice; OfficeOverviewTest; DigitalOfficePanel.test | 10% | 20% (base parcial, não operacional) | CI, deploy, ensaio real e caixa persistente de decisões; execução web, API e Dot não ligados. |
