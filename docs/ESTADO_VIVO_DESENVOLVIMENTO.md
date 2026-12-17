@@ -1365,3 +1365,10 @@ CapSale é mantido exclusivamente como guard de compatibilidade: elegibilidade s
 | Data | Módulo | Desenvolvimento / análise | Evidência | Percentagem antes | Percentagem depois | Pendências |
 |---|---|---|---|---:|---:|---|
 | 2026-12-17 | Gabinete Digital | Registo explícito de agente de observação financeira, histórico agregado e comandos manuais sem chamada externa nem escrita financeira. | `app/Services/DigitalOffice`, `digital_office_runs`, `tests/Feature/DigitalOffice/ObservationAgentTest.php`, `docs/GABINETE_DIGITAL.md` | Planeado | 10% (base parcial, não operacional) | CI, migration, staging e caixa de decisões; API, orçamento executável, permissões web e Dot ainda não integrados. |
+
+
+### 2026-12-17 · Gabinete Digital — painel administrativo
+
+| Data | Módulo | Desenvolvimento / análise | Evidência | Percentagem antes | Percentagem depois | Pendências |
+|---|---|---|---|---:|---:|---|
+| 2026-12-17 | Gabinete Digital | Subvista administrativa read-only no Dashboard, autorização canónica, histórico real e classificação da última observação, filtro de execuções e estado vazio. | OfficeOverview; DashboardController; Dashboard/DigitalOffice; OfficeOverviewTest; DigitalOfficePanel.test | 10% | 20% (base parcial, não operacional) | CI, deploy, ensaio real e caixa persistente de decisões; execução web, API e Dot não ligados. |

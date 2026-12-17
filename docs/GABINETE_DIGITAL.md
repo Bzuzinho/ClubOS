@@ -28,3 +28,9 @@ Classificações: review_required (divergência ou ambiguidade), insufficient_ev
 5. Validar integração do Dot por acesso restrito e estabelecer passagem para conta institucional só após estabilização.
 
 Não há agendador novo, fornecedor de IA pago, credenciais, integração Dot ou envio externo neste nível. Não foi realizado deploy nem testes locais neste ambiente (PHP/Composer indisponíveis); aguardar CI.
+
+## Nível 0.1 — superfície de supervisão administrativa
+
+Aceder a Início → Gabinete Digital (administração). A subvista usa a rota existente de Dashboard com section=gabinete-digital; a autorização é verificada no servidor pela AdministratorAuthority, não pelo nome editável de um tipo. O link é exposto apenas à autoridade administrativa efetiva. A projeção mostra o agente financeiro e as últimas 20 execuções reais em modo observation, métricas agregadas selecionadas por whitelist, disponibilidade do schema e estado da última execução. A atualização é GET exclusivamente de leitura. Não dispara trabalhos. As contagens são de execuções e não de movimentos únicos nem decisões pendentes. Se não houver execuções, apresentar estado vazio; não inventar dados. Nenhuma nova migração ou rota web.
+
+O painel não cria tarefas nem permite aprovar ou executar operações; o próximo lote é a caixa persistente de decisões com trilho de autorização. A execução inicial permanece manual na consola. A UI e controlos de acesso têm testes backend/frontend adicionados; CI e ensaio real continuam necessários. O deploy do nível 0 ainda decorria no início deste lote.
