@@ -1397,3 +1397,10 @@ Financeiro > Banco apresenta a correção apenas em linhas com mapa confirmado c
 | Data | Módulo | Desenvolvimento / análise | Evidência | Percentagem antes | Percentagem depois | Pendências |
 |---|---|---|---|---:|---:|---|
 | 2026-12-17 | Gabinete Digital | Política deny-by-default para observação; execução manual autenticada no painel com amostra fixa 25, throttle e origem auditável, sem alteração de negócio. | AgentExecutionPolicy; ObservationController; ObservationRunner; ObservationWebTest; DigitalOfficePanel; migration run_trigger; contrato de rotas | 35% | 40% (parcial, CI pendente) | CI, deploy, primeira observação real, desempenho, orçamento, agendamento e Dot. |
+
+
+### 2026-12-17 · Gabinete Digital — orçamento e reservas internas de IA
+
+| Data | Módulo | Desenvolvimento / análise | Evidência | Percentagem antes | Percentagem depois | Pendências |
+|---|---|---|---|---:|---:|---|
+| 2026-12-17 | Gabinete Digital | Livro transacional de reservas em micro-EUR, bloqueio global e idempotência, liquidação de custo real e reconciliação de pendências; projeção administrativa e limite de 0 EUR desativado. PR #446 verde e integrada. | AiBudgetLedger, config/digital_office.php, migrations budget, AiBudgetLedgerTest, PostgresAiBudgetConcurrencyTest e painel | 40% | 45% (parcial, CI desta fase pendente) | CI, deploy, primeira observação real, adaptador simulado, tarifas, controlo de fornecedor, autorização de ativação, agendamento e Dot. |

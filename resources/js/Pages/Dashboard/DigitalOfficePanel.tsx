@@ -30,6 +30,18 @@ export interface OfficeOverview {
         key: string; label: string; mode: 'observation';
         execution?: { manual_web_limit: number; manual_console_limit: number; business_writes: boolean; external_calls: boolean; scheduled: boolean };
     };
+    budget?: {
+        available: boolean;
+        period: string;
+        currency: 'EUR';
+        reservations_enabled: boolean;
+        limit_micros: number;
+        spent_micros: number | null;
+        reserved_micros: number | null;
+        prior_pending_micros: number | null;
+        overrun: boolean | null;
+        remaining_micros: number | null;
+    };
     history_limit: number;
     runs: OfficeRun[];
     decision_queue?: {
@@ -46,6 +58,35 @@ export interface OfficeOverview {
             review_channel?: 'console_declared' | 'web_authenticated' | null;
         }[];
     };
+}
+
+const euros = (micros: number | null) => micros === null ? '—' :
+    new Intl.NumberFormat('pt-PT', { style: 'currency', currency: 'EUR', minimumFractionDigits: 2, maximumFractionDigits: 6 }).format(micros / 1_000_000);
+
+function BudgetPanel({ budget }: { budget: NonNullable<OfficeOverview['budget']> }) {
+    return <Card className="p-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="font-semibold">Orçamento de IA</h2>
+            <Badge variant="outline">{budget.reservations_enabled ? 'Reservas permitidas' : 'Reservas desativadas'}</Badge>
+        </div>
+        <p className="text-sm text-muted-foreground">Período: {budget.period} · EUR · Nenhum fornecedor externo ligado.</p>
+        {!budget.available ? <p role="status">Histórico orçamental indisponível. Confirme a migração.</p> : <>
+            <div className="grid gap-2 grid-cols-2 sm:grid-cols-4">
+                {[
+                    ['Limite mensal', budget.limit_micros],
+                    ['Custo registado', budget.spent_micros],
+                    ['Reservado', budget.reserved_micros],
+                    ['Disponível para reservar', budget.remaining_micros],
+                ].map(([label, amount]) => <div key={String(label)} className="min-w-0 rounded-lg border p-3">
+                    <p className="text-xs text-muted-foreground">{label}</p>
+                    <p className="mt-1 text-lg font-semibold tabular-nums">{euros(amount as number | null)}</p>
+                </div>)}
+            </div>
+            {budget.overrun && <p role="alert" className="text-sm text-destructive">Custo superior à reserva. Novas reservas bloqueadas neste período.</p>}
+            {budget.prior_pending_micros !== null && budget.prior_pending_micros > 0 && <p role="alert" className="text-sm text-destructive">Existem reservas anteriores por finalizar: {euros(budget.prior_pending_micros)}. Novas reservas bloqueadas.</p>}
+        </>}
+        <p className="text-xs text-muted-foreground">Valores deste registo interno, não de uma fatura do fornecedor. A observação local não consome orçamento de IA.</p>
+    </Card>;
 }
 
 const queueStatus = {
@@ -163,6 +204,7 @@ export function DigitalOfficePanel({ office, onRefresh, refreshing = false }: {
             </div>
             <p className="mt-3 text-sm text-muted-foreground">O agente compara sugestões anteriores com distribuições registadas. Não confirma a correção dos pagamentos, não concilia e não emite documentos.</p>
         </Card>
+        {office.budget && <BudgetPanel budget={office.budget} />}
         {office.decision_queue && <Card className="p-4 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2 className="font-semibold">Caixa de decisões</h2>
