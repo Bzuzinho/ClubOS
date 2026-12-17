@@ -67,6 +67,21 @@ final class DecisionQueue
     // These statuses close only the observation triage, never a financial discrepancy.
     public function review(string $id, string $reviewerId, string $resolution, string $reason): bool
     {
+        return $this->persistReview($id, $reviewerId, $resolution, $reason, 'console_declared');
+    }
+
+    // The controller supplies the authenticated session user, never a request-supplied identity.
+    public function reviewAuthenticated(string $id, User $actor, string $resolution, string $reason): bool
+    {
+        if (! app(AdministratorAuthority::class)->isAdministrator($actor)) {
+            return false;
+        }
+
+        return $this->persistReview($id, (string) $actor->getKey(), $resolution, $reason, 'web_authenticated');
+    }
+
+    private function persistReview(string $id, string $reviewerId, string $resolution, string $reason, string $channel): bool
+    {
         if (! Str::isUuid($id) || ! Str::isUuid($reviewerId)
             || ! in_array($reason, self::RESOLUTIONS[$resolution] ?? [], true)) {
             return false;
@@ -81,6 +96,7 @@ final class DecisionQueue
                 'status' => $resolution,
                 'declared_reviewer_id' => $reviewerId,
                 'review_reason' => $reason,
+                'review_channel' => $channel,
                 'reviewed_at' => now(),
             ]) === 1;
     }
@@ -95,7 +111,7 @@ final class DecisionQueue
         $pending = (clone $query)->where('status', 'pending')->count();
         $items = $query->orderByRaw("CASE WHEN status = 'pending' THEN 0 ELSE 1 END")
             ->orderByDesc('created_at')->orderByDesc('id')->limit(20)
-            ->get(['id', 'run_id', 'kind', 'status', 'created_at', 'reviewed_at'])
+            ->get(['id', 'run_id', 'kind', 'status', 'created_at', 'reviewed_at', 'review_reason', 'review_channel'])
             ->map(static fn (object $row): array => [
                 'id' => (string) $row->id,
                 'run_id' => (string) $row->run_id,
@@ -103,6 +119,8 @@ final class DecisionQueue
                 'status' => in_array($row->status, ['pending', 'acknowledged', 'dismissed'], true) ? $row->status : 'unknown',
                 'created_at' => Carbon::parse($row->created_at)->toIso8601String(),
                 'reviewed_at' => $row->reviewed_at ? Carbon::parse($row->reviewed_at)->toIso8601String() : null,
+                'review_reason' => in_array($row->review_reason, array_merge(...array_values(self::RESOLUTIONS)), true) ? $row->review_reason : null,
+                'review_channel' => in_array($row->review_channel, ['console_declared', 'web_authenticated'], true) ? $row->review_channel : null,
             ])->all();
 
         return ['available' => true, 'pending_count' => $pending, 'items' => $items];

@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { router } from '@inertiajs/react';
 import { Card } from '@/Components/ui/card';
 import { Badge } from '@/Components/ui/badge';
 import { Button } from '@/Components/ui/button';
@@ -37,6 +38,8 @@ export interface OfficeOverview {
             status: 'pending' | 'acknowledged' | 'dismissed' | 'unknown';
             created_at: string;
             reviewed_at: string | null;
+            review_reason?: string | null;
+            review_channel?: 'console_declared' | 'web_authenticated' | null;
         }[];
     };
 }
@@ -47,6 +50,45 @@ const queueStatus = {
     dismissed: 'Arquivada',
     unknown: 'Estado desconhecido',
 } as const;
+
+const triageOptions = {
+    investigation_required: { label: 'Encaminhar — investigação necessária', resolution: 'acknowledged' },
+    evidence_requested: { label: 'Encaminhar — recolher evidência', resolution: 'acknowledged' },
+    technical_followup: { label: 'Encaminhar — seguimento técnico', resolution: 'acknowledged' },
+    duplicate_observation: { label: 'Arquivar — observação duplicada', resolution: 'dismissed' },
+    outdated_observation: { label: 'Arquivar — observação desatualizada', resolution: 'dismissed' },
+} as const;
+
+type TriageReason = keyof typeof triageOptions;
+
+function DecisionTriage({ id }: { id: string }) {
+    const [reason, setReason] = useState<TriageReason | ''>('');
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState('');
+
+    return <form className="w-full space-y-2" onSubmit={event => {
+        event.preventDefault();
+        if (!reason || busy) return;
+        setBusy(true);
+        setError('');
+        router.post('/dashboard/gabinete-digital/triagem', { id, reason, resolution: triageOptions[reason].resolution }, {
+            preserveScroll: true,
+            onError: errors => setError(errors.decision ?? 'Não foi possível registar a triagem. Atualize a lista e tente novamente.'),
+            onFinish: () => setBusy(false),
+        });
+    }}>
+        <label htmlFor={'triage-' + id} className="block text-xs font-medium">Motivo da triagem</label>
+        <div className="flex flex-wrap items-center gap-2">
+            <select id={'triage-' + id} value={reason} onChange={event => setReason(event.target.value as TriageReason | '')}
+                disabled={busy} className="min-w-0 max-w-full rounded-md border bg-background p-2 text-sm" required>
+                <option value="">Selecionar motivo</option>
+                {Object.entries(triageOptions).map(([key, option]) => <option key={key} value={key}>{option.label}</option>)}
+            </select>
+            <Button type="submit" variant="outline" disabled={!reason || busy}>{busy ? 'A registar…' : 'Registar triagem'}</Button>
+        </div>
+        {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+    </form>;
+}
 
 const reviewText: Record<Decision, string> = {
     review_required: 'Conferir as divergências no Banco e respetivos documentos antes de decidir. Esta análise não identifica por si só a alocação correta.',
@@ -95,7 +137,7 @@ export function DigitalOfficePanel({ office, onRefresh, refreshing = false }: {
                 <Button variant="outline" onClick={onRefresh} disabled={refreshing}>{refreshing ? 'A consultar…' : 'Atualizar histórico'}</Button>
             </div>
             <div className="mt-3 flex flex-wrap gap-2">
-                <Badge variant="outline">Só leitura</Badge>
+                <Badge variant="outline">Agente só de leitura</Badge>
                 <Badge variant="outline">Sem agendamento</Badge>
                 <Badge variant="outline">Sem API externa</Badge>
             </div>
@@ -116,11 +158,15 @@ export function DigitalOfficePanel({ office, onRefresh, refreshing = false }: {
                             <p className="text-xs text-muted-foreground">{formatDate(item.created_at)}{item.reviewed_at && ' · Triagem: ' + formatDate(item.reviewed_at)}</p>
                             <p className="text-xs text-muted-foreground break-all">Execução: {item.run_id}</p>
                             <p className="text-xs text-muted-foreground break-all">Tarefa: {item.id}</p>
+                            {item.reviewed_at && <p className="text-xs text-muted-foreground">
+                                {item.review_reason && triageOptions[item.review_reason as TriageReason]?.label || 'Motivo indisponível'} · {item.review_channel === 'web_authenticated' ? 'Sessão autenticada' : 'Consola / histórico'}
+                            </p>}
                         </div>
                         <Badge variant="outline">{queueStatus[item.status]}</Badge>
+                        {item.status === 'pending' && <DecisionTriage id={item.id} />}
                     </li>)}
                 </ul>}
-            <p className="text-xs text-muted-foreground">Até 20 tarefas, pendentes primeiro. A triagem é registada na consola; não há aprovação financeira pelo painel.</p>
+            <p className="text-xs text-muted-foreground">Até 20 tarefas, pendentes primeiro. A triagem regista a decisão do administrador autenticado; não aprova nem executa operações financeiras.</p>
         </Card>}
         {!office.available ? <Card className="p-4"><p role="status">Histórico indisponível. Confirme a migração do Gabinete Digital.</p></Card>
             : !latest ? <Card className="p-4"><h2 className="font-semibold">Ainda sem execuções</h2><p className="mt-2 text-sm text-muted-foreground">A primeira observação é iniciada por um operador autorizado na consola. Atualizar o histórico não executa o agente.</p></Card>
