@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\DigitalOffice\DecisionReviewController;
+use App\Http\Controllers\DigitalOffice\ObservationController;
 use Illuminate\Support\Facades\Route;
 
 // The controller dispatches athlete/guardian versus administrative dashboards.
@@ -13,3 +14,7 @@ Route::get('/dashboard', [DashboardController::class, 'index'])
 
 Route::post('/dashboard/gabinete-digital/triagem', [DecisionReviewController::class, '__invoke'])
     ->name('digital-office.decisions.review');
+
+Route::post('/dashboard/gabinete-digital/observar', [ObservationController::class, '__invoke'])
+    ->middleware('throttle:2,1')
+    ->name('digital-office.observations.run');

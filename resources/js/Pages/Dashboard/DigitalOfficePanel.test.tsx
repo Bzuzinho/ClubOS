@@ -61,3 +61,13 @@ it('exige um motivo e envia apenas a tarefa, o resultado e o motivo', () => {
         id: 'task-b', resolution: 'acknowledged', reason: 'investigation_required',
     }, expect.any(Object));
 });
+
+
+it('executa somente a observação manual definida pelo servidor', () => {
+    render(<DigitalOfficePanel office={{ ...base, agent: {
+        ...base.agent, execution: { manual_web_limit: 25, manual_console_limit: 1000, business_writes: false, external_calls: false, scheduled: false },
+    }, decision_queue: { available: true, pending_count: 0, items: [] } }} onRefresh={vi.fn()} />);
+    const button = screen.getByRole('button', { name: 'Executar observação' });
+    fireEvent.click(button);
+    expect(router.post).toHaveBeenCalledWith('/dashboard/gabinete-digital/observar', {}, expect.any(Object));
+});
