@@ -33,6 +33,7 @@ final class OfficeOverview
 
         return [
             'available' => $available,
+            'payment_evidence' => app(\App\Services\Financeiro\Gmail\PaymentEvidenceOverview::class)->read(),
             'budget' => $budget,
             'simulation' => $simulation,
             'schedule' => $schedule,

@@ -30,3 +30,7 @@ Schedule::command('agents:observe-scheduled')
     ->dailyAt(\App\Services\DigitalOffice\ObservationSchedule::TIME)
     ->timezone(\App\Services\DigitalOffice\ObservationSchedule::TIMEZONE)
     ->withoutOverlapping(10);
+
+if (config('payment_evidence.gmail_enabled', false)) {
+    Schedule::command('finance:receive-payment-evidence')->everyFiveMinutes()->withoutOverlapping(30);
+}

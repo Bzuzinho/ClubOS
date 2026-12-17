@@ -1432,3 +1432,12 @@ Financeiro > Banco apresenta a correção apenas em linhas com mapa confirmado c
 | Data | Módulo | Desenvolvimento / análise | Evidência | Percentagem antes | Percentagem depois | Pendências |
 |---|---|---|---|---:|---:|---|
 | 2026-12-17 | Gabinete Digital | Terceiro agente manual, amostra explícita da conta corrente operacional canónica, montantes agregados e triagem de saldo devedor com montante classificado como vencido; painel de agentes reutilizável. | TreasuryObservationAgent; CurrentAccountService (reutilizado, sem alteração); ObservationCatalogue; TreasuryObservationAgentTest; DigitalOfficePanel | 60% (estimativa anterior) | 60% (sem subida antes de CI/runtime) | PR #453 verde e integrada; CI deste lote reiniciada após correção da fixture da caixa de decisões e teste de bloqueio quando indisponível. Deploy, primeira observação real, desempenho, cobertura integral/familiar, restantes agentes, API e Dot. |
+
+
+### 2026-12-17 · Agente financeiro — receção de comprovativos e espera de extrato
+
+| Data | Módulo | Desenvolvimento / análise | Evidência | Percentagem antes | Percentagem depois | Pendências |
+|---|---|---|---|---|---|---|
+| 2026-12-17 | Financeiro / Gabinete Digital | Fila real por mensagem Gmail, MIME cifrado, opt-in OAuth read-only, identificação de aviso textual BPI e novo cruzamento bancário após importação. Painel apresenta evidências individuais e estado de espera. | PaymentEmailEvidence; GmailPaymentEvidenceReader; PaymentEvidenceBankMatcher; PaymentEmailEvidenceTest; docs/FINANCEIRO_AGENTE_EMAIL.md | Financeiro 91%, Fiscal 90%, Gabinete 60% | Mantidos | CI, credenciais específicas do ClubOS, validação real, retenção, extração PDF/imagem, alocação canónica, adaptador fiscal produtivo e envio idempotente. |
+
+Complemento: liquidação autónoma opcional, exclusivamente referência canónica única de mensalidade, valor integral e extrato confirmado, com transação e vínculo Payment. FINANCE_GMAIL_AUTO_RECONCILE=false por defeito. Não suporta ainda pagamentos mistos nem emissão Wintouch. Percentagens mantidas até CI e runtime.
