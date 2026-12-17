@@ -20,6 +20,8 @@ return Application::configure(basePath: dirname(__DIR__))
         },
     )
     ->withCommands([
+        \App\Console\Commands\DigitalOffice\ObserveAgentCommand::class,
+        \App\Console\Commands\DigitalOffice\AgentHistoryCommand::class,
         \App\Console\Commands\DatabaseSafety\MigrateFreshGuardedCommand::class,
         \App\Console\Commands\DatabaseSafety\MigrateRefreshGuardedCommand::class,
         \App\Console\Commands\DatabaseSafety\MigrateResetGuardedCommand::class,
