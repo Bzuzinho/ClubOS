@@ -1425,3 +1425,10 @@ Financeiro > Banco apresenta a correção apenas em linhas com mapa confirmado c
 | Data | Módulo | Desenvolvimento / análise | Evidência | Percentagem antes | Percentagem depois | Pendências |
 |---|---|---|---|---:|---:|---|
 | 2026-12-17 | Gabinete Digital | Catálogo de agentes, execução manual fiscal limitada sobre auditoria canónica, projeção separada e caixa comum identificada por agente. PR #452 verde e integrada; sem contacto Wintouch ou escrita financeira. | ObservationCatalogue; FiscalObservationAgent; FiscalDocumentAuditService; FiscalObservationAgentTest; DecisionQueue; Dashboard | 55% | 60% (parcial, CI desta fase pendente) | CI, runtime, scheduler não ativado, observações reais, restantes agentes, API e Dot. |
+
+
+### 2026-12-17 · Gabinete Digital — observação de Tesouraria
+
+| Data | Módulo | Desenvolvimento / análise | Evidência | Percentagem antes | Percentagem depois | Pendências |
+|---|---|---|---|---:|---:|---|
+| 2026-12-17 | Gabinete Digital | Terceiro agente manual, amostra explícita da conta corrente operacional canónica, montantes agregados e triagem de saldo devedor com montante classificado como vencido; painel de agentes reutilizável. | TreasuryObservationAgent; CurrentAccountService (reutilizado, sem alteração); ObservationCatalogue; TreasuryObservationAgentTest; DigitalOfficePanel | 60% (estimativa anterior) | 60% (sem subida antes de CI/runtime) | Validação fiscal #453, CI deste lote, deploy, primeira observação real, desempenho, cobertura integral/familiar, restantes agentes, API e Dot. |

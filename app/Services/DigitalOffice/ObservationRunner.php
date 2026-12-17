@@ -15,7 +15,7 @@ use Throwable;
 
 final class ObservationRunner
 {
-    public function __construct(private readonly FinanceObservationAgent $finance, private readonly FiscalObservationAgent $fiscal) {}
+    public function __construct(private readonly FinanceObservationAgent $finance, private readonly FiscalObservationAgent $fiscal, private readonly TreasuryObservationAgent $treasury) {}
 
     // Trusted CLI entry point. Web callers must use runAuthenticated.
     public function run(string $key, int $limit): array
@@ -48,6 +48,7 @@ final class ObservationRunner
         $agent = match ($key) {
             FinanceObservationAgent::KEY => $this->finance,
             FiscalObservationAgent::KEY => $this->fiscal,
+            TreasuryObservationAgent::KEY => $this->treasury,
             default => throw new InvalidArgumentException('Agente desconhecido.'),
         };
 

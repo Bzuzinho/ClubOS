@@ -11,7 +11,7 @@ final class ObservationCatalogue
 {
     public static function keys(): array
     {
-        return [FinanceObservationAgent::KEY, FiscalObservationAgent::KEY];
+        return [FinanceObservationAgent::KEY, FiscalObservationAgent::KEY, TreasuryObservationAgent::KEY];
     }
 
     public static function definition(string $key): array
@@ -31,6 +31,8 @@ final class ObservationCatalogue
             ],
             FiscalObservationAgent::KEY => [
                 'label' => 'Observação de documentos fiscais',
+                'description' => 'Analisa os pedidos fiscais mais recentes através da auditoria existente. Não contacta a Wintouch, não emite documentos e não certifica a validade fiscal. Duplicações fora da amostra podem não ser detetadas.',
+                'sample_label' => 'pedidos',
                 'web_limit' => 25,
                 'console_limit' => 100,
                 'lock' => 'digital-office:fiscal-observation',
@@ -40,6 +42,24 @@ final class ObservationCatalogue
                     'ready_for_review' => 'Pendentes elegíveis na auditoria', 'stale_pending' => 'Pendentes antigos',
                     'amount_mismatch' => 'Divergências de montante', 'duplicate_requests' => 'Duplicações de pedidos',
                     'duplicate_documents' => 'Duplicações de documentos',
+                ],
+            ],
+            TreasuryObservationAgent::KEY => [
+                'label' => 'Observação de Tesouraria',
+                'description' => 'Analisa contas de utilizadores por ordem de ID, através da conta corrente canónica. Valores da amostra, não totais do clube ou da família. Assinala saldo devedor com montante classificado como vencido para revisão, sem cobrar nem enviar avisos.',
+                'sample_label' => 'contas de utilizadores',
+                'web_limit' => 10,
+                'console_limit' => 50,
+                'lock' => 'digital-office:treasury-observation',
+                'metrics' => [
+                    'sample' => 'Contas analisadas', 'sample_truncated' => 'Amostra parcial (1 = sim)',
+                    'debt_accounts' => 'Contas com saldo devedor', 'credit_accounts' => 'Contas com saldo credor',
+                    'balanced_accounts' => 'Contas com saldo zero', 'overdue_review_accounts' => 'Contas para rever',
+                    'open_invoices' => 'Faturas em aberto', 'open_movements' => 'Movimentos em aberto',
+                    'future_hidden_excluded' => 'Faturas futuras ou ocultas excluídas',
+                    'gross_debt_eur' => 'Bruto em aberto (€)', 'available_credit_eur' => 'Créditos disponíveis (€)',
+                    'manual_adjustment_eur' => 'Ajustes manuais (€)', 'net_balance_eur' => 'Saldo líquido (€, positivo = devedor)',
+                    'classified_overdue_eur' => 'Classificado como vencido (€)',
                 ],
             ],
             default => throw new InvalidArgumentException('Agente desconhecido.'),

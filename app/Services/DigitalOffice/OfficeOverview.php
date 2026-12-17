@@ -54,6 +54,8 @@ final class OfficeOverview
             'mode' => 'observation',
             'execution' => app(AgentExecutionPolicy::class)->summary($key),
             'metric_labels' => $definition['metrics'],
+            'description' => $definition['description'] ?? null,
+            'sample_label' => $definition['sample_label'] ?? null,
         ];
     }
 

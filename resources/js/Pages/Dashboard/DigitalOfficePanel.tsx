@@ -30,6 +30,8 @@ interface OfficeAgent {
     mode: 'observation';
     execution?: { manual_web_limit: number; manual_console_limit: number; business_writes: boolean; external_calls: boolean; scheduled: boolean };
     metric_labels?: Record<string, string>;
+    description?: string | null;
+    sample_label?: string | null;
 }
 
 export interface OfficeOverview {
@@ -290,7 +292,7 @@ function AdditionalAgentPanel({ agent, runs, available }: { agent: OfficeAgent; 
             <h2 className="font-semibold">{agent.label}</h2>
             <Badge variant="outline">Manual · Só leitura</Badge>
         </div>
-        <p className="text-sm text-muted-foreground">Analisa os pedidos fiscais mais recentes através da auditoria existente. Não contacta a Wintouch, não emite documentos e não certifica a validade fiscal. Duplicações fora da amostra podem não ser detetadas.</p>
+        <p className="text-sm text-muted-foreground">{agent.description ?? 'Observação local, sem alteração de dados de negócio.'}</p>
         {available && agent.execution && <div className="flex flex-wrap items-center gap-2">
             <Button type="button" aria-label={'Executar ' + agent.label} disabled={running} onClick={() => {
                 if (running) return;
@@ -302,19 +304,19 @@ function AdditionalAgentPanel({ agent, runs, available }: { agent: OfficeAgent; 
                     onFinish: () => setRunning(false),
                 });
             }}>{running ? 'A observar…' : 'Executar observação'}</Button>
-            <span className="text-xs text-muted-foreground">Até {agent.execution.manual_web_limit} pedidos</span>
+            <span className="text-xs text-muted-foreground">Até {agent.execution.manual_web_limit} {agent.sample_label ?? 'registos'}</span>
         </div>}
         {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
         {!latest ? <p className="text-sm text-muted-foreground">Sem observações deste agente.</p> : <>
             <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 className="text-sm font-semibold">Último resultado fiscal</h3>
+                <h3 className="text-sm font-semibold">Último resultado da observação</h3>
                 <Badge variant="outline">{decisions[latest.decision]}</Badge>
             </div>
             <p className="text-xs text-muted-foreground">{formatDate(latest.finished_at)} · Chamadas externas: {latest.external_calls}</p>
             <div className="grid gap-2 grid-cols-2 sm:grid-cols-3 xl:grid-cols-5">
                 {Object.entries(agent.metric_labels ?? {}).map(([key, label]) => <div key={key} className="min-w-0 rounded-lg border p-3">
                     <p className="text-xs text-muted-foreground">{label}</p>
-                    <p className="mt-1 text-lg font-semibold tabular-nums">{latest.metrics[key] ?? '—'}</p>
+                    <p className="mt-1 text-lg font-semibold tabular-nums">{typeof latest.metrics[key] === 'number' ? new Intl.NumberFormat('pt-PT', { maximumFractionDigits: 2 }).format(Number(latest.metrics[key])) : '—'}</p>
                 </div>)}
             </div>
             {latest.decision === 'review_required' && <Button asChild variant="outline"><a href="/financeiro">Consultar Financeiro</a></Button>}
