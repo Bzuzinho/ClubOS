@@ -27,11 +27,17 @@ final class FiscalDocumentAuditService
     public function audit(array $options = []): array
     {
         $filters = $this->filters($options);
-        $requests = $this->fiscalRequests($filters);
-        $invoices = $this->invoices($filters, $requests);
-        $allocations = $this->allocations($filters, $requests, $invoices);
-        $financialEntries = $this->financialEntries($requests);
-        $payments = $this->payments($filters, $allocations, $requests, $financialEntries);
+        $sampleLimit = $options['sample_limit'] ?? null;
+        if ($sampleLimit !== null && (! is_int($sampleLimit) || $sampleLimit < 1 || $sampleLimit > 100)) {
+            throw new \InvalidArgumentException('A amostra fiscal deve estar entre 1 e 100.');
+        }
+        $requests = $this->fiscalRequests($filters, $sampleLimit);
+        // An empty bounded sample must not fall through to the global allocation/payment scans.
+        $emptySample = $sampleLimit !== null && $requests->isEmpty();
+        $invoices = $emptySample ? collect() : $this->invoices($filters, $requests);
+        $allocations = $emptySample ? collect() : $this->allocations($filters, $requests, $invoices);
+        $financialEntries = $emptySample ? collect() : $this->financialEntries($requests);
+        $payments = $emptySample ? collect() : $this->payments($filters, $allocations, $requests, $financialEntries);
 
         $findings = [];
 
@@ -115,7 +121,7 @@ final class FiscalDocumentAuditService
      * @param array<string,mixed> $filters
      * @return Collection<int,FiscalDocumentRequest>
      */
-    private function fiscalRequests(array $filters): Collection
+    private function fiscalRequests(array $filters, ?int $sampleLimit = null): Collection
     {
         if (! Schema::hasTable('fiscal_document_requests')) {
             return collect();
@@ -174,6 +180,10 @@ final class FiscalDocumentAuditService
             }
 
             $query->whereIn('invoice_id', $invoiceIds);
+        }
+
+        if ($sampleLimit !== null) {
+            $query->reorder('created_at', 'desc')->orderByDesc('id')->limit($sampleLimit);
         }
 
         return $query->get();

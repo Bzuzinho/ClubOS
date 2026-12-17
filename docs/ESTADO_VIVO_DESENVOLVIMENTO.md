@@ -1418,3 +1418,10 @@ Financeiro > Banco apresenta a correção apenas em linhas com mapa confirmado c
 | Data | Módulo | Desenvolvimento / análise | Evidência | Percentagem antes | Percentagem depois | Pendências |
 |---|---|---|---|---:|---:|---|
 | 2026-12-17 | Gabinete Digital | Scheduler diário 06:30 Lisboa, amostra fixa 25, opção administrativa por defeito desligada após ensaio manual; proteção legacy e emergência, lock partilhado e unicidade por agente/dia. PR #450 verde e integrada. | ObservationSchedule; ScheduledObservationCommand; ObservationScheduleTest; Dashboard; migration scheduled_for; routes/console.php | 50% | 55% (fluxo local parcial, CI pendente) | CI, deploy, primeira observação real, confirmação do cron VM, ativação explícita, agentes especializados, API e Dot. |
+
+
+### 2026-12-17 · Gabinete Digital — catálogo e agente fiscal
+
+| Data | Módulo | Desenvolvimento / análise | Evidência | Percentagem antes | Percentagem depois | Pendências |
+|---|---|---|---|---:|---:|---|
+| 2026-12-17 | Gabinete Digital | Catálogo de agentes, execução manual fiscal limitada sobre auditoria canónica, projeção separada e caixa comum identificada por agente. PR #452 verde e integrada; sem contacto Wintouch ou escrita financeira. | ObservationCatalogue; FiscalObservationAgent; FiscalDocumentAuditService; FiscalObservationAgentTest; DecisionQueue; Dashboard | 55% | 60% (parcial, CI desta fase pendente) | CI, runtime, scheduler não ativado, observações reais, restantes agentes, API e Dot. |
