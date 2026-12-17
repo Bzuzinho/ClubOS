@@ -23,6 +23,7 @@ return new class extends Migration
             $table->string('status', 40)->index();
             $table->string('reason', 60)->nullable();
             $table->uuid('candidate_bank_statement_id')->nullable()->index();
+            $table->uuid('settled_payment_id')->nullable()->unique();
             $table->timestamps();
             $table->unique(['mailbox', 'provider_id']);
         });

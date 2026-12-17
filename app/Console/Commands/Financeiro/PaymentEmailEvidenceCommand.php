@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Console\Commands\Financeiro;
 
 use App\Services\Financeiro\Gmail\GmailPaymentEvidenceReader;
+use App\Services\Financeiro\Gmail\ExactPaymentEvidenceSettlement;
 use App\Services\Financeiro\Gmail\PaymentEvidenceBankMatcher;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Cache;
@@ -14,9 +15,9 @@ final class PaymentEmailEvidenceCommand extends Command
 {
     protected $signature = 'finance:receive-payment-evidence';
 
-    protected $description = 'Recebe comprovativos Gmail e verifica candidatos bancários sem liquidar nem emitir';
+    protected $description = 'Recebe comprovativos Gmail e verifica candidatos bancários e liquida referências exatas se autorizado';
 
-    public function handle(GmailPaymentEvidenceReader $reader, PaymentEvidenceBankMatcher $matcher): int
+    public function handle(GmailPaymentEvidenceReader $reader, PaymentEvidenceBankMatcher $matcher, ExactPaymentEvidenceSettlement $settlement): int
     {
         if (! config('payment_evidence.gmail_enabled')) {
             $this->info('Receção Gmail desativada.');
@@ -39,6 +40,7 @@ final class PaymentEmailEvidenceCommand extends Command
             // An outage in Gmail must not prevent rechecking previously received claims.
             try {
                 $this->info('Evidências reavaliadas: '.$matcher->recheck());
+                $this->info('Pagamentos conciliados: '.$settlement->reconcile());
             } catch (Throwable) {
                 $this->error('Verificação bancária não concluída.');
                 $failed = true;

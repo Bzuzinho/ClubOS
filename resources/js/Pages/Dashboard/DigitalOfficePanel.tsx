@@ -36,7 +36,7 @@ interface OfficeAgent {
 
 export interface OfficeOverview {
     available: boolean;
-    payment_evidence?: { available: boolean; enabled: boolean; total: number | null; waiting_statement: number | null; bank_candidates: number | null; items: { id: string; received_at: string; subject: string | null; status: string; reason: string | null; amount_cents: number | null }[] };
+    payment_evidence?: { available: boolean; enabled: boolean; total: number | null; waiting_statement: number | null; bank_candidates: number | null; reconciled: number | null; auto_reconcile_enabled: boolean; items: { id: string; received_at: string; subject: string | null; status: string; reason: string | null; amount_cents: number | null }[] };
     agent: OfficeAgent;
     additional_agents?: { agent: OfficeAgent; runs: OfficeRun[] }[];
     budget?: {
@@ -463,13 +463,13 @@ export function DigitalOfficePanel({ office, onRefresh, refreshing = false }: {
 }
 
 function PaymentEvidencePanel({ evidence }: { evidence: NonNullable<OfficeOverview['payment_evidence']> }) {
-    const statuses: Record<string, string> = { review_extraction: 'Comprovativo por interpretar', waiting_statement: 'A aguardar extrato', bank_candidate: 'Candidato bancário localizado', review_bank: 'Rever correspondência bancária' };
-    const reasons: Record<string, string> = { unsupported_proof_format: 'Formato por interpretar', attachment_size_limit: 'Mensagem acima do limite', import_statement: 'Importar extrato', exact_bank_candidate: '  Correspondência exata de data, valor e descritivo', duplicate_claim: 'Possível comprovativo repetido', already_or_partially_allocated: 'Movimento já alocado total ou parcialmente', ambiguous_bank_rows: 'Vários movimentos correspondentes', bank_not_matched: 'Sem correspondência exata', invalid_evidence: 'Dados insuficientes' };
+    const statuses: Record<string, string> = { review_extraction: 'Comprovativo por interpretar', waiting_statement: 'A aguardar extrato', bank_candidate: 'Candidato bancário localizado', review_bank: 'Rever correspondência bancária', review_allocation: 'Validar alocação', reconciled: 'Conciliado' };
+    const reasons: Record<string, string> = { unsupported_proof_format: 'Formato por interpretar', attachment_size_limit: 'Mensagem acima do limite', import_statement: 'Importar extrato', exact_bank_candidate: '  Correspondência exata de data, valor e descritivo', duplicate_claim: 'Possível comprovativo repetido', already_or_partially_allocated: 'Movimento já alocado total ou parcialmente', ambiguous_bank_rows: 'Vários movimentos correspondentes', bank_not_matched: 'Sem correspondência exata', invalid_evidence: 'Dados insuficientes', explicit_invoice_reference_required: 'Referência única de mensalidade necessária', bank_changed_or_previously_allocated: 'Movimento alterado ou já alocado', invoice_not_unique_or_not_open: 'Mensalidade não única ou não disponível', canonical_validation_failed: 'Validação financeira impediu a operação', canonical_payment_confirmed: 'Pagamento registado no fluxo canónico' };
     return <Card className="p-4 space-y-3">
         <div className="flex flex-wrap justify-between gap-2"><h2 className="font-semibold">Agente financeiro · Comprovativos recebidos</h2><Badge variant="outline">{evidence.enabled ? 'Receção autorizada' : 'Gmail por configurar'}</Badge></div>
         {!evidence.available ? <p role="status">Histórico indisponível. Confirme a migração.</p> : <>
-            <div className="grid gap-2 grid-cols-1 sm:grid-cols-3">
-                {([['Emails recebidos', evidence.total], ['A aguardar extrato', evidence.waiting_statement], ['Candidatos bancários', evidence.bank_candidates]] as const).map(([label, count]) => <div key={label} className="rounded-md border p-3"><p className="text-sm text-muted-foreground">{label}</p><p className="text-xl font-semibold">{count ?? '—'}</p></div>)}
+            <div className="grid gap-2 grid-cols-1 sm:grid-cols-4">
+                {([['Emails recebidos', evidence.total], ['A aguardar extrato', evidence.waiting_statement], ['Candidatos bancários', evidence.bank_candidates], ['Conciliados', evidence.reconciled]] as const).map(([label, count]) => <div key={label} className="rounded-md border p-3"><p className="text-sm text-muted-foreground">{label}</p><p className="text-xl font-semibold">{count ?? '—'}</p></div>)}
             </div>
             {!evidence.items.length ? <p className="text-sm">Ainda não foram recebidos comprovativos pelo ClubOS.</p> : <ul className="divide-y">
                 {evidence.items.map(item => <li key={item.id} className="py-2 space-y-1">
@@ -478,6 +478,6 @@ function PaymentEvidencePanel({ evidence }: { evidence: NonNullable<OfficeOvervi
                 </li>)}
             </ul>}
         </>}
-        <p className="text-xs text-muted-foreground">Últimas 20 mensagens. Um candidato não equivale a pagamento confirmado. Esta fase não liquida nem emite recibos.</p>
+        <p className="text-xs text-muted-foreground">Últimas 20 mensagens. Um candidato não equivale a pagamento confirmado. {evidence.auto_reconcile_enabled ? 'Liquidação de referências exatas autorizada.' : 'Liquidação automática desativada.'} Emissão fiscal automática ainda indisponível.</p>
     </Card>;
 }

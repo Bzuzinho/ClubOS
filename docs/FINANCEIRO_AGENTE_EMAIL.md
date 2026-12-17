@@ -32,3 +32,8 @@ O motor procura linha positiva na conta exata, data, valor e descritivo/referên
 5. Incluir testes concorrentes e de recuperação de falha/timeout. Só permitir emissão autónoma depois de validação controlada da empresa real e autorização explícita de ativação.
 
 Rollback: desligar FINANCE_GMAIL_ENABLED e reiniciar cache de configuração; manter a fila cifrada enquanto existir finalidade operacional e definir retenção antes da ativação real. Não reverter migration com evidências existentes sem backup.
+
+
+### Liquidação autónoma restrita (opt-in separado)
+
+FINANCE_GMAIL_AUTO_RECONCILE=false por defeito. Ativar apenas depois de CI e de provar as referências únicas reais. O motor só usa uma referência completa de pagamento que coincida literalmente na mensagem, na linha de extrato disponível e numa única mensalidade já existente e integralmente em aberto. Bloqueia referências ambíguas, pagamentos prévios, mapas prévios, pedidos fiscais, material, créditos e movimentos mistos. Locks e transação conjunta com FinancialSettlementService e vínculo ao Payment evitam criação repetida. O pedido fiscal canónico nasce da liquidação; emissão e envio permanecem bloqueados. Sem as condições, a evidência entra em revisão, sem pagamento.

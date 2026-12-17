@@ -80,6 +80,52 @@ final class PaymentEmailEvidenceTest extends TestCase
         $this->assertArrayNotHasKey('raw_message', $overview['items'][0]);
     }
 
+    public function test_only_explicit_unique_invoice_reference_can_settle_and_repeat_is_safe(): void
+    {
+        config([
+            'payment_evidence.gmail_enabled' => true,
+            'payment_evidence.auto_reconcile_enabled' => false,
+            'payment_evidence.statement_account' => 'TEST_ACCOUNT',
+        ]);
+        $reference = 'REF-TEST-90812';
+        $user = \App\Models\User::factory()->create();
+        $center = \App\Models\CostCenter::query()->create(['codigo' => 'CC-EMAIL', 'nome' => 'Teste', 'tipo' => 'departamento', 'ativo' => true]);
+        $invoice = \App\Models\Invoice::query()->create([
+            'user_id' => $user->id, 'data_fatura' => '2026-12-01', 'data_emissao' => '2026-12-01',
+            'data_vencimento' => '2026-12-10', 'valor_total' => 35, 'estado_pagamento' => 'pendente',
+            'referencia_pagamento' => $reference, 'centro_custo_id' => $center->id, 'tipo' => 'mensalidade', 'oculta' => false,
+        ]);
+        \App\Models\InvoiceItem::query()->create([
+            'fatura_id' => $invoice->id, 'descricao' => 'Mensalidade', 'quantidade' => 1,
+            'valor_unitario' => 35, 'imposto_percentual' => 0, 'total_linha' => 35, 'centro_custo_id' => $center->id,
+        ]);
+        $bank = BankStatement::query()->create([
+            'conta' => 'TEST_ACCOUNT', 'data_movimento' => '2026-12-16', 'descricao' => $reference,
+            'referencia' => $reference, 'valor' => 35, 'valor_por_conciliar' => 35, 'valor_conciliado' => 0,
+            'conciliado' => false, 'conciliacao_status' => 'unreconciled',
+        ]);
+        $proof = ['date' => '2026-12-16', 'reference' => $reference, 'amount_cents' => 3500];
+        $evidence = PaymentEmailEvidence::query()->create([
+            'mailbox' => 'club@example.test', 'provider_id' => 'exact1', 'received_at' => now(),
+            'proof' => $proof, 'proof_fingerprint' => hash('sha256', json_encode($proof)),
+            'status' => 'waiting_statement',
+        ]);
+        app(PaymentEvidenceBankMatcher::class)->recheck();
+        $this->assertSame('bank_candidate', $evidence->fresh()->status);
+        $service = app(\App\Services\Financeiro\Gmail\ExactPaymentEvidenceSettlement::class);
+        $this->assertSame(0, $service->reconcile());
+        $this->assertDatabaseCount('payments', 0);
+        config(['payment_evidence.auto_reconcile_enabled' => true]);
+        $this->assertSame(1, $service->reconcile());
+        $this->assertSame(0, $service->reconcile());
+        $this->assertSame('reconciled', $evidence->fresh()->status);
+        $this->assertNotNull($evidence->fresh()->settled_payment_id);
+        $this->assertSame('pago', $invoice->fresh()->estado_pagamento);
+        $this->assertTrue($bank->fresh()->conciliado);
+        $this->assertDatabaseCount('payments', 1);
+        $this->assertDatabaseMissing('fiscal_document_requests', ['status' => 'issued']);
+    }
+
     public function test_wrong_mailbox_fails_before_listing_messages(): void
     {
         config([
