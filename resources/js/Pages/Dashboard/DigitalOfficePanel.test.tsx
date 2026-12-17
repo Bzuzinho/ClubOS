@@ -1,5 +1,8 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
+import { router } from '@inertiajs/react';
+
+vi.mock('@inertiajs/react', () => ({ router: { post: vi.fn() } }));
 import { DigitalOfficePanel, type OfficeOverview } from './DigitalOfficePanel';
 
 const base: OfficeOverview = {
@@ -40,4 +43,21 @@ it('mostra tarefas persistidas, distintas das classificações do histórico', (
     expect(screen.getByText('Pendente')).toBeTruthy();
     expect(screen.getByText('Tarefa: task-a')).toBeTruthy();
     expect(screen.queryByRole('button', { name: /aprovar/i })).toBeNull();
+});
+
+
+it('exige um motivo e envia apenas a tarefa, o resultado e o motivo', () => {
+    render(<DigitalOfficePanel office={{ ...base, decision_queue: {
+        available: true, pending_count: 1, items: [
+            { id: 'task-b', run_id: 'run-b', kind: 'review_required', status: 'pending', created_at: '2026-12-17T12:00:00Z', reviewed_at: null },
+        ],
+    } }} onRefresh={vi.fn()} />);
+    const button = screen.getByRole('button', { name: 'Registar triagem' }) as HTMLButtonElement;
+    expect(button.disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText('Motivo da triagem'), { target: { value: 'investigation_required' } });
+    expect(button.disabled).toBe(false);
+    fireEvent.click(button);
+    expect(router.post).toHaveBeenCalledWith('/dashboard/gabinete-digital/triagem', {
+        id: 'task-b', resolution: 'acknowledged', reason: 'investigation_required',
+    }, expect.any(Object));
 });

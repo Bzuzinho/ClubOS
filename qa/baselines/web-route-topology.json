@@ -1,8 +1,8 @@
 {
     "version": "web-route-topology-v1",
-    "contract_hash": "4174637ce9052f19c5069c6502d27e0bac2816c50d31e49055bac65ded81591b",
-    "route_count": 537,
-    "named_route_count": 511,
+    "contract_hash": "80977bde5ba55ebdbf4107efacdfd43a9f81f614ee10c8b2b88c5557c8c01328",
+    "route_count": 538,
+    "named_route_count": 512,
     "fallback_name": "public.custom-page",
     "fallback_registered_last": false
 }

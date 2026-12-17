@@ -1383,3 +1383,10 @@ Financeiro > Banco apresenta a correção apenas em linhas com mapa confirmado c
 | Data | Módulo | Desenvolvimento / análise | Evidência | Percentagem antes | Percentagem depois | Pendências |
 |---|---|---|---|---:|---:|---|
 | 2026-12-17 | Gabinete Digital | Fila transacional por execução elegível; recuperação idempotente do histórico e triagem manual limitada, sem aprovação financeira; painel de leitura com contagem de pendentes. | DecisionQueue; DecisionQueueTest; migration digital_office_decisions; comandos agents:decisions-sync e agents:decision-review | 20% | 30% (estimativa de base parcial, por validar) | CI, deploy, primeira observação real, autenticação web de revisão, permissões de execução, orçamento e Dot. |
+
+
+### 2026-12-17 · Gabinete Digital — triagem web autenticada
+
+| Data | Módulo | Desenvolvimento / análise | Evidência | Percentagem antes | Percentagem depois | Pendências |
+|---|---|---|---|---:|---:|---|
+| 2026-12-17 | Gabinete Digital | Triagem web autenticada, origem do revisor registada e motivo restrito; POST com autoridade canónica e contrato de rotas atualizado. PRs #443 e #444 verdes e integradas na main. | DecisionReviewController; DecisionReviewWebTest; DecisionQueue; DigitalOfficePanel; migration review_channel | 30% | 35% (parcial, CI desta fase pendente) | Deploy, observação real, autorização de futuras ações, orçamento, agendamento e Dot. |
