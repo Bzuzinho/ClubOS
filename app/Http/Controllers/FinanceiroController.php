@@ -1500,8 +1500,8 @@ class FinanceiroController extends Controller
      */
     private function serializeMovementDetail(Movement $movement): array
     {
-        $movement = $this->decorateMovementForResponse($movement);
         $evaluation = $this->movementDocumentControlService->evaluate($movement);
+        $movement = $this->decorateMovementForResponse($movement);
         $mainEntry = $movement->financialEntries->first();
         $bankStatement = $mainEntry?->bankStatement;
         $reconciliationMap = $mainEntry?->reconciliationMap;
