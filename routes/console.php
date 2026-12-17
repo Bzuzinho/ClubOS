@@ -24,3 +24,9 @@ if (config('clubos.automations.monthly_fee_scheduler', false)) {
 if (config('clubos.automations.reconciliation_observation', false)) {
     Schedule::command('financeiro:observar-conciliacao')->dailyAt('06:15')->withoutOverlapping(10);
 }
+
+// The command checks its database opt-in and emergency stop at execution time.
+Schedule::command('agents:observe-scheduled')
+    ->dailyAt(\App\Services\DigitalOffice\ObservationSchedule::TIME)
+    ->timezone(\App\Services\DigitalOffice\ObservationSchedule::TIMEZONE)
+    ->withoutOverlapping(10);
