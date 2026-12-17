@@ -1439,3 +1439,10 @@ Financeiro > Banco apresenta a correção apenas em linhas com mapa confirmado c
 | Data | Módulo | Desenvolvimento / análise | Evidência | Percentagem antes | Percentagem depois | Pendências |
 |---|---|---|---|---:|---:|---|
 | 2026-12-17 | Gabinete Digital | PR #454 verde e integrada; #453 deploy confirmado. Quarto agente de observação manual, amostra explícita de membros ativos, tipo/atividade e estados documentais canónicos, datas registadas e triagem agregada sem leitura de anexos ou comunicação. | SecretaryObservationAgent; MemberTypeResolver; MemberDataReadService; MemberDocumentDataResolver (reutilizados); ObservationCatalogue; SecretaryObservationAgentTest; DigitalOfficePanel | 60% | 60% (conservador, CI/runtime do novo lote pendentes) | Deploy #454, CI/ensaio real, cobertura integral/rotação, regras de renovação e mensagens, restantes agentes e API/Dot. |
+
+
+### 2026-12-17 · Gabinete Digital — Comunicação e observação de entregas
+
+| Data | Módulo | Desenvolvimento / análise | Evidência | Percentagem antes | Percentagem depois | Pendências |
+|---|---|---|---|---:|---:|---|
+| 2026-12-17 | Gabinete Digital | Quinto agente manual; amostra de registos de entrega com predicados partilhados da auditoria canónica, histórico agregado e triagem, encaminhamento ao módulo Comunicação. Sem envio, campanhas, IA externa ou escrita de negócio. | CommunicationObservationAgent; CommunicationAsyncPipelineAuditService; CommunicationObservationAgentTest; ObservationCatalogue; DigitalOfficePanel | 60% | 60% (conservador, CI/runtime pendentes) | Integração/validação da #455, CI e deploy deste lote, ensaios reais, cobertura de campanhas e rascunhos, aprovação de envios, restantes agentes e API/Dot. |

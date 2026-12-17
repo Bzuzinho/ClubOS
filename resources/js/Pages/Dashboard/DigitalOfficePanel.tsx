@@ -322,7 +322,9 @@ function AdditionalAgentPanel({ agent, runs, available }: { agent: OfficeAgent; 
             {latest.decision === 'review_required' && <Button asChild variant="outline">
                 {agent.key === 'secretary.member-document-observation'
                     ? <a href="/membros">Consultar Membros</a>
-                    : <a href="/financeiro">Consultar Financeiro</a>}
+                    : agent.key === 'communication.delivery-observation'
+                        ? <a href="/comunicacao">Consultar Comunicação</a>
+                        : <a href="/financeiro">Consultar Financeiro</a>}
             </Button>}
             {runs.length > 1 && <details className="text-sm">
                 <summary>Histórico deste agente ({runs.length})</summary>
