@@ -71,3 +71,16 @@ it('executa somente a observação manual definida pelo servidor', () => {
     fireEvent.click(button);
     expect(router.post).toHaveBeenCalledWith('/dashboard/gabinete-digital/observar', {}, expect.any(Object));
 });
+
+
+it('distingue orçamento desativado e reservas de custo registado', () => {
+    render(<DigitalOfficePanel office={{ ...base, budget: {
+        available: true, period: '2026-12', currency: 'EUR', reservations_enabled: false,
+        limit_micros: 0, spent_micros: 0, reserved_micros: 0, prior_pending_micros: 0,
+        remaining_micros: 0, overrun: false,
+    } }} onRefresh={vi.fn()} />);
+    expect(screen.getByText('Orçamento de IA')).toBeTruthy();
+    expect(screen.getByText('Reservas desativadas')).toBeTruthy();
+    expect(screen.getByText('Custo registado')).toBeTruthy();
+    expect(screen.getByText('Disponível para reservar')).toBeTruthy();
+});

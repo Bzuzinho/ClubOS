@@ -241,6 +241,9 @@ jobs:
       - name: Run PostgreSQL concurrency test
         run: php artisan test tests/Feature/Financeiro/PostgresMixedBankReconciliationConcurrencyTest.php
 
+      - name: Run PostgreSQL AI budget concurrency test
+        run: php artisan test tests/Feature/DigitalOffice/PostgresAiBudgetConcurrencyTest.php
+
   deploy-production:
     name: Deploy production to Oracle VM
     if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
