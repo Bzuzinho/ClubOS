@@ -44,6 +44,12 @@ class PaymentAllocationFlowTest extends TestCase
 
         $this->assertSame('cancelado', $movement->refresh()->estado_pagamento);
         $this->assertSame('cancelado', $entry->refresh()->estado);
+        $this->assertTrue(Movement::query()->correctedInferredCapSales()->whereKey($movement->id)->exists());
+        $this->assertFalse(Movement::query()->withoutCorrectedInferredCapSales()->whereKey($movement->id)->exists());
+        $ordinarySale = $movement->replicate();
+        $ordinarySale->forceFill(['observacoes' => 'Venda real cancelada', 'referencia_pagamento' => 'venda-real'])->save();
+        $this->assertTrue(Movement::query()->withoutCorrectedInferredCapSales()->whereKey($ordinarySale->id)->exists());
+        $this->assertDatabaseHas('movements', ['id' => $movement->id]);
         $this->assertSame('0.00', $entry->valor_em_aberto);
         $this->assertSame('pago', $invoice->refresh()->estado_pagamento);
         $this->assertSame('50.00', $invoice->valor_pago);

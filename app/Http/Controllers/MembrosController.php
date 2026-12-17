@@ -500,6 +500,7 @@ class MembrosController extends Controller
             });
 
         $movimentos = Movement::where('user_id', $memberKey)
+            ->withoutCorrectedInferredCapSales()
             ->orderBy('data_emissao', 'desc')
             ->get()
             ->map(function ($movimento) {
