@@ -1354,3 +1354,7 @@ Emissão fiscal → Registar recibo Wintouch → Testar sem emitir. Apenas GET d
 ### 2026-12-17 · Conferência de identidade fiscal antes da emissão
 
 No ensaio manual, ReceiptCustomerCheck compara nome e NIF da ficha canónica do membro (MemberFiscalDataResolver), snapshot do pedido e cliente Wintouch por GET paginado. NIF genérico, falha ou leitura incompleta, duplicação, divergência ou ausência não confirmam identidade. Código do cliente apresentado apenas para revisão; não há criação ou atualização de clientes, alteração de pagamentos ou emissão. A futura emissão deve repetir a validação no servidor e validar morada/demais campos conforme contrato API; a confirmação de nome/NIF não é autorização de emissão. ReceiptCustomerCheckTest e ReceiptTrialTest cobrem os cenários em HTTP simulado. Fiscal 90% mantidos; CI e ensaio com dados reais pendentes.
+
+### 2026-12-17 · Desativação da inferência de material na conciliação
+
+CapSale é mantido exclusivamente como guard de compatibilidade: elegibilidade sempre falsa e chamada direta rejeitada com HTTP 409. Um residual bancário, mesmo de 5 €, não comprova uma venda. A obrigação de material deve existir previamente no fluxo de entrega/faturação e ser conciliada como movimento real. Este lote não modifica movimentos históricos, alocações, stock, pedidos fiscais nem recibos. A revisão seletiva dos registos anteriores, comprovação do pagamento e reconciliação de setembro constituem um lote posterior. CapStockTest cobre rejeição da chamada direta e ausência de novos movimentos. CI pendente; percentagens mantidas.
