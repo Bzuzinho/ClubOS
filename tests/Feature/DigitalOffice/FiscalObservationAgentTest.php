@@ -66,7 +66,7 @@ final class FiscalObservationAgentTest extends TestCase
         $overview = app(OfficeOverview::class)->read();
         $this->assertSame([], $overview['runs']);
         $this->assertSame(FiscalObservationAgent::KEY, $overview['additional_agents'][0]['agent']['key']);
-        $this->assertSame(1, $overview['additional_agents'][0]['runs'][0]['metrics']['sample']);
+        $this->assertSame(1, $overview['additional_agents'][0]['runs'][0]['metrics']->sample);
         $this->assertSame(FiscalObservationAgent::KEY, $overview['decision_queue']['items'][0]['agent_key']);
         $this->assertSame($snapshot, $request->fresh()->getAttributes());
         foreach ($counts as $table => $count) {
