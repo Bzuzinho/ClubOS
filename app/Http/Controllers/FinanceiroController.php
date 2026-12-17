@@ -151,6 +151,7 @@ class FinanceiroController extends Controller
         $movimentosFinanceiros = $this->buildFinancialMovementsPayload(
             collect($movimentos),
             collect($lancamentos),
+            $this->materialSaleRows(),
         );
 
         try {
@@ -373,6 +374,67 @@ class FinanceiroController extends Controller
         return InvoiceItem::orderBy('created_at', 'desc')->when(!$full, fn ($query) => $query->limit(3000))->get();
     }
 
+    /**
+     * Material invoices are displayed as sales, not copied into movements.
+     * Their existing invoice/payment allocation remains the only financial obligation.
+     */
+    private function materialSaleRows(bool $full = false): Collection
+    {
+        return $this->invoiceFinancialSnapshotQuery()
+            ->where('tipo', 'material')
+            ->whereIn('origem_tipo', \App\Services\Financeiro\MaterialSaleService::ORIGINS)
+            ->where('oculta', false)
+            ->with(['user:id,name', 'user.dadosPessoais', 'items:id,fatura_id,descricao'])
+            ->withExists(['paymentAllocations as has_bank_allocation' => function ($query): void {
+                $query->where('status', PaymentAllocation::STATUS_CONFIRMED)
+                    ->whereHas('payment', fn ($payment) => $payment->where('status', 'confirmed')->whereNotNull('bank_statement_id'));
+            }])
+            ->orderByDesc('data_emissao')
+            ->when(! $full, fn ($query) => $query->limit(1000))
+            ->get()
+            ->map(function (Invoice $invoice): array {
+                $invoice = $this->normalizeInvoiceFinancialAmounts($invoice);
+                $due = $invoice->data_vencimento;
+                $date = $invoice->data_emissao ?? $invoice->data_fatura ?? $invoice->created_at;
+                $open = $invoice->estado_pagamento === 'cancelado' ? 0.0 : (float) $invoice->valor_em_aberto;
+                $paid = (float) $invoice->valor_pago;
+                $state = $this->resolveFinancialMovementState($invoice->estado_pagamento, $due, $open);
+                $description = $invoice->items->pluck('descricao')->filter()->implode('; ');
+
+                return [
+                    'id' => (string) $invoice->id,
+                    'invoice_id' => (string) $invoice->id,
+                    'movimento_id' => null,
+                    'financial_entry_id' => null,
+                    'source_kind' => 'material_invoice',
+                    'read_only' => true,
+                    'user_id' => $invoice->user_id,
+                    'user_name' => $invoice->user ? $this->memberFiscalDataResolver->displayName($invoice->user) : null,
+                    'classificacao' => 'receita',
+                    'tipo' => 'material',
+                    'origem_tipo' => 'stock',
+                    'origem_id' => $invoice->origem_id,
+                    'data_emissao' => $date?->toDateString() ?? now()->toDateString(),
+                    'data_vencimento' => ($due ?? $date)?->toDateString() ?? now()->toDateString(),
+                    'valor_total' => (float) $invoice->valor_total,
+                    'valor_pago' => $paid,
+                    'valor_em_aberto' => $open,
+                    'estado_pagamento' => $state,
+                    'estado_pagamento_exibicao' => $state,
+                    'estado_conciliacao' => $invoice->has_bank_allocation && $open <= 0.009 ? 'conciliado' : 'nao_conciliado',
+                    'estado_documental' => filled($invoice->numero_recibo) ? 'completo' : ($paid > 0 ? 'falta_recibo' : null),
+                    'numero_recibo' => $invoice->numero_recibo,
+                    'referencia_pagamento' => $invoice->referencia_pagamento,
+                    'metodo_pagamento' => $invoice->metodo_pagamento,
+                    'centro_custo_id' => $invoice->centro_custo_id,
+                    'observacoes' => $invoice->observacoes,
+                    'descricao_financeira' => $description,
+                    'created_at' => $invoice->created_at?->toISOString(),
+                    'sort_date' => $date?->toDateString() ?? now()->toDateString(),
+                ];
+            });
+    }
+
     private function movementRows(bool $full = false): Collection
     {
         return Movement::with(['user:id,name,nome_completo', 'user.dadosPessoais:id,user_id,nome_completo'])
@@ -424,7 +486,11 @@ class FinanceiroController extends Controller
             ->where(function ($query): void {
                 $query
                     ->whereHas('invoice', function ($invoiceQuery): void {
-                        $invoiceQuery->where('tipo', 'mensalidade')->where('estado_pagamento', 'pago')
+                        $invoiceQuery->where(function ($types): void {
+                             $types->where('tipo', 'mensalidade')->orWhere(function ($sales): void {
+                                 $sales->where('tipo', 'material')->whereIn('origem_tipo', \\App\\Services\\Financeiro\\MaterialSaleService::ORIGINS);
+                             });
+                         })->where('estado_pagamento', 'pago')
                             ->whereNull('receipt_import_item_id')->whereNull('recibo_emitido_em')
                             ->where(fn ($q) => $q->whereNull('numero_recibo')->orWhere('numero_recibo', ''));
                     })
@@ -1219,7 +1285,7 @@ class FinanceiroController extends Controller
         return $this->currentAccountService->normalizeInvoiceFinancialAmounts($invoice);
     }
 
-    private function buildFinancialMovementsPayload(Collection $movements, Collection $entries): Collection
+    private function buildFinancialMovementsPayload(Collection $movements, Collection $entries, Collection $materialSales): Collection
     {
         $movementById = $movements
             ->filter(fn ($movement) => $movement instanceof Movement)
@@ -1258,6 +1324,7 @@ class FinanceiroController extends Controller
 
         return $canonicalItems
             ->concat($legacyItems)
+            ->concat($materialSales)
             ->sortByDesc('sort_date')
             ->values()
             ->map(function (array $item): array {
@@ -1985,7 +2052,7 @@ class FinanceiroController extends Controller
                     'movimentos' => $movimentos,
                     'lancamentos' => $lancamentos,
                     'movimentoItens' => $this->movementLines(true),
-                    'movimentosFinanceiros' => $this->buildFinancialMovementsPayload($movimentos, $lancamentos),
+                    'movimentosFinanceiros' => $this->buildFinancialMovementsPayload($movimentos, $lancamentos, $this->materialSaleRows(true)),
                 ];
             } elseif ($section === 'invoices') {
                 $payload = ['faturas' => $this->invoiceRows(true), 'faturaItens' => $this->invoiceLines(true)];

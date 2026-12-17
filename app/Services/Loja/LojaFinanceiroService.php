@@ -3,12 +3,11 @@
 namespace App\Services\Loja;
 
 use App\Models\Invoice;
-use App\Models\InvoiceItem;
-use App\Models\InvoiceType;
 use App\Models\LojaEncomenda;
 use App\Models\Movement;
 use App\Models\MovementItem;
 use App\Services\Financeiro\InvoiceFinancialGuardService;
+use App\Services\Financeiro\MaterialSaleService;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -17,11 +16,10 @@ class LojaFinanceiroService
 {
     private const INVOICE_ORIGIN = 'store_order';
 
-    private const INVOICE_TYPE = 'material';
-
     public function __construct(
         private readonly StoreOrderCostCenterResolver $costCenterResolver,
         private readonly InvoiceFinancialGuardService $financialGuardService,
+        private readonly MaterialSaleService $sales,
     ) {
     }
 
@@ -40,73 +38,28 @@ class LojaFinanceiroService
 
             $debtorUserId = $encomenda->target_user_id ?: $encomenda->user_id;
 
-            if ($encomenda->fatura_id) {
-                $invoice = Invoice::query()->whereKey($encomenda->fatura_id)->lockForUpdate()->first();
-                $this->assertCanonicalInvoice($encomenda, $invoice, $debtorUserId);
-
-                return (string) $invoice->id;
-            }
-
-            $existingInvoice = Invoice::query()
-                ->where('origem_tipo', self::INVOICE_ORIGIN)
-                ->where('origem_id', $encomenda->id)
-                ->lockForUpdate()
-                ->first();
-
-            if ($existingInvoice) {
-                $this->assertCanonicalInvoice($encomenda, $existingInvoice, $debtorUserId);
-                $encomenda->update(['fatura_id' => $existingInvoice->id]);
-
-                return (string) $existingInvoice->id;
-            }
-
-            $invoiceType = InvoiceType::query()
-                ->where('codigo', self::INVOICE_TYPE)
-                ->where('ativo', true)
-                ->first();
-
-            if (! $invoiceType) {
-                throw ValidationException::withMessages([
-                    'tipo' => 'Não existe um tipo de fatura ativo para vendas de material da Loja.',
-                ]);
-            }
-
             $issueDate = now()->toDateString();
             $costCenterId = $this->costCenterResolver->resolveForUser($debtorUserId);
 
-            $invoice = Invoice::query()->create([
+            $invoice = $this->sales->prepare(self::INVOICE_ORIGIN, $encomenda->id, $encomenda->fatura_id, [
                 'user_id' => $debtorUserId,
                 'data_fatura' => $issueDate,
                 'data_emissao' => $issueDate,
                 'data_vencimento' => now()->addDays(15)->toDateString(),
                 'valor_total' => $encomenda->total,
-                'valor_pago' => 0,
-                'valor_em_aberto' => $encomenda->total,
-                'oculta' => true,
-                'estado_pagamento' => 'pendente',
                 'referencia_pagamento' => $encomenda->numero,
                 'centro_custo_id' => $costCenterId,
-                'tipo' => $invoiceType->codigo,
-                'origem_tipo' => self::INVOICE_ORIGIN,
-                'origem_id' => $encomenda->id,
                 'observacoes' => 'Fatura gerada automaticamente pela encomenda '.$encomenda->numero.' da Loja.',
-            ]);
-
-            foreach ($encomenda->itens as $item) {
-                InvoiceItem::query()->create([
-                    'fatura_id' => $invoice->id,
-                    'descricao' => $item->descricao,
-                    'quantidade' => $item->quantidade,
-                    'valor_unitario' => $item->preco_unitario,
-                    'imposto_percentual' => 0,
-                    'total_linha' => $item->total_linha,
-                    'produto_id' => $item->article_id,
-                    'centro_custo_id' => $costCenterId,
-                ]);
-            }
+            ], $encomenda->itens->map(fn ($item) => [
+                'descricao' => $item->descricao,
+                'quantidade' => $item->quantidade,
+                'valor_unitario' => $item->preco_unitario,
+                'total_linha' => $item->total_linha,
+                'produto_id' => $item->article_id,
+            ]));
 
             $encomenda->update(['fatura_id' => $invoice->id]);
-            $invoice->update(['oculta' => false]);
+            $this->sales->publish($invoice);
             $this->invalidateFinanceiroCaches();
 
             return (string) $invoice->id;
