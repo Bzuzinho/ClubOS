@@ -1350,3 +1350,7 @@ A operação no Banco limita-se aos quatro saldos confirmados de 5 €. CapSale 
 
 ### 2026-12-17 · Ensaio manual de recibo
 Emissão fiscal → Registar recibo Wintouch → Testar sem emitir. Apenas GET de tipos de documento. PDF sintético, envio SMTP explícito exclusivo ao operador. Prioridade atleta, encarregado, responsável familiar. Testes ReceiptTrialTest. Sem alteração de estado, sem ativar automações. A emissão real e o arquivo do PDF oficial continuam pendentes de validação.
+
+### 2026-12-17 · Conferência de identidade fiscal antes da emissão
+
+No ensaio manual, ReceiptCustomerCheck compara nome e NIF da ficha canónica do membro (MemberFiscalDataResolver), snapshot do pedido e cliente Wintouch por GET paginado. NIF genérico, falha ou leitura incompleta, duplicação, divergência ou ausência não confirmam identidade. Código do cliente apresentado apenas para revisão; não há criação ou atualização de clientes, alteração de pagamentos ou emissão. A futura emissão deve repetir a validação no servidor e validar morada/demais campos conforme contrato API; a confirmação de nome/NIF não é autorização de emissão. ReceiptCustomerCheckTest e ReceiptTrialTest cobrem os cenários em HTTP simulado. Fiscal 90% mantidos; CI e ensaio com dados reais pendentes.

@@ -47,6 +47,7 @@ class ReceiptTrialTest extends TestCase
         $mail = Mail::mailer('smtp')->getSymfonyTransport();
         $preview = $service->run($item, $operator, false);
         $this->assertTrue($preview['connected']);
+        $this->assertFalse($preview['customer_check']['identity_matches']);
         $this->assertCount(0, $mail->messages());
         $result = $service->run($item, $operator, true);
         $this->assertCount(1, $mail->messages());

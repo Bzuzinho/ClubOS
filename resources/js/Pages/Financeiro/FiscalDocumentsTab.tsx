@@ -220,11 +220,28 @@ function normalizeStatusFilter(status: string): FiscalDocumentRequestStatus | 'a
   }
 }
 
+interface ReceiptCustomerIdentity {
+  name: string | null;
+  nif: string | null;
+  code?: string | null;
+}
+
+interface ReceiptCustomerCheck {
+  status: string;
+  message: string;
+  identity_matches: boolean;
+  clubos: ReceiptCustomerIdentity;
+  request: ReceiptCustomerIdentity;
+  wintouch: ReceiptCustomerIdentity[];
+  checked_at: string;
+}
+
 interface TrialResult {
   role: string;
   recipient: string | null;
   self: string | null;
   connected: boolean;
+  customer_check: ReceiptCustomerCheck;
   pdf: string;
   sent: boolean;
 }
@@ -236,6 +253,7 @@ function ReceiptTrial({ id }: { id: string }) {
   async function run(action: 'preview' | 'self') {
     setBusy(true);
     setError('');
+    setResult(null);
     try {
       const response = await fetch(route('financeiro.fiscal-document-requests.mark-issued', id), {
         method: 'POST',
@@ -260,6 +278,21 @@ function ReceiptTrial({ id }: { id: string }) {
       {busy && <p role="status">A processar…</p>}
       {result && <>
         <p>Wintouch · {result.connected ? 'Leitura confirmada' : 'Leitura não confirmada'}. PDF simulado pelo ClubOS. Nenhum recibo emitido.</p>
+        <div className="space-y-2 rounded border bg-white p-3 text-slate-900">
+          <p className="font-semibold">Conferência da identidade fiscal</p>
+          <p role="status" className={result.customer_check.identity_matches ? 'text-green-700' : 'text-red-700'}>
+            {result.customer_check.identity_matches ? 'Nome e NIF confirmados' : 'Emissão futura não autorizada'} · {result.customer_check.message}
+          </p>
+          <dl className="space-y-2">
+            <div><dt className="font-medium">Ficha ClubOS</dt><dd className="break-words">{result.customer_check.clubos.name || 'Sem nome'} · NIF {result.customer_check.clubos.nif || 'em falta'}</dd></div>
+            <div><dt className="font-medium">Dados guardados no pedido</dt><dd className="break-words">{result.customer_check.request.name || 'Sem nome'} · NIF {result.customer_check.request.nif || 'em falta'}</dd></div>
+            {result.customer_check.wintouch.map((customer, i) => <div key={i}>
+              <dt className="font-medium">Cliente Wintouch {customer.code || ''}</dt>
+              <dd className="break-words">{customer.name || 'Sem nome'} · NIF {customer.nif || 'em falta'}</dd>
+            </div>)}
+          </dl>
+          <p className="text-xs">Conferência por consulta de clientes. Morada e restantes dados ainda não validados; nenhum documento foi emitido.</p>
+        </div>
         <p>Destinatário previsto · {result.role} {result.recipient}</p>
         <a className="block underline" download="teste-clubos.pdf" href={'data:application/pdf;base64,' + result.pdf}>Guardar PDF de teste</a>
         {result.self && <p>Caixa de teste · {result.self}</p>}
