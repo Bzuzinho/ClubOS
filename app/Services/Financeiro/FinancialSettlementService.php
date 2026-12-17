@@ -61,7 +61,7 @@ class FinancialSettlementService
      */
     public function settleMixedAllocations(BankStatement $bankStatement, array $allocations, array $options = []): Payment
     {
-        if ($allocations === []) {
+        if ($allocations === [] && !(bool) ($options['create_credit'] ?? false)) {
             throw ValidationException::withMessages([
                 'allocations' => 'Indique pelo menos uma alocacao.',
             ]);
@@ -194,6 +194,40 @@ class FinancialSettlementService
                 'create_credit' => false,
             ]);
 
+            if ($allocations === []) {
+                // A credit-only continuation must consume an existing, unambiguous bank residual.
+                $explicitUser = !empty($options['user_id']);
+                $explicitFamily = !empty($options['family_id']);
+                if ($explicitUser === $explicitFamily || $available <= 0.009
+                    || $bankStatement->conciliacao_status !== 'partial') {
+                    throw ValidationException::withMessages([
+                        'create_credit' => 'O credito isolado exige uma linha parcial com saldo e um unico destino explicito.',
+                    ]);
+                }
+
+                $candidates = Payment::query()
+                    ->confirmed()
+                    ->where('bank_statement_id', $bankStatement->id)
+                    ->lockForUpdate()
+                    ->get()
+                    ->map(fn (Payment $candidate) => $this->syncPaymentBalances($candidate))
+                    ->filter(fn (Payment $candidate) => (float) $candidate->unallocated_amount > 0.009)
+                    ->values();
+
+                if ($candidates->count() !== 1
+                    || abs((float) $candidates->first()->unallocated_amount - $available) > 0.009) {
+                    throw ValidationException::withMessages([
+                        'create_credit' => 'O saldo do pagamento nao coincide inequivocamente com o saldo bancario.',
+                    ]);
+                }
+                $payment = $candidates->first();
+                if ($payment->credits()->where('status', '!=', AccountCredit::STATUS_CANCELLED)->exists()) {
+                    throw ValidationException::withMessages([
+                        'create_credit' => 'Ja existe um credito ativo neste pagamento.',
+                    ]);
+                }
+            }
+
             $payment ??= $this->resolvePayment(
                 $entryAllocations !== [] ? $entryAllocations : $invoiceAllocations,
                 $commonOptions,
@@ -219,7 +253,9 @@ class FinancialSettlementService
 
             $payment = $this->syncPaymentBalances($payment->fresh());
             if ((bool) ($options['create_credit'] ?? false) && (float) $payment->unallocated_amount > 0) {
-                app(AccountCreditService::class)->createFromPaymentOverpayment($payment, null, $options);
+                app(AccountCreditService::class)->createFromPaymentOverpayment($payment, null, $allocations === []
+                    ? array_merge($options, ['description' => $options['notes'] ?? $options['description'] ?? null])
+                    : $options);
                 $payment = $this->syncPaymentBalances($payment->fresh());
             }
 
