@@ -133,7 +133,7 @@ it('apresenta o agente fiscal registado e envia exclusivamente a sua chave', () 
 });
 
 it('distingue a amostra de Tesouraria e seleciona apenas o agente autorizado', () => {
-    render(<DigitalOfficePanel office={{ ...base, additional_agents: [{ agent: {
+    render(<DigitalOfficePanel office={{ ...base, decision_queue: { available: true, pending_count: 0, items: [] }, additional_agents: [{ agent: {
         key: 'treasury.current-account-observation', label: 'Observação de Tesouraria', mode: 'observation',
         description: 'Valores da amostra, não totais do clube.',
         sample_label: 'contas de utilizadores',
@@ -150,4 +150,16 @@ it('distingue a amostra de Tesouraria e seleciona apenas o agente autorizado', (
     expect(router.post).toHaveBeenCalledWith('/dashboard/gabinete-digital/observar', {
         selected_agent: 'treasury.current-account-observation',
     }, expect.any(Object));
+});
+
+it('não permite executar Tesouraria quando a caixa de decisões está indisponível', () => {
+    render(<DigitalOfficePanel office={{ ...base, decision_queue: { available: false, pending_count: null, items: [] },
+        additional_agents: [{ agent: {
+            key: 'treasury.current-account-observation', label: 'Observação de Tesouraria', mode: 'observation',
+            execution: { manual_web_limit: 10, manual_console_limit: 50, business_writes: false, external_calls: false, scheduled: false },
+            sample_label: 'contas de utilizadores',
+        }, runs: [] }],
+    }} onRefresh={vi.fn()} />);
+    expect(screen.getByText('Observação de Tesouraria')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Executar Observação de Tesouraria' })).toBeNull();
 });
