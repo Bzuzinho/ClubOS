@@ -1586,12 +1586,12 @@ export function MovimentosTab({
 
                     {movimento.read_only && (
                       <div className="text-xs text-muted-foreground">
+                        {movimento.invoice_id && movimento.descricao_financeira && <div>{movimento.descricao_financeira}</div>}
                         {movimento.invoice_id ? 'Venda de material · liquidação no Banco' : 'Entrada canónica sem Movement associado. Disponível apenas para consulta.'}
                       </div>
                     )}
 
                     <div className="flex flex-wrap gap-2 pt-1">
-                      {movimento.invoice_id && <Button size="sm" variant="outline" onClick={() => router.visit(route('financeiro.show', movimento.invoice_id))}><Files size={16} className="mr-1" />Detalhe</Button>}
                       {actionId && (
                         <>
                           <Button size="sm" variant="outline" onClick={() => router.visit(route('financeiro.movimentos.show', actionId))}>
@@ -1686,6 +1686,7 @@ export function MovimentosTab({
                     </TableCell>
                     <TableCell className="font-medium break-words">
                       <div>{getNomeDisplay(movimento)}</div>
+                      {movimento.invoice_id && movimento.descricao_financeira && <div className="text-xs text-muted-foreground">{movimento.descricao_financeira}</div>}
                       {movimento.read_only && (
                         <div className="text-[11px] text-muted-foreground">{movimento.invoice_id ? 'Venda de material · liquidação no Banco' : 'Entrada canónica sem Movement associado'}</div>
                       )}
@@ -1716,7 +1717,6 @@ export function MovimentosTab({
                     </TableCell>
                     <TableCell className="text-right">
                       <div className="flex flex-wrap items-center justify-end gap-2">
-                        {movimento.invoice_id && <Button size="sm" variant="outline" title="Abrir ficha da venda" onClick={() => router.visit(route('financeiro.show', movimento.invoice_id))}><Files size={16} /></Button>}
                         {actionId && (
                           <>
                             <Button size="sm" variant="outline" onClick={() => router.visit(route('financeiro.movimentos.show', actionId))} title="Abrir ficha do movimento">
