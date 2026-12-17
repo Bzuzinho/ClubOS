@@ -59,6 +59,12 @@ class InvoiceObserver
 
     private function forgetDashboardFinanceCaches(Invoice $invoice): void
     {
+        if ($invoice->tipo === 'material' && in_array($invoice->origem_tipo, \App\Services\Financeiro\MaterialSaleService::ORIGINS, true)) {
+            foreach (['financeiro:index', 'financeiro:faturas', 'financeiro:fatura_itens', 'financeiro:fiscal_requests'] as $key) {
+                Cache::forget($key);
+            }
+        }
+
         if (! $invoice->user_id) {
             return;
         }

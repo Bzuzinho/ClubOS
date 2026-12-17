@@ -62,6 +62,8 @@ class LogisticaFlowsTest extends TestCase
         $request->refresh();
 
         $this->assertSame('approved', $request->status);
+        $this->assertNull($request->financial_invoice_id);
+        $this->assertDatabaseMissing('invoices', ['origem_tipo' => 'logistics_request', 'origem_id' => $request->id]);
         $this->assertSame(20, (int) $product->stock);
         $this->assertSame(4, (int) $product->stock_reservado);
 
@@ -98,6 +100,13 @@ class LogisticaFlowsTest extends TestCase
         $this->assertNotNull($invoice);
         $this->assertSame($requester->id, $invoice->user_id);
         $this->assertSame('logistics_request', $invoice->origem_tipo);
+        $this->assertSame(42.0, (float) $invoice->valor_em_aberto);
+        $this->assertSame(0.0, (float) $invoice->valor_pago);
+        $this->assertFalse($invoice->oculta);
+        $this->actingAs($admin)->post(route('logistica.requisicoes.invoice', $request->id))->assertRedirect(route('logistica.index'));
+        $this->assertSame(1, Invoice::where('origem_tipo', 'logistics_request')->where('origem_id', $request->id)->count());
+        $this->assertDatabaseMissing('movements', ['origem_tipo' => 'logistics_request', 'origem_id' => $request->id]);
+        $this->assertSame(16, (int) $product->fresh()->stock);
     }
 
     public function test_supplier_purchase_flow_updates_stock_and_finance(): void

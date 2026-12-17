@@ -1586,7 +1586,8 @@ export function MovimentosTab({
 
                     {movimento.read_only && (
                       <div className="text-xs text-muted-foreground">
-                        Entrada canónica sem `Movement` associado. Disponivel apenas para consulta nesta fatia.
+                        {movimento.invoice_id && movimento.descricao_financeira && <div>{movimento.descricao_financeira}</div>}
+                        {movimento.invoice_id ? 'Venda de material · liquidação no Banco' : 'Entrada canónica sem Movement associado. Disponível apenas para consulta.'}
                       </div>
                     )}
 
@@ -1685,8 +1686,9 @@ export function MovimentosTab({
                     </TableCell>
                     <TableCell className="font-medium break-words">
                       <div>{getNomeDisplay(movimento)}</div>
+                      {movimento.invoice_id && movimento.descricao_financeira && <div className="text-xs text-muted-foreground">{movimento.descricao_financeira}</div>}
                       {movimento.read_only && (
-                        <div className="text-[11px] text-muted-foreground">Entrada canónica sem `Movement` associado</div>
+                        <div className="text-[11px] text-muted-foreground">{movimento.invoice_id ? 'Venda de material · liquidação no Banco' : 'Entrada canónica sem Movement associado'}</div>
                       )}
                     </TableCell>
                     <TableCell>{getClassificacaoBadge(movimento.classificacao)}</TableCell>

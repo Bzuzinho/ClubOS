@@ -373,3 +373,7 @@ Auditoria pos-XFIN10:
 - `finance:audit-integrations --json`: `total_findings=0`, `critical=0`, `warning=0`, `info=0`;
 - `finance:audit-integrations --fail-on-critical`: `EXIT_CODE=0`;
 - `finance:audit-integrations --fail-on-warning`: `EXIT_CODE=0`.
+
+### Vendas de material — Loja e Logística
+
+A requisição não gera dívida antes da ação Faturar, mesmo quando entregue. A Loja e a faturação logística usam MaterialSaleService para criar uma única Invoice de material, com origem identificável e saldo inicial explícito. Movimentos apresenta uma projeção da mesma obrigação, sem criar um Movement duplicado. A liquidação utiliza o circuito existente de Invoice e PaymentAllocation; sugestões que incluem material exigem revisão assistida. A saída de stock permanece responsabilidade da origem. A fila fiscal inclui vendas liquidadas, sem emissão automática. As vendas diretas históricas baseadas em Movement mantêm as referências existentes até auditoria explícita; não são convertidas automaticamente.
