@@ -174,6 +174,13 @@ class FiscalDocumentRequestController extends Controller
 
     public function markIssued(Request $request, FiscalDocumentRequest $fiscalDocumentRequest): JsonResponse
     {
+        if ($request->has('receipt_trial')) {
+            $action = $request->validate(['receipt_trial' => ['required', 'in:preview,self']]);
+            return response()->json(app(\App\Services\Financeiro\Wintouch\ReceiptTrial::class)->run(
+                $fiscalDocumentRequest, $request->user(), $action['receipt_trial'] === 'self'
+            ))->header('Cache-Control', 'no-store');
+        }
+
         $validated = $request->validate([
             'external_document_number' => ['required', 'string', 'max:100'],
             'document_type' => ['nullable', Rule::in(FiscalDocumentRequest::DOCUMENT_TYPES)],

@@ -1346,3 +1346,7 @@ As parcelas opening_2526 são suporte da conciliação e ficam fora da lista ope
 ### Toucas de setembro de 2026
 
 A operação no Banco limita-se aos quatro saldos confirmados de 5 €. CapSale usa a mensalidade conciliada para identificar o atleta, cria um movimento de material com artigo 007, regista saída pelo StockLedgerService e liquida no FinancialSettlementService. A autorização de saldo negativo fica limitada a estas saídas. Sem emissão externa.
+
+
+### 2026-12-17 · Ensaio manual de recibo
+Emissão fiscal → Registar recibo Wintouch → Testar sem emitir. Apenas GET de tipos de documento. PDF sintético, envio SMTP explícito exclusivo ao operador. Prioridade atleta, encarregado, responsável familiar. Testes ReceiptTrialTest. Sem alteração de estado, sem ativar automações. A emissão real e o arquivo do PDF oficial continuam pendentes de validação.
