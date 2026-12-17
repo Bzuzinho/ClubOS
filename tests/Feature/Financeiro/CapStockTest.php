@@ -19,6 +19,29 @@ final class CapStockTest extends TestCase
         $this->assertFalse(app(CapSale::class)->eligible($statement));
     }
 
+    public function test_retired_shortcut_cannot_create_a_sale_even_when_called_directly(): void
+    {
+        $statement = new BankStatement([
+            'data_movimento' => '2026-09-04',
+            'valor' => 55,
+            'valor_por_conciliar' => 5,
+            'valor_conciliado' => 50,
+        ]);
+
+        $sale = app(CapSale::class);
+        $this->assertFalse($sale->eligible($statement));
+
+        try {
+            $sale->apply($statement, 'operator');
+            $this->fail('A residual bank balance must not create a material sale.');
+        } catch (\Symfony\Component\HttpKernel\Exception\HttpException $exception) {
+            $this->assertSame(409, $exception->getStatusCode());
+        }
+
+        $this->assertDatabaseCount('movements', 0);
+        $this->assertDatabaseCount('stock_movements', 0);
+    }
+
     public function test_stock_exit_before_purchase_can_be_offset_by_later_entry(): void
     {
         $product = Product::create(['codigo'=>'TEST-CAP','nome'=>'Touca','stock'=>0,'preco'=>5]);
