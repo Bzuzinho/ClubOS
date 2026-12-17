@@ -84,3 +84,17 @@ it('distingue orçamento desativado e reservas de custo registado', () => {
     expect(screen.getByText('Custo registado')).toBeTruthy();
     expect(screen.getByText('Disponível para reservar')).toBeTruthy();
 });
+
+
+it('executa somente o cenário fictício escolhido e distingue simulações do histórico real', () => {
+    render(<DigitalOfficePanel office={{ ...base, simulation: {
+        available: true, scenarios: { divergences: 'Divergências na amostra' }, provider: 'simulated-v1', items: [],
+    } }} onRefresh={vi.fn()} />);
+    expect(screen.getByText('Simulação local')).toBeTruthy();
+    expect(screen.getByText('Ainda sem simulações.')).toBeTruthy();
+    const button = screen.getByRole('button', { name: 'Executar simulação' }) as HTMLButtonElement;
+    expect(button.disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText('Cenário de teste'), { target: { value: 'divergences' } });
+    fireEvent.click(button);
+    expect(router.post).toHaveBeenCalledWith('/dashboard/gabinete-digital/simular', { scenario: 'divergences' }, expect.any(Object));
+});

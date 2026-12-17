@@ -42,6 +42,26 @@ export interface OfficeOverview {
         overrun: boolean | null;
         remaining_micros: number | null;
     };
+    simulation?: {
+        available: boolean;
+        scenarios: Record<string, string>;
+        provider: string;
+        items: {
+            id: string;
+            scenario: string;
+            decision: Decision;
+            provider_version: string;
+            tariff_version: string;
+            sample: number;
+            comparable: number;
+            disagreements: number;
+            input_tokens: number;
+            output_tokens: number;
+            maximum_micros: number;
+            hypothetical_micros: number;
+            created_at: string;
+        }[];
+    };
     history_limit: number;
     runs: OfficeRun[];
     decision_queue?: {
@@ -86,6 +106,55 @@ function BudgetPanel({ budget }: { budget: NonNullable<OfficeOverview['budget']>
             {budget.prior_pending_micros !== null && budget.prior_pending_micros > 0 && <p role="alert" className="text-sm text-destructive">Existem reservas anteriores por finalizar: {euros(budget.prior_pending_micros)}. Novas reservas bloqueadas.</p>}
         </>}
         <p className="text-xs text-muted-foreground">Valores deste registo interno, não de uma fatura do fornecedor. A observação local não consome orçamento de IA.</p>
+    </Card>;
+}
+
+function SimulationPanel({ simulation }: { simulation: NonNullable<OfficeOverview['simulation']> }) {
+    const [scenario, setScenario] = useState('');
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState('');
+    return <Card className="p-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="font-semibold">Laboratório de IA</h2>
+            <Badge variant="outline">Simulação local</Badge>
+        </div>
+        <p className="text-sm text-muted-foreground">Cenários, tokens e tarifas fictícios. Não usa dados reais, não cria tarefas operacionais e não consome orçamento.</p>
+        {!simulation.available ? <p role="status">Histórico de simulações indisponível. Confirme a migração.</p> : <>
+            <form className="space-y-2" onSubmit={event => {
+                event.preventDefault();
+                if (!scenario || busy) return;
+                setBusy(true);
+                setError('');
+                router.post('/dashboard/gabinete-digital/simular', { scenario }, {
+                    preserveScroll: true,
+                    onError: errors => setError(errors.simulation ?? 'Simulação não concluída. Consulte o histórico.'),
+                    onFinish: () => setBusy(false),
+                });
+            }}>
+                <label htmlFor="ai-scenario" className="block text-sm">Cenário de teste</label>
+                <div className="flex flex-wrap gap-2">
+                    <select id="ai-scenario" value={scenario} onChange={event => setScenario(event.target.value)} disabled={busy}
+                        className="min-w-0 max-w-full rounded-md border bg-background p-2 text-sm" required>
+                        <option value="">Selecionar cenário</option>
+                        {Object.entries(simulation.scenarios).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+                    </select>
+                    <Button type="submit" disabled={!scenario || busy}>{busy ? 'A simular…' : 'Executar simulação'}</Button>
+                </div>
+                {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+            </form>
+            {!simulation.items.length ? <p className="text-sm">Ainda sem simulações.</p> : <ul className="divide-y">
+                {simulation.items.map(item => <li key={item.id} className="py-3 space-y-1">
+                    <div className="flex flex-wrap gap-2 justify-between items-center">
+                        <p className="font-medium text-sm">{simulation.scenarios[item.scenario] ?? 'Cenário desconhecido'}</p>
+                        <Badge variant="outline">{decisions[item.decision]}</Badge>
+                    </div>
+                    <p className="text-xs text-muted-foreground">{formatDate(item.created_at)} · {item.provider_version} · {item.tariff_version}</p>
+                    <p className="text-xs">Amostra fictícia: {item.sample} · Comparáveis: {item.comparable} · Divergências: {item.disagreements}</p>
+                    <p className="text-xs">Tokens fictícios: {item.input_tokens} entrada / {item.output_tokens} saída</p>
+                    <p className="text-xs">Máximo simulado: {euros(item.maximum_micros)} · Custo hipotético: {euros(item.hypothetical_micros)}</p>
+                </li>)}
+            </ul>}
+        </>}
     </Card>;
 }
 
@@ -205,6 +274,7 @@ export function DigitalOfficePanel({ office, onRefresh, refreshing = false }: {
             <p className="mt-3 text-sm text-muted-foreground">O agente compara sugestões anteriores com distribuições registadas. Não confirma a correção dos pagamentos, não concilia e não emite documentos.</p>
         </Card>
         {office.budget && <BudgetPanel budget={office.budget} />}
+        {office.simulation && <SimulationPanel simulation={office.simulation} />}
         {office.decision_queue && <Card className="p-4 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2 className="font-semibold">Caixa de decisões</h2>
