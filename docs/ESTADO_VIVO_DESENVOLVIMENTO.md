@@ -1404,3 +1404,10 @@ Financeiro > Banco apresenta a correção apenas em linhas com mapa confirmado c
 | Data | Módulo | Desenvolvimento / análise | Evidência | Percentagem antes | Percentagem depois | Pendências |
 |---|---|---|---|---:|---:|---|
 | 2026-12-17 | Gabinete Digital | Livro transacional de reservas em micro-EUR, bloqueio global e idempotência, liquidação de custo real e reconciliação de pendências; projeção administrativa e limite de 0 EUR desativado. PR #446 verde e integrada. | AiBudgetLedger, config/digital_office.php, migrations budget, AiBudgetLedgerTest, PostgresAiBudgetConcurrencyTest e painel | 40% | 45% (parcial, CI desta fase pendente) | CI, deploy, primeira observação real, adaptador simulado, tarifas, controlo de fornecedor, autorização de ativação, agendamento e Dot. |
+
+
+### Financeiro / Movimentos — gestão de vendas de material (17/12/2026)
+
+| Data | Módulo | Desenvolvimento / análise | Evidência | Percentagem antes | Percentagem depois | Pendências |
+|---|---|---|---|---|---|---|
+| 2026-12-17 | Financeiro / Logística | Ficha da venda canónica dentro de Movimentos, tabela de seis colunas, pagamento manual por alocação à fatura, PDF privado de recibo externo no pedido fiscal correspondente e acesso à origem exata. Bloqueio de CRUD manual sobre faturas de origem Loja/Logística e serialização da correção logística com a liquidação, preservação de alocações manuais em vendas e rollback de pagamentos manuais quando a alocação falha. | FinanceiroController; MaterialSaleDialog; MovimentosTab; FiscalDocumentRequestService; ManualInvoiceService; LogisticaFlowsTest | 91% | 91% (aguarda validação) | CI, teste real com venda de vestuário e recibo; correção/eliminação de venda paga permanece sujeita aos fluxos de reversão da origem; não foram alterados dados produtivos. |

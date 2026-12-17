@@ -384,6 +384,64 @@ class FiscalDocumentRequestService
         });
     }
 
+    /**
+     * Records an externally issued receipt and its private PDF without creating or changing any payment.
+     * An already issued document may gain its first PDF but its fiscal identity cannot be changed.
+     */
+    public function attachMaterialSaleReceipt(
+        FiscalDocumentRequest $request,
+        array $data,
+        \Illuminate\Http\UploadedFile $file,
+        ?string $userId = null,
+    ): FiscalDocumentRequest {
+        $path = null;
+        $disk = \Illuminate\Support\Facades\Storage::disk('local');
+
+        try {
+            return DB::transaction(function () use ($request, $data, $file, $userId, $disk, &$path): FiscalDocumentRequest {
+                $locked = FiscalDocumentRequest::query()->lockForUpdate()->findOrFail($request->id);
+                $invoice = Invoice::query()->lockForUpdate()->findOrFail($locked->invoice_id);
+
+                if ($invoice->tipo !== 'material'
+                    || !in_array($invoice->origem_tipo, MaterialSaleService::ORIGINS, true)
+                    || $invoice->estado_pagamento !== 'pago'
+                    || !in_array($locked->document_type, ['receipt', 'invoice_receipt'], true)
+                    || !in_array($locked->status, ['pending', 'in_progress', 'error_data', 'api_error', 'issued'], true)
+                    || filled($invoice->recibo_pdf_path) || $invoice->receipt_import_item_id
+                    || (filled($invoice->numero_recibo) && $invoice->numero_recibo !== $data['external_document_number'])
+                    || ($locked->status === 'issued' && ($locked->external_document_number !== $data['external_document_number']
+                        || $invoice->numero_recibo !== $data['external_document_number']))) {
+                    throw ValidationException::withMessages([
+                        'receipt_pdf' => 'Só é possível anexar o primeiro PDF do recibo correspondente a uma venda de material paga.',
+                    ]);
+                }
+
+                $this->ensureExistingDocumentIdentityMatches($locked, $data);
+                $path = $disk->putFile('receipts/material-sales', $file);
+                if (!$path) {
+                    throw ValidationException::withMessages(['receipt_pdf' => 'Não foi possível guardar o PDF.']);
+                }
+
+                if ($locked->status !== 'issued') {
+                    // Ignore client-supplied changes to the type, provider or external identity.
+                    $locked = $this->markIssued($locked, [
+                        'external_document_number' => $data['external_document_number'],
+                        'issued_at' => $data['issued_at'] ?? null,
+                    ], $userId);
+                }
+
+                $invoice->forceFill(['recibo_pdf_path' => $path])->save();
+
+                return $locked->refresh();
+            });
+        } catch (\Throwable $exception) {
+            if ($path) {
+                $disk->delete($path);
+            }
+            throw $exception;
+        }
+    }
+
     public function markCancelled(FiscalDocumentRequest $request, ?string $reason = null, ?string $userId = null): FiscalDocumentRequest
     {
         if (! $this->requestHasRegisteredDocument($request)) {

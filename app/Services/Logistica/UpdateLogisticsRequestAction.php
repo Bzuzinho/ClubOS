@@ -38,6 +38,11 @@ class UpdateLogisticsRequestAction
                 ->with(['items', 'financialInvoice'])
                 ->firstOrFail();
 
+            // Serialize lifecycle corrections with the canonical payment allocation.
+            if ($logisticsRequest->financial_invoice_id) {
+                Invoice::query()->whereKey($logisticsRequest->financial_invoice_id)->lockForUpdate()->first();
+            }
+
             $items = $data['items'] ?? [];
             $total = 0.0;
 

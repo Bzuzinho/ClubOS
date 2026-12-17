@@ -42,6 +42,8 @@ class LogisticaController extends Controller
     public function index(): Response
     {
         $tab = request()->query('tab', 'dashboard');
+        $requestId = request()->query('request_id');
+        $requestId = is_string($requestId) && \Illuminate\Support\Str::isUuid($requestId) ? $requestId : null;
         $identityResolver = app(MemberIdentityDisplayResolver::class);
 
         $products = Product::query()
@@ -92,6 +94,15 @@ class LogisticaController extends Controller
             ->latest()
             ->limit(80)
             ->get();
+
+        if ($requestId && !$requests->contains('id', $requestId)) {
+            $selected = LogisticsRequest::query()
+                ->with(['items', 'requester:id,nome_completo', 'financialInvoice:id,valor_total,estado_pagamento'])
+                ->find($requestId);
+            if ($selected) {
+                $requests->prepend($selected);
+            }
+        }
 
         $loans = EquipmentLoan::query()
             ->with(['borrower:id,nome_completo'])
@@ -156,6 +167,7 @@ class LogisticaController extends Controller
                 ->values(),
             'userTypes' => UserType::query()->where('ativo', true)->orderBy('nome')->get(['id', 'nome']),
             'requests' => $requests,
+            'requestId' => $requestId,
             'stockMovements' => StockMovement::query()->with(['article:id,nome', 'productVariant:id,nome,tamanho,cor,sku'])->latest()->limit(200)->get(),
             'loans' => $loans,
             'supplierPurchases' => $supplierPurchases,
@@ -186,6 +198,11 @@ class LogisticaController extends Controller
     ): RedirectResponse {
         $action->execute($logisticsRequest, $request->validated(), $request->user());
 
+        \Illuminate\Support\Facades\Cache::forget('financeiro:index');
+        \Illuminate\Support\Facades\Cache::forget('financeiro:faturas');
+        \Illuminate\Support\Facades\Cache::forget('financeiro:fatura_itens');
+        \Illuminate\Support\Facades\Cache::forget('financeiro:fiscal_requests');
+
         return redirect()->route('logistica.index')->with('success', 'Requisição atualizada com sucesso.');
     }
 
@@ -194,6 +211,11 @@ class LogisticaController extends Controller
         DeleteLogisticsRequestAction $action
     ): RedirectResponse {
         $action->execute($logisticsRequest, request()->user());
+
+        \Illuminate\Support\Facades\Cache::forget('financeiro:index');
+        \Illuminate\Support\Facades\Cache::forget('financeiro:faturas');
+        \Illuminate\Support\Facades\Cache::forget('financeiro:fatura_itens');
+        \Illuminate\Support\Facades\Cache::forget('financeiro:fiscal_requests');
 
         return redirect()->route('logistica.index')->with('success', 'Requisição apagada com sucesso.');
     }

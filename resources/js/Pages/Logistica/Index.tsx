@@ -146,6 +146,7 @@ type Dashboard = {
 
 interface Props {
   tab?: string;
+  requestId?: string | null;
   products: Product[];
   suppliers: Supplier[];
   users: User[];
@@ -200,14 +201,14 @@ const movTypeLabel: Record<string, string> = {
 // ─── Main Component ───────────────────────────────────────────────────────────
 
 export default function LogisticaIndex({
-  tab = 'dashboard', products, suppliers, users, userTypes, requests, loans, stockMovements, supplierPurchases, dashboard,
+  tab = 'dashboard', requestId, products, suppliers, users, userTypes, requests, loans, stockMovements, supplierPurchases, dashboard,
 }: Props) {
   const [activeTab, setActiveTab] = useState(tab === 'fornecedores' ? 'compras' : tab);
 
   // ── Requisições state ──
   const [reqDialogOpen, setReqDialogOpen] = useState(false);
   const [editingReqId, setEditingReqId] = useState<string | null>(null);
-  const [reqSearch, setReqSearch] = useState('');
+  const [reqSearch, setReqSearch] = useState(requestId || '');
   const [reqStatusFilter, setReqStatusFilter] = useState('all');
   const [reqTypeFilter, setReqTypeFilter] = useState('all');
 
@@ -316,7 +317,7 @@ export default function LogisticaIndex({
     return requests.filter((r) => {
       const matchesStatus = reqStatusFilter === 'all' || r.status === reqStatusFilter;
       const matchesType = reqTypeFilter === 'all' || r.requester_type === reqTypeFilter;
-      const matchesSearch = !s || r.requester_name_snapshot.toLowerCase().includes(s) ||
+      const matchesSearch = !s || r.id.toLowerCase() === s || r.requester_name_snapshot.toLowerCase().includes(s) ||
         (r.requester_area || '').toLowerCase().includes(s);
       return matchesStatus && matchesType && matchesSearch;
     });

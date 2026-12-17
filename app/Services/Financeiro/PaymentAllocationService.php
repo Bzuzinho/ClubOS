@@ -158,6 +158,8 @@ class PaymentAllocationService
 
             $invoices = Invoice::query()
                 ->whereIn('id', $invoiceIds)
+                ->orderBy('id')
+                ->lockForUpdate()
                 ->get()
                 ->keyBy('id');
 
@@ -1257,6 +1259,12 @@ class PaymentAllocationService
 
     private function repairStaleManualPaymentState(Invoice $invoice, array $options = []): Invoice
     {
+        if (in_array($invoice->origem_tipo, MaterialSaleService::ORIGINS, true)) {
+            // Confirmed manual allocations belong to the sale even if an old status is stale.
+            return $invoice;
+        }
+
+
         if (in_array($invoice->estado_pagamento, ['pago', 'parcial', 'cancelado'], true)) {
             return $invoice;
         }

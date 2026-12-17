@@ -126,6 +126,13 @@ class ManualInvoiceService
 
     private function ensureEditable(Invoice $invoice): void
     {
+        if (in_array($invoice->origem_tipo, MaterialSaleService::ORIGINS, true)) {
+            throw ValidationException::withMessages([
+                'invoice' => 'Corrija ou anule a venda na requisição ou encomenda de origem, para preservar o stock e os pagamentos.',
+            ]);
+        }
+
+
         if ($this->financialGuard->hasFinancialOrFiscalTrail($invoice)) {
             throw ValidationException::withMessages([
                 'invoice' => 'A fatura tem rasto financeiro ou fiscal. Deve ser cancelada/anulada, nao apagada nem alterada manualmente.',

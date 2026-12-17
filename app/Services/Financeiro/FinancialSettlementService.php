@@ -35,21 +35,23 @@ class FinancialSettlementService
             return $this->paymentAllocationService->createFromBankStatement($bankStatement, $allocations, $options);
         }
 
-        $payment = $this->paymentAllocationService->createPayment([
-            'amount' => $options['amount'] ?? collect($allocations)->sum('amount'),
-            'payment_date' => $options['payment_date'] ?? now()->toDateString(),
-            'method' => $options['method'] ?? null,
-            'reference' => $options['reference'] ?? null,
-            'description' => $options['description'] ?? null,
-            'source' => $options['source'] ?? Payment::SOURCE_MANUAL,
-            'user_id' => $options['user_id'] ?? null,
-            'family_id' => $options['family_id'] ?? null,
-            'created_by' => $options['created_by'] ?? null,
-            'notes' => $options['notes'] ?? null,
-            'metadata' => $options['metadata'] ?? null,
-        ]);
+        return DB::transaction(function () use ($allocations, $options): Payment {
+            $payment = $this->paymentAllocationService->createPayment([
+                'amount' => $options['amount'] ?? collect($allocations)->sum('amount'),
+                'payment_date' => $options['payment_date'] ?? now()->toDateString(),
+                'method' => $options['method'] ?? null,
+                'reference' => $options['reference'] ?? null,
+                'description' => $options['description'] ?? null,
+                'source' => $options['source'] ?? Payment::SOURCE_MANUAL,
+                'user_id' => $options['user_id'] ?? null,
+                'family_id' => $options['family_id'] ?? null,
+                'created_by' => $options['created_by'] ?? null,
+                'notes' => $options['notes'] ?? null,
+                'metadata' => $options['metadata'] ?? null,
+            ]);
 
-        return $this->paymentAllocationService->allocatePayment($payment, $allocations, $options);
+            return $this->paymentAllocationService->allocatePayment($payment, $allocations, $options);
+        });
     }
 
     /**

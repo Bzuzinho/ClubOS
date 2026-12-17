@@ -384,7 +384,13 @@ class FinanceiroController extends Controller
             ->where('tipo', 'material')
             ->whereIn('origem_tipo', \App\Services\Financeiro\MaterialSaleService::ORIGINS)
             ->where('oculta', false)
-            ->with(['user:id,name', 'user.dadosPessoais', 'items:id,fatura_id,descricao'])
+            ->with(['user:id,name', 'user.dadosPessoais', 'items:id,fatura_id,descricao,quantidade,valor_unitario,total_linha',
+                'fiscalDocumentRequests' => fn ($query) => $query
+                    ->whereIn('document_type', ['receipt', 'invoice_receipt'])
+                    ->whereIn('status', ['pending', 'in_progress', 'error_data', 'api_error', 'issued'])
+                    ->latest('created_at')
+                    ->select('id', 'invoice_id', 'status', 'external_document_number', 'issued_at'),
+            ])
             ->withExists(['paymentAllocations as has_bank_allocation' => function ($query): void {
                 $query->where('status', PaymentAllocation::STATUS_CONFIRMED)
                     ->whereHas('payment', fn ($payment) => $payment->where('status', 'confirmed')->whereNotNull('bank_statement_id'));
@@ -407,7 +413,23 @@ class FinanceiroController extends Controller
                     'movimento_id' => null,
                     'financial_entry_id' => null,
                     'source_kind' => 'material_invoice',
-                    'read_only' => true,
+                    'read_only' => true, // Never send invoice IDs to legacy Movement mutations.
+                    'material_sale' => [
+                        'origin_label' => $invoice->origem_tipo === 'logistics_request' ? 'Requisição' : 'Encomenda',
+                        'origin_url' => $invoice->origem_id ? ($invoice->origem_tipo === 'logistics_request'
+                            ? route('logistica.index', ['tab' => 'requisicoes', 'request_id' => $invoice->origem_id])
+                            : route('admin.loja.encomendas.show', $invoice->origem_id)) : null,
+                        'items' => $invoice->items->map(fn (InvoiceItem $item) => [
+                            'id' => $item->id, 'description' => $item->descricao,
+                            'quantity' => (int) $item->quantidade,
+                            'unit_price' => (float) $item->valor_unitario,
+                            'total' => (float) $item->total_linha,
+                        ])->values(),
+                        'receipt_url' => filled($invoice->recibo_pdf_path)
+                            ? route('financeiro.show', ['financeiro' => $invoice->id, 'receipt' => 1]) : null,
+                        'fiscal_request' => $invoice->fiscalDocumentRequests->count() === 1
+                            ? $invoice->fiscalDocumentRequests->first() : null,
+                    ],
                     'user_id' => $invoice->user_id,
                     'user_name' => $invoice->user ? $this->memberFiscalDataResolver->displayName($invoice->user) : null,
                     'classificacao' => 'receita',
@@ -528,8 +550,16 @@ class FinanceiroController extends Controller
             ->with('success', 'Fatura criada com sucesso!');
     }
 
-    public function show(Invoice $financeiro): Response
+    public function show(Invoice $financeiro): Response|\Symfony\Component\HttpFoundation\StreamedResponse
     {
+        if (request()->boolean('receipt')) {
+            abort_unless(in_array($financeiro->origem_tipo, \App\Services\Financeiro\MaterialSaleService::ORIGINS, true)
+                && filled($financeiro->recibo_pdf_path)
+                && Storage::disk('local')->exists($financeiro->recibo_pdf_path), 404);
+
+            return Storage::disk('local')->download($financeiro->recibo_pdf_path, 'recibo.pdf');
+        }
+
         return Inertia::render('Financeiro/Show', [
             'invoice' => $financeiro->load(['user', 'items']),
         ]);

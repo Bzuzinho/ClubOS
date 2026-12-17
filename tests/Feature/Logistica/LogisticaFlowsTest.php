@@ -107,6 +107,58 @@ class LogisticaFlowsTest extends TestCase
         $this->assertSame(1, Invoice::where('origem_tipo', 'logistics_request')->where('origem_id', $request->id)->count());
         $this->assertDatabaseMissing('movements', ['origem_tipo' => 'logistics_request', 'origem_id' => $request->id]);
         $this->assertSame(16, (int) $product->fresh()->stock);
+
+        // A sale is represented once in Movimentos, with the original invoice and its articles.
+        $financeAdmin = User::factory()->admin()->create();
+        $this->actingAs($financeAdmin)
+            ->get(route('financeiro.index', ['tab' => 'movimentos']))
+            ->assertInertia(fn (\Inertia\Testing\AssertableInertia $page) => $page
+                ->component('Financeiro/Index')
+                ->where('movimentosFinanceiros.0.invoice_id', $invoice->id)
+                ->where('movimentosFinanceiros.0.material_sale.items.0.quantity', 4)
+                ->where('movimentosFinanceiros.0.material_sale.items.0.total', fn ($value) => (float) $value === 42.0)
+                ->where('movimentosFinanceiros.0.material_sale.origin_url', route('logistica.index', ['tab' => 'requisicoes', 'request_id' => $request->id]))
+            );
+
+        // Direct deletion must not orphan the requisition or return stock outside Logística.
+        $this->actingAs($financeAdmin)->deleteJson(route('financeiro.destroy', $invoice->id))->assertUnprocessable();
+        $this->assertSame(16, (int) $product->fresh()->stock);
+        $this->assertDatabaseHas('invoices', ['id' => $invoice->id]);
+
+        // Manual payment continues to use the canonical allocation, without receipt number.
+        $this->actingAs($financeAdmin)->postJson(route('financeiro.payments.allocate'), [
+            'amount' => 42,
+            'method' => 'dinheiro',
+            'payment_date' => now()->toDateString(),
+            'allocations' => [['invoice_id' => $invoice->id, 'amount' => 42]],
+        ])->assertOk();
+        $this->assertNull($invoice->fresh()->numero_recibo);
+        $paymentCount = \App\Models\Payment::query()->count();
+        $this->actingAs($financeAdmin)->postJson(route('financeiro.payments.allocate'), [
+            'amount' => 42, 'method' => 'dinheiro',
+            'allocations' => [['invoice_id' => $invoice->id, 'amount' => 42]],
+        ])->assertUnprocessable();
+        $this->assertSame($paymentCount, \App\Models\Payment::query()->count());
+
+        $fiscal = \App\Models\FiscalDocumentRequest::query()->where('invoice_id', $invoice->id)->sole();
+        \Illuminate\Support\Facades\Storage::fake('local');
+        $this->actingAs($financeAdmin)->post(route('financeiro.fiscal-document-requests.mark-issued', $fiscal->id), [
+            'external_document_number' => 'RC MAT/123',
+            'issued_at' => now()->toDateString(),
+            'receipt_pdf' => UploadedFile::fake()->create('recibo.pdf', 10, 'application/pdf'),
+        ], ['Accept' => 'application/json'])->assertOk();
+        $invoice->refresh();
+        $this->assertSame('RC MAT/123', $invoice->numero_recibo);
+        $this->assertSame(42.0, (float) $invoice->valor_pago);
+        \Illuminate\Support\Facades\Storage::disk('local')->assertExists($invoice->recibo_pdf_path);
+        $this->actingAs($financeAdmin)->get(route('financeiro.show', ['financeiro' => $invoice->id, 'receipt' => 1]))->assertDownload('recibo.pdf');
+        $this->actingAs($financeAdmin)->post(route('financeiro.fiscal-document-requests.mark-issued', $fiscal->id), [
+            'external_document_number' => 'RC MAT/123',
+            'receipt_pdf' => UploadedFile::fake()->create('outro.pdf', 10, 'application/pdf'),
+        ], ['Accept' => 'application/json'])->assertUnprocessable();
+        $this->assertSame($invoice->recibo_pdf_path, $invoice->fresh()->recibo_pdf_path);
+        $this->assertSame(1, \App\Models\PaymentAllocation::query()->where('invoice_id', $invoice->id)->count());
+        $this->assertSame(16, (int) $product->fresh()->stock);
     }
 
     public function test_supplier_purchase_flow_updates_stock_and_finance(): void
