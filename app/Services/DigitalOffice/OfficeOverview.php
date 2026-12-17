@@ -23,6 +23,7 @@ final class OfficeOverview
             'key' => FinanceObservationAgent::KEY,
             'label' => 'Observação da conciliação bancária',
             'mode' => 'observation',
+            'execution' => app(AgentExecutionPolicy::class)->summary(),
         ];
 
         if (! Schema::hasTable('digital_office_runs')) {
@@ -35,7 +36,7 @@ final class OfficeOverview
             ->where('mode', 'observation')
             ->orderByDesc('finished_at')->orderByDesc('id')
             ->limit(self::HISTORY_LIMIT)
-            ->get(['id', 'decision', 'finished_at', 'sample_limit', 'external_calls', 'metrics'])
+            ->get(['id', 'decision', 'finished_at', 'sample_limit', 'external_calls', 'metrics', 'trigger_channel'])
             ->map(static function (object $row): array {
                 $decoded = json_decode((string) $row->metrics, true);
                 $metrics = [];
@@ -56,6 +57,7 @@ final class OfficeOverview
                     'finished_at' => Carbon::parse($row->finished_at)->toIso8601String(),
                     'sample_limit' => (int) $row->sample_limit,
                     'external_calls' => (int) $row->external_calls,
+                    'trigger_channel' => in_array($row->trigger_channel, ['console', 'web_authenticated'], true) ? $row->trigger_channel : null,
                     'metrics' => (object) $metrics,
                 ];
             })->all();

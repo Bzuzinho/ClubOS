@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Services\DigitalOffice;
 
+use App\Models\User;
+use App\Services\AccessControl\AdministratorAuthority;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -15,17 +17,29 @@ final class ObservationRunner
 {
     public function __construct(private readonly FinanceObservationAgent $finance) {}
 
+    // Trusted CLI entry point. Web callers must use runAuthenticated.
     public function run(string $key, int $limit): array
     {
+        return $this->runAllowed($key, $limit, 'console', null);
+    }
+
+    public function runAuthenticated(User $actor, string $key, int $limit): array
+    {
+        if (! app(AdministratorAuthority::class)->isAdministrator($actor)) {
+            throw new InvalidArgumentException('Operador sem autorização.');
+        }
+
+        return $this->runAllowed($key, $limit, 'web_authenticated', (string) $actor->getKey());
+    }
+
+    private function runAllowed(string $key, int $limit, string $source, ?string $actorId): array
+    {
+        app(AgentExecutionPolicy::class)->assertObservationAllowed($key, $source, $limit);
         // Explicit registry: no arbitrary class, prompt, SQL or tool execution.
         $agent = match ($key) {
             FinanceObservationAgent::KEY => $this->finance,
             default => throw new InvalidArgumentException('Agente desconhecido.'),
         };
-
-        if ($limit < 1 || $limit > 1000) {
-            throw new InvalidArgumentException('A amostra deve estar entre 1 e 1000.');
-        }
 
         // Reuse the lock of the existing finance observation command.
         $lock = Cache::lock('financeiro:observar-conciliacao', 300);
@@ -63,6 +77,8 @@ final class ObservationRunner
                 'id' => $id,
                 'agent_key' => $agent->key(),
                 'mode' => 'observation',
+                'trigger_channel' => $source,
+                'triggered_by' => $actorId,
                 'decision' => $decision,
                 'sample_limit' => $limit,
                 'external_calls' => 0,
@@ -74,6 +90,8 @@ final class ObservationRunner
                 DB::table('digital_office_runs')->insert($row);
                 app(DecisionQueue::class)->recordForRun($id);
             });
+
+            unset($row['triggered_by']);
 
             return array_replace($row, ['metrics' => $metrics]);
         } finally {
@@ -91,6 +109,7 @@ final class ObservationRunner
             ->orderByDesc('finished_at')->orderByDesc('id')->limit($limit)->get()
             ->map(static function (object $row): array {
                 $result = (array) $row;
+                unset($result['triggered_by']);
                 $result['metrics'] = json_decode($result['metrics'], true, 512, JSON_THROW_ON_ERROR);
                 return $result;
             })->all();

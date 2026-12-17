@@ -1390,3 +1390,10 @@ Financeiro > Banco apresenta a correção apenas em linhas com mapa confirmado c
 | Data | Módulo | Desenvolvimento / análise | Evidência | Percentagem antes | Percentagem depois | Pendências |
 |---|---|---|---|---:|---:|---|
 | 2026-12-17 | Gabinete Digital | Triagem web autenticada, origem do revisor registada e motivo restrito; POST com autoridade canónica e contrato de rotas atualizado. PRs #443 e #444 verdes e integradas na main. | DecisionReviewController; DecisionReviewWebTest; DecisionQueue; DigitalOfficePanel; migration review_channel | 30% | 35% (parcial, CI desta fase pendente) | Deploy, observação real, autorização de futuras ações, orçamento, agendamento e Dot. |
+
+
+### 2026-12-17 · Gabinete Digital — execução administrativa limitada
+
+| Data | Módulo | Desenvolvimento / análise | Evidência | Percentagem antes | Percentagem depois | Pendências |
+|---|---|---|---|---:|---:|---|
+| 2026-12-17 | Gabinete Digital | Política deny-by-default para observação; execução manual autenticada no painel com amostra fixa 25, throttle e origem auditável, sem alteração de negócio. | AgentExecutionPolicy; ObservationController; ObservationRunner; ObservationWebTest; DigitalOfficePanel; migration run_trigger; contrato de rotas | 35% | 40% (parcial, CI pendente) | CI, deploy, primeira observação real, desempenho, orçamento, agendamento e Dot. |

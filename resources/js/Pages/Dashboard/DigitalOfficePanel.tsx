@@ -20,12 +20,16 @@ export interface OfficeRun {
     finished_at: string;
     sample_limit: number;
     external_calls: number;
+    trigger_channel?: 'console' | 'web_authenticated' | null;
     metrics: Partial<Record<string, number>>;
 }
 
 export interface OfficeOverview {
     available: boolean;
-    agent: { key: string; label: string; mode: 'observation' };
+    agent: {
+        key: string; label: string; mode: 'observation';
+        execution?: { manual_web_limit: number; manual_console_limit: number; business_writes: boolean; external_calls: boolean; scheduled: boolean };
+    };
     history_limit: number;
     runs: OfficeRun[];
     decision_queue?: {
@@ -120,6 +124,8 @@ export function DigitalOfficePanel({ office, onRefresh, refreshing = false }: {
     onRefresh: () => void;
     refreshing?: boolean;
 }) {
+    const [running, setRunning] = useState(false);
+    const [runError, setRunError] = useState('');
     const [filter, setFilter] = useState<Decision | 'all'>('all');
     const latest = office.runs[0];
     const visible = office.runs.filter(run => filter === 'all' || run.decision === filter);
@@ -136,6 +142,20 @@ export function DigitalOfficePanel({ office, onRefresh, refreshing = false }: {
                 </div>
                 <Button variant="outline" onClick={onRefresh} disabled={refreshing}>{refreshing ? 'A consultar…' : 'Atualizar histórico'}</Button>
             </div>
+            {office.available && office.decision_queue?.available && office.agent.execution && <div className="mt-4 space-y-2 rounded-md border p-3">
+                <p className="text-sm">Executar uma observação local de até {office.agent.execution.manual_web_limit} movimentos. Nenhum pagamento, recibo ou stock será alterado.</p>
+                <Button type="button" disabled={running || refreshing} onClick={() => {
+                    if (running) return;
+                    setRunning(true);
+                    setRunError('');
+                    router.post('/dashboard/gabinete-digital/observar', {}, {
+                        preserveScroll: true,
+                        onError: errors => setRunError(errors.observation ?? 'Observação não concluída. Consulte o histórico.'),
+                        onFinish: () => setRunning(false),
+                    });
+                }}>{running ? 'A observar…' : 'Executar observação'}</Button>
+                {runError && <p role="alert" className="text-sm text-destructive">{runError}</p>}
+            </div>}
             <div className="mt-3 flex flex-wrap gap-2">
                 <Badge variant="outline">Agente só de leitura</Badge>
                 <Badge variant="outline">Sem agendamento</Badge>
@@ -169,14 +189,14 @@ export function DigitalOfficePanel({ office, onRefresh, refreshing = false }: {
             <p className="text-xs text-muted-foreground">Até 20 tarefas, pendentes primeiro. A triagem regista a decisão do administrador autenticado; não aprova nem executa operações financeiras.</p>
         </Card>}
         {!office.available ? <Card className="p-4"><p role="status">Histórico indisponível. Confirme a migração do Gabinete Digital.</p></Card>
-            : !latest ? <Card className="p-4"><h2 className="font-semibold">Ainda sem execuções</h2><p className="mt-2 text-sm text-muted-foreground">A primeira observação é iniciada por um operador autorizado na consola. Atualizar o histórico não executa o agente.</p></Card>
+            : !latest ? <Card className="p-4"><h2 className="font-semibold">Ainda sem execuções</h2><p className="mt-2 text-sm text-muted-foreground">Inicie uma observação manual como administrador. Atualizar o histórico não executa o agente.</p></Card>
             : <>
                 <Card className="p-4 space-y-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                         <h2 className="font-semibold">Última observação</h2>
                         <Badge variant="outline">{decisions[latest.decision]}</Badge>
                     </div>
-                    <p className="text-xs text-muted-foreground">{formatDate(latest.finished_at)} · Limite: {latest.sample_limit} · Chamadas externas: {latest.external_calls}</p>
+                    <p className="text-xs text-muted-foreground">{formatDate(latest.finished_at)} · {latest.trigger_channel === 'web_authenticated' ? 'Sessão autenticada' : latest.trigger_channel === 'console' ? 'Consola' : 'Origem histórica'} · Limite: {latest.sample_limit} · Chamadas externas: {latest.external_calls}</p>
                     <div className="grid gap-2 grid-cols-2 sm:grid-cols-3 xl:grid-cols-5">
                         {metricFields.map(field => {
                             const value = latest.metrics[field.key];
