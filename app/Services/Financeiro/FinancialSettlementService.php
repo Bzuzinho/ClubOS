@@ -254,7 +254,7 @@ class FinancialSettlementService
             $payment = $this->syncPaymentBalances($payment->fresh());
             if ((bool) ($options['create_credit'] ?? false) && (float) $payment->unallocated_amount > 0) {
                 app(AccountCreditService::class)->createFromPaymentOverpayment($payment, null, $allocations === []
-                    ? array_merge($options, ['description' => $options['notes'] ?? $options['description'] ?? null])
+                    ? array_merge($options, ['explicit_credit_target' => true, 'description' => $options['notes'] ?? $options['description'] ?? null])
                     : $options);
                 $payment = $this->syncPaymentBalances($payment->fresh());
             }
