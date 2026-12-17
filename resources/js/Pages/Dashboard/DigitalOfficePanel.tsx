@@ -319,7 +319,11 @@ function AdditionalAgentPanel({ agent, runs, available }: { agent: OfficeAgent; 
                     <p className="mt-1 text-lg font-semibold tabular-nums">{typeof latest.metrics[key] === 'number' ? new Intl.NumberFormat('pt-PT', { maximumFractionDigits: 2 }).format(Number(latest.metrics[key])) : '—'}</p>
                 </div>)}
             </div>
-            {latest.decision === 'review_required' && <Button asChild variant="outline"><a href="/financeiro">Consultar Financeiro</a></Button>}
+            {latest.decision === 'review_required' && <Button asChild variant="outline">
+                {agent.key === 'secretary.member-document-observation'
+                    ? <a href="/membros">Consultar Membros</a>
+                    : <a href="/financeiro">Consultar Financeiro</a>}
+            </Button>}
             {runs.length > 1 && <details className="text-sm">
                 <summary>Histórico deste agente ({runs.length})</summary>
                 <ul className="divide-y">

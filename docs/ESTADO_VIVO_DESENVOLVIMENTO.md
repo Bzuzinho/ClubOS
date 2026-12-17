@@ -1432,3 +1432,10 @@ Financeiro > Banco apresenta a correção apenas em linhas com mapa confirmado c
 | Data | Módulo | Desenvolvimento / análise | Evidência | Percentagem antes | Percentagem depois | Pendências |
 |---|---|---|---|---:|---:|---|
 | 2026-12-17 | Gabinete Digital | Terceiro agente manual, amostra explícita da conta corrente operacional canónica, montantes agregados e triagem de saldo devedor com montante classificado como vencido; painel de agentes reutilizável. | TreasuryObservationAgent; CurrentAccountService (reutilizado, sem alteração); ObservationCatalogue; TreasuryObservationAgentTest; DigitalOfficePanel | 60% (estimativa anterior) | 60% (sem subida antes de CI/runtime) | PR #453 verde e integrada; CI deste lote reiniciada após correção da fixture da caixa de decisões e teste de bloqueio quando indisponível. Deploy, primeira observação real, desempenho, cobertura integral/familiar, restantes agentes, API e Dot. |
+
+
+### 2026-12-17 · Gabinete Digital — Secretaria e documentação de membros
+
+| Data | Módulo | Desenvolvimento / análise | Evidência | Percentagem antes | Percentagem depois | Pendências |
+|---|---|---|---|---:|---:|---|
+| 2026-12-17 | Gabinete Digital | PR #454 verde e integrada; #453 deploy confirmado. Quarto agente de observação manual, amostra explícita de membros ativos, tipo/atividade e estados documentais canónicos, datas registadas e triagem agregada sem leitura de anexos ou comunicação. | SecretaryObservationAgent; MemberTypeResolver; MemberDataReadService; MemberDocumentDataResolver (reutilizados); ObservationCatalogue; SecretaryObservationAgentTest; DigitalOfficePanel | 60% | 60% (conservador, CI/runtime do novo lote pendentes) | Deploy #454, CI/ensaio real, cobertura integral/rotação, regras de renovação e mensagens, restantes agentes e API/Dot. |
