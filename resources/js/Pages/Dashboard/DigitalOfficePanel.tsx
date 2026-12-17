@@ -24,12 +24,20 @@ export interface OfficeRun {
     metrics: Partial<Record<string, number>>;
 }
 
+interface OfficeAgent {
+    key: string;
+    label: string;
+    mode: 'observation';
+    execution?: { manual_web_limit: number; manual_console_limit: number; business_writes: boolean; external_calls: boolean; scheduled: boolean };
+    metric_labels?: Record<string, string>;
+    description?: string | null;
+    sample_label?: string | null;
+}
+
 export interface OfficeOverview {
     available: boolean;
-    agent: {
-        key: string; label: string; mode: 'observation';
-        execution?: { manual_web_limit: number; manual_console_limit: number; business_writes: boolean; external_calls: boolean; scheduled: boolean };
-    };
+    agent: OfficeAgent;
+    additional_agents?: { agent: OfficeAgent; runs: OfficeRun[] }[];
     budget?: {
         available: boolean;
         period: string;
@@ -81,6 +89,8 @@ export interface OfficeOverview {
         items: {
             id: string;
             run_id: string;
+            agent_key?: string;
+            agent_label?: string;
             kind: Decision;
             status: 'pending' | 'acknowledged' | 'dismissed' | 'unknown';
             created_at: string;
@@ -273,6 +283,56 @@ const metricFields = [
     { key: 'exact_pct', label: 'Concordância nos comparáveis', percent: true },
 ] as const;
 
+function AdditionalAgentPanel({ agent, runs, available }: { agent: OfficeAgent; runs: OfficeRun[]; available: boolean }) {
+    const [running, setRunning] = useState(false);
+    const [error, setError] = useState('');
+    const latest = runs[0];
+    return <Card className="p-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="font-semibold">{agent.label}</h2>
+            <Badge variant="outline">Manual · Só leitura</Badge>
+        </div>
+        <p className="text-sm text-muted-foreground">{agent.description ?? 'Observação local, sem alteração de dados de negócio.'}</p>
+        {available && agent.execution && <div className="flex flex-wrap items-center gap-2">
+            <Button type="button" aria-label={'Executar ' + agent.label} disabled={running} onClick={() => {
+                if (running) return;
+                setRunning(true);
+                setError('');
+                router.post('/dashboard/gabinete-digital/observar', { selected_agent: agent.key }, {
+                    preserveScroll: true,
+                    onError: errors => setError(errors.observation ?? 'Observação não concluída. Consulte o histórico.'),
+                    onFinish: () => setRunning(false),
+                });
+            }}>{running ? 'A observar…' : 'Executar observação'}</Button>
+            <span className="text-xs text-muted-foreground">Até {agent.execution.manual_web_limit} {agent.sample_label ?? 'registos'}</span>
+        </div>}
+        {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+        {!latest ? <p className="text-sm text-muted-foreground">Sem observações deste agente.</p> : <>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-sm font-semibold">Último resultado da observação</h3>
+                <Badge variant="outline">{decisions[latest.decision]}</Badge>
+            </div>
+            <p className="text-xs text-muted-foreground">{formatDate(latest.finished_at)} · Chamadas externas: {latest.external_calls}</p>
+            <div className="grid gap-2 grid-cols-2 sm:grid-cols-3 xl:grid-cols-5">
+                {Object.entries(agent.metric_labels ?? {}).map(([key, label]) => <div key={key} className="min-w-0 rounded-lg border p-3">
+                    <p className="text-xs text-muted-foreground">{label}</p>
+                    <p className="mt-1 text-lg font-semibold tabular-nums">{typeof latest.metrics[key] === 'number' ? new Intl.NumberFormat('pt-PT', { maximumFractionDigits: 2 }).format(Number(latest.metrics[key])) : '—'}</p>
+                </div>)}
+            </div>
+            {latest.decision === 'review_required' && <Button asChild variant="outline"><a href="/financeiro">Consultar Financeiro</a></Button>}
+            {runs.length > 1 && <details className="text-sm">
+                <summary>Histórico deste agente ({runs.length})</summary>
+                <ul className="divide-y">
+                    {runs.map(run => <li key={run.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
+                        <span className="text-xs">{formatDate(run.finished_at)} · Amostra: {run.metrics.sample ?? '—'}</span>
+                        <Badge variant="outline">{decisions[run.decision]}</Badge>
+                    </li>)}
+                </ul>
+            </details>}
+        </>}
+    </Card>;
+}
+
 export function DigitalOfficePanel({ office, onRefresh, refreshing = false }: {
     office: OfficeOverview;
     onRefresh: () => void;
@@ -317,6 +377,8 @@ export function DigitalOfficePanel({ office, onRefresh, refreshing = false }: {
             </div>
             <p className="mt-3 text-sm text-muted-foreground">O agente compara sugestões anteriores com distribuições registadas. Não confirma a correção dos pagamentos, não concilia e não emite documentos.</p>
         </Card>
+        {office.additional_agents?.map(item => <AdditionalAgentPanel key={item.agent.key} agent={item.agent} runs={item.runs}
+            available={office.available && office.decision_queue?.available === true} />)}
         {office.schedule && <SchedulePanel schedule={office.schedule} />}
         {office.budget && <BudgetPanel budget={office.budget} />}
         {office.simulation && <SimulationPanel simulation={office.simulation} />}
@@ -325,13 +387,14 @@ export function DigitalOfficePanel({ office, onRefresh, refreshing = false }: {
                 <h2 className="font-semibold">Caixa de decisões</h2>
                 {office.decision_queue.available && <Badge variant="outline">{office.decision_queue.pending_count} pendentes</Badge>}
             </div>
-            <p className="text-sm text-muted-foreground">Tarefas de triagem por execução, não por movimento. Encaminhar ou arquivar uma tarefa não valida uma conciliação.</p>
+            <p className="text-sm text-muted-foreground">Tarefas de triagem por execução, não por movimento. Encaminhar ou arquivar uma tarefa não valida uma conciliação ou documento fiscal.</p>
             {!office.decision_queue.available ? <p role="status">Caixa indisponível. Confirme a migração.</p>
                 : !office.decision_queue.items.length ? <p className="text-sm">Sem tarefas registadas.</p>
                 : <ul className="divide-y">
                     {office.decision_queue.items.map(item => <li key={item.id} className="flex flex-wrap justify-between gap-2 py-3">
                         <div className="min-w-0">
                             <p className="text-sm font-medium">{decisions[item.kind]}</p>
+                            {item.agent_label && <p className="text-xs text-muted-foreground">{item.agent_label}</p>}
                             <p className="text-xs text-muted-foreground">{formatDate(item.created_at)}{item.reviewed_at && ' · Triagem: ' + formatDate(item.reviewed_at)}</p>
                             <p className="text-xs text-muted-foreground break-all">Execução: {item.run_id}</p>
                             <p className="text-xs text-muted-foreground break-all">Tarefa: {item.id}</p>

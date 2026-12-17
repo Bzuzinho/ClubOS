@@ -12,43 +12,70 @@ final class OfficeOverview
 {
     public const HISTORY_LIMIT = 20;
 
-    private const METRICS = [
-        'sample', 'unsupported', 'no_prediction', 'ambiguous', 'exact',
-        'wrong_amount', 'wrong_target', 'ranked', 'exact_pct', 'target_pct',
-    ];
-
     public function read(): array
     {
-        $agent = [
-            'key' => FinanceObservationAgent::KEY,
-            'label' => 'Observação da conciliação bancária',
-            'mode' => 'observation',
-            'execution' => app(AgentExecutionPolicy::class)->summary(),
-        ];
-
+        $agent = $this->agent(FinanceObservationAgent::KEY);
         $budget = app(AiBudgetLedger::class)->summary();
         $simulation = app(AiSimulationRunner::class)->read();
         $schedule = app(ObservationSchedule::class)->state();
+        $available = Schema::hasTable('digital_office_runs');
 
-        if (! Schema::hasTable('digital_office_runs')) {
-            return ['available' => false, 'budget' => $budget, 'simulation' => $simulation, 'schedule' => $schedule, 'agent' => $agent, 'history_limit' => self::HISTORY_LIMIT, 'runs' => [], 'decision_queue' => ['available' => false, 'pending_count' => null, 'items' => []]];
+        $additional = [];
+        foreach (ObservationCatalogue::keys() as $key) {
+            if ($key === FinanceObservationAgent::KEY) {
+                continue;
+            }
+            $additional[] = [
+                'agent' => $this->agent($key),
+                'runs' => $available ? $this->runs($key) : [],
+            ];
         }
 
+        return [
+            'available' => $available,
+            'budget' => $budget,
+            'simulation' => $simulation,
+            'schedule' => $schedule,
+            'agent' => $agent,
+            // Retain original finance projection for existing consumers.
+            'runs' => $available ? $this->runs(FinanceObservationAgent::KEY) : [],
+            'additional_agents' => $additional,
+            'history_limit' => self::HISTORY_LIMIT,
+            'decision_queue' => $available ? app(DecisionQueue::class)->read() : ['available' => false, 'pending_count' => null, 'items' => []],
+        ];
+    }
+
+    private function agent(string $key): array
+    {
+        $definition = ObservationCatalogue::definition($key);
+        return [
+            'key' => $key,
+            'label' => $definition['label'],
+            'mode' => 'observation',
+            'execution' => app(AgentExecutionPolicy::class)->summary($key),
+            'metric_labels' => $definition['metrics'],
+            'description' => $definition['description'] ?? null,
+            'sample_label' => $definition['sample_label'] ?? null,
+        ];
+    }
+
+    private function runs(string $key): array
+    {
+        $metricKeys = array_keys(ObservationCatalogue::definition($key)['metrics']);
         // Read projection only, never dispatch an observation on a GET or prefetch.
-        $runs = DB::table('digital_office_runs')
-            ->where('agent_key', FinanceObservationAgent::KEY)
-            ->where('mode', 'observation')
+        return DB::table('digital_office_runs')
+            ->where('agent_key', $key)->where('mode', 'observation')
             ->orderByDesc('finished_at')->orderByDesc('id')
             ->limit(self::HISTORY_LIMIT)
             ->get(['id', 'decision', 'finished_at', 'sample_limit', 'external_calls', 'metrics', 'trigger_channel'])
-            ->map(static function (object $row): array {
+            ->map(static function (object $row) use ($metricKeys): array {
                 $decoded = json_decode((string) $row->metrics, true);
                 $metrics = [];
                 if (is_array($decoded)) {
-                    foreach (self::METRICS as $key) {
-                        $number = $decoded[$key] ?? null;
+                    foreach ($metricKeys as $metricKey) {
+                        $number = $decoded[$metricKey] ?? null;
                         if (is_int($number) || (is_float($number) && is_finite($number))) {
-                            $metrics[$key] = $number;
+                            $metrics[$metricKey] = $number;
                         }
                     }
                 }
@@ -65,7 +92,5 @@ final class OfficeOverview
                     'metrics' => (object) $metrics,
                 ];
             })->all();
-
-        return ['available' => true, 'budget' => $budget, 'simulation' => $simulation, 'schedule' => $schedule, 'agent' => $agent, 'history_limit' => self::HISTORY_LIMIT, 'runs' => $runs, 'decision_queue' => app(DecisionQueue::class)->read()];
     }
 }

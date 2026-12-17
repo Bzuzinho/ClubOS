@@ -1360,6 +1360,12 @@ No ensaio manual, ReceiptCustomerCheck compara nome e NIF da ficha canónica do 
 CapSale é mantido exclusivamente como guard de compatibilidade: elegibilidade sempre falsa e chamada direta rejeitada com HTTP 409. Um residual bancário, mesmo de 5 €, não comprova uma venda. A obrigação de material deve existir previamente no fluxo de entrega/faturação e ser conciliada como movimento real. Este lote não modifica movimentos históricos, alocações, stock, pedidos fiscais nem recibos. A revisão seletiva dos registos anteriores, comprovação do pagamento e reconciliação de setembro constituem um lote posterior. CapStockTest cobre rejeição da chamada direta e ausência de novos movimentos. CI pendente; percentagens mantidas.
 
 
+### Financeiro / Movimentos — gestão de vendas de material (17/12/2026)
+
+| Data | Módulo | Desenvolvimento / análise | Evidência | Percentagem antes | Percentagem depois | Pendências |
+|---|---|---|---|---|---|---|
+| 2026-12-17 | Financeiro / Logística | Ficha da venda canónica dentro de Movimentos, tabela de seis colunas, pagamento manual por alocação à fatura, PDF privado de recibo externo no pedido fiscal correspondente e acesso à origem exata. Bloqueio de CRUD manual sobre faturas de origem Loja/Logística e serialização da correção logística com a liquidação, preservação de alocações manuais em vendas e rollback de pagamentos manuais quando a alocação falha. | FinanceiroController; MaterialSaleDialog; MovimentosTab; FiscalDocumentRequestService; ManualInvoiceService; LogisticaFlowsTest | 91% | 91% (aguarda validação) | Duas CI verdes; nova CI sobre main atual, teste real com venda de vestuário e recibo; correção/eliminação de venda paga permanece sujeita aos fluxos de reversão da origem; não foram alterados dados produtivos. |
+
 ### 2026-12-17 · Gabinete Digital — observação nativa inicial
 
 | Data | Módulo | Desenvolvimento / análise | Evidência | Percentagem antes | Percentagem depois | Pendências |
@@ -1420,8 +1426,15 @@ Financeiro > Banco apresenta a correção apenas em linhas com mapa confirmado c
 | 2026-12-17 | Gabinete Digital | Scheduler diário 06:30 Lisboa, amostra fixa 25, opção administrativa por defeito desligada após ensaio manual; proteção legacy e emergência, lock partilhado e unicidade por agente/dia. PR #450 verde e integrada. | ObservationSchedule; ScheduledObservationCommand; ObservationScheduleTest; Dashboard; migration scheduled_for; routes/console.php | 50% | 55% (fluxo local parcial, CI pendente) | CI, deploy, primeira observação real, confirmação do cron VM, ativação explícita, agentes especializados, API e Dot. |
 
 
-### Financeiro / Movimentos — gestão de vendas de material (17/12/2026)
+### 2026-12-17 · Gabinete Digital — catálogo e agente fiscal
 
 | Data | Módulo | Desenvolvimento / análise | Evidência | Percentagem antes | Percentagem depois | Pendências |
-|---|---|---|---|---|---|---|
-| 2026-12-17 | Financeiro / Logística | Ficha da venda canónica dentro de Movimentos, tabela de seis colunas, pagamento manual por alocação à fatura, PDF privado de recibo externo no pedido fiscal correspondente e acesso à origem exata. Bloqueio de CRUD manual sobre faturas de origem Loja/Logística e serialização da correção logística com a liquidação, preservação de alocações manuais em vendas e rollback de pagamentos manuais quando a alocação falha. | FinanceiroController; MaterialSaleDialog; MovimentosTab; FiscalDocumentRequestService; ManualInvoiceService; LogisticaFlowsTest | 91% | 91% (aguarda validação) | CI, teste real com venda de vestuário e recibo; correção/eliminação de venda paga permanece sujeita aos fluxos de reversão da origem; não foram alterados dados produtivos. |
+|---|---|---|---|---:|---:|---|
+| 2026-12-17 | Gabinete Digital | Catálogo de agentes, execução manual fiscal limitada sobre auditoria canónica, projeção separada e caixa comum identificada por agente. PR #452 verde e integrada; sem contacto Wintouch ou escrita financeira. | ObservationCatalogue; FiscalObservationAgent; FiscalDocumentAuditService; FiscalObservationAgentTest; DecisionQueue; Dashboard | 55% | 60% (parcial, CI desta fase pendente) | CI, runtime, scheduler não ativado, observações reais, restantes agentes, API e Dot. |
+
+
+### 2026-12-17 · Gabinete Digital — observação de Tesouraria
+
+| Data | Módulo | Desenvolvimento / análise | Evidência | Percentagem antes | Percentagem depois | Pendências |
+|---|---|---|---|---:|---:|---|
+| 2026-12-17 | Gabinete Digital | Terceiro agente manual, amostra explícita da conta corrente operacional canónica, montantes agregados e triagem de saldo devedor com montante classificado como vencido; painel de agentes reutilizável. | TreasuryObservationAgent; CurrentAccountService (reutilizado, sem alteração); ObservationCatalogue; TreasuryObservationAgentTest; DigitalOfficePanel | 60% (estimativa anterior) | 60% (sem subida antes de CI/runtime) | PR #453 verde e integrada; CI deste lote reiniciada após correção da fixture da caixa de decisões e teste de bloqueio quando indisponível. Deploy, primeira observação real, desempenho, cobertura integral/familiar, restantes agentes, API e Dot. |

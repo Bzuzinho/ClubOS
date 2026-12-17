@@ -15,7 +15,7 @@ use Throwable;
 
 final class ObservationRunner
 {
-    public function __construct(private readonly FinanceObservationAgent $finance) {}
+    public function __construct(private readonly FinanceObservationAgent $finance, private readonly FiscalObservationAgent $fiscal, private readonly TreasuryObservationAgent $treasury) {}
 
     // Trusted CLI entry point. Web callers must use runAuthenticated.
     public function run(string $key, int $limit): array
@@ -47,11 +47,13 @@ final class ObservationRunner
         // Explicit registry: no arbitrary class, prompt, SQL or tool execution.
         $agent = match ($key) {
             FinanceObservationAgent::KEY => $this->finance,
+            FiscalObservationAgent::KEY => $this->fiscal,
+            TreasuryObservationAgent::KEY => $this->treasury,
             default => throw new InvalidArgumentException('Agente desconhecido.'),
         };
 
         // Reuse the lock of the existing finance observation command.
-        $lock = Cache::lock('financeiro:observar-conciliacao', 300);
+        $lock = Cache::lock(ObservationCatalogue::definition($key)['lock'], 300);
         if (! $lock->get()) {
             throw new RuntimeException('Observação em curso.');
         }
@@ -79,8 +81,9 @@ final class ObservationRunner
                 if (! in_array($candidate, ['review_required', 'insufficient_evidence', 'observed_without_disagreement'], true)) {
                     throw new RuntimeException('Classificação inválida.');
                 }
+                $allowedMetrics = array_keys(ObservationCatalogue::definition($key)['metrics']);
                 foreach ($report['metrics'] as $name => $value) {
-                    if (! is_string($name) || ! preg_match('/^[a-z_]+$/D', $name)
+                    if (! is_string($name) || ! in_array($name, $allowedMetrics, true)
                         || (! is_int($value) && ! is_float($value) && $value !== null)
                         || (is_float($value) && ! is_finite($value))) {
                         throw new RuntimeException('Métrica inválida.');

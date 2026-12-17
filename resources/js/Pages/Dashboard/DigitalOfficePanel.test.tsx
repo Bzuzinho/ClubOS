@@ -112,3 +112,54 @@ it('bloqueia a ativação até existir observação manual e permite opt-in expl
     fireEvent.click(screen.getByRole('button', { name: 'Ativar agendamento' }));
     expect(router.post).toHaveBeenCalledWith('/dashboard/gabinete-digital/agendamento', { enabled: true }, expect.any(Object));
 });
+
+
+it('apresenta o agente fiscal registado e envia exclusivamente a sua chave', () => {
+    render(<DigitalOfficePanel office={{ ...base, decision_queue: { available: true, pending_count: 0, items: [] },
+        additional_agents: [{ agent: {
+            key: 'fiscal.document-observation', label: 'Observação de documentos fiscais', mode: 'observation',
+            execution: { manual_web_limit: 25, manual_console_limit: 100, business_writes: false, external_calls: false, scheduled: false },
+            metric_labels: { pending: 'Pedidos pendentes' },
+        }, runs: [{
+            id: 'fiscal-run', decision: 'review_required', sample_limit: 25,
+            external_calls: 0, finished_at: '2026-12-17T12:00:00Z', metrics: { pending: 3 },
+        }] }],
+    }} onRefresh={vi.fn()} />);
+    expect(screen.getByText('Pedidos pendentes')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Executar Observação de documentos fiscais' }));
+    expect(router.post).toHaveBeenCalledWith('/dashboard/gabinete-digital/observar', {
+        selected_agent: 'fiscal.document-observation',
+    }, expect.any(Object));
+});
+
+it('distingue a amostra de Tesouraria e seleciona apenas o agente autorizado', () => {
+    render(<DigitalOfficePanel office={{ ...base, decision_queue: { available: true, pending_count: 0, items: [] }, additional_agents: [{ agent: {
+        key: 'treasury.current-account-observation', label: 'Observação de Tesouraria', mode: 'observation',
+        description: 'Valores da amostra, não totais do clube.',
+        sample_label: 'contas de utilizadores',
+        execution: { manual_web_limit: 10, manual_console_limit: 50, business_writes: false, external_calls: false, scheduled: false },
+        metric_labels: { debt_accounts: 'Contas com saldo devedor' },
+    }, runs: [{
+        id: 'treasury-run', decision: 'review_required', sample_limit: 10,
+        external_calls: 0, finished_at: '2026-12-17T12:00:00Z', metrics: { debt_accounts: 2 },
+    }] }] }} onRefresh={vi.fn()} />);
+    expect(screen.getByText('Até 10 contas de utilizadores')).toBeTruthy();
+    expect(screen.getByText('Valores da amostra, não totais do clube.')).toBeTruthy();
+    expect(screen.getByText('Contas com saldo devedor')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Executar Observação de Tesouraria' }));
+    expect(router.post).toHaveBeenCalledWith('/dashboard/gabinete-digital/observar', {
+        selected_agent: 'treasury.current-account-observation',
+    }, expect.any(Object));
+});
+
+it('não permite executar Tesouraria quando a caixa de decisões está indisponível', () => {
+    render(<DigitalOfficePanel office={{ ...base, decision_queue: { available: false, pending_count: null, items: [] },
+        additional_agents: [{ agent: {
+            key: 'treasury.current-account-observation', label: 'Observação de Tesouraria', mode: 'observation',
+            execution: { manual_web_limit: 10, manual_console_limit: 50, business_writes: false, external_calls: false, scheduled: false },
+            sample_label: 'contas de utilizadores',
+        }, runs: [] }],
+    }} onRefresh={vi.fn()} />);
+    expect(screen.getByText('Observação de Tesouraria')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Executar Observação de Tesouraria' })).toBeNull();
+});
