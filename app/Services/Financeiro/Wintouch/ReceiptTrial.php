@@ -22,7 +22,7 @@ final class ReceiptTrial
             return ['Atleta', $email];
         }
         foreach (['Encarregado de educação', 'Responsável pela família'] as $index => $role) {
-            $people = $index === 0 ? $athlete->encarregados : $athlete->families->pluck('responsavel');
+            $people = $index === 0 ? $athlete->encarregados : $athlete->families->where('ativo', true)->pluck('responsavel');
             $emails = $people->filter()->map(fn ($person) => $this->address($person))->filter()->unique()->values();
             if ($emails->count() > 1) {
                 return ["Vários contactos de $role. Confirmar antes da emissão.", null];
