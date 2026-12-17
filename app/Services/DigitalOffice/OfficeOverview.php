@@ -26,7 +26,7 @@ final class OfficeOverview
         ];
 
         if (! Schema::hasTable('digital_office_runs')) {
-            return ['available' => false, 'agent' => $agent, 'history_limit' => self::HISTORY_LIMIT, 'runs' => []];
+            return ['available' => false, 'agent' => $agent, 'history_limit' => self::HISTORY_LIMIT, 'runs' => [], 'decision_queue' => ['available' => false, 'pending_count' => null, 'items' => []]];
         }
 
         // Read projection only, never dispatch an observation on a GET or prefetch.
@@ -60,6 +60,6 @@ final class OfficeOverview
                 ];
             })->all();
 
-        return ['available' => true, 'agent' => $agent, 'history_limit' => self::HISTORY_LIMIT, 'runs' => $runs];
+        return ['available' => true, 'agent' => $agent, 'history_limit' => self::HISTORY_LIMIT, 'runs' => $runs, 'decision_queue' => app(DecisionQueue::class)->read()];
     }
 }

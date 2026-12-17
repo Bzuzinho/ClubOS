@@ -70,7 +70,10 @@ final class ObservationRunner
                 'started_at' => $started,
                 'finished_at' => now(),
             ];
-            DB::table('digital_office_runs')->insert($row);
+            DB::transaction(static function () use ($row, $id): void {
+                DB::table('digital_office_runs')->insert($row);
+                app(DecisionQueue::class)->recordForRun($id);
+            });
 
             return array_replace($row, ['metrics' => $metrics]);
         } finally {
