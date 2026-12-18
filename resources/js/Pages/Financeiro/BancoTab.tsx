@@ -301,6 +301,7 @@ export function BancoTab({
   const [userPickerOpen, setUserPickerOpen] = useState(false);
   const [userSearchTerm, setUserSearchTerm] = useState('');
   const [extratoSearchTerm, setExtratoSearchTerm] = useState('');
+  const [evidenceBankId, setEvidenceBankId] = useState(() => typeof window === 'undefined' ? '' : new URLSearchParams(window.location.search).get('bank_statement_id') || '');
   const [conciliadoFilter, setConciliadoFilter] = useState<string>('all');
   const [conciliacaoItens, setConciliacaoItens] = useState<Array<{ tipo: 'fatura' | 'movimento' | 'financial_entry'; id: string; valor: number }>>([]);
   const [importFile, setImportFile] = useState<File | null>(null);
@@ -514,6 +515,7 @@ export function BancoTab({
     return (extratos || []).filter((extrato) => {
       const status = getStatementStatus(extrato);
 
+      if (evidenceBankId && extrato.id !== evidenceBankId) return false;
       if (account && extrato.conta !== account) return false;
       if (direction === 'in' && toNumber(extrato.valor) <= 0) return false;
       if (direction === 'out' && toNumber(extrato.valor) >= 0) return false;
@@ -548,7 +550,7 @@ export function BancoTab({
 
       return haystack.includes(normalizedSearch);
     });
-  }, [extratos, conciliadoFilter, extratoSearchTerm, account, direction, centrosCusto]);
+  }, [extratos, conciliadoFilter, extratoSearchTerm, account, direction, centrosCusto, evidenceBankId]);
 
   const extratosTabela = useMemo(() => {
     const sortedAsc = [...filteredExtratos].sort((a, b) => {
@@ -1940,8 +1942,13 @@ export function BancoTab({
             <option value="all">Entradas e saídas</option><option value="in">Entradas</option><option value="out">Saídas</option>
           </select>
           <Button type="button" variant="outline" onClick={()=>{
-            setAccount(''); setDirection('all'); setExtratoSearchTerm(''); setConciliadoFilter('all');
+            setAccount(''); setDirection('all'); setExtratoSearchTerm(''); setConciliadoFilter('all'); setEvidenceBankId('');
           }}>Limpar filtros bancários</Button>
+          {evidenceBankId && <div className="flex flex-wrap items-center gap-2">
+            <Badge variant="outline">Movimento selecionado pelo Gabinete Digital</Badge>
+            <Button type="button" size="sm" variant="ghost" onClick={() => setEvidenceBankId('')}>Mostrar todos</Button>
+            {!loadingPeriod && filteredExtratos.length === 0 && <span>Não encontrado no período atual. Ajuste o período financeiro.</span>}
+          </div>}
           <span role="status">{loadingPeriod ? 'A consultar…' : historyError || (period.date_from ?
             period.date_from.split('-').reverse().join('/')+' a '+period.date_to.split('-').reverse().join('/') :
             'Todo o histórico') }</span>
