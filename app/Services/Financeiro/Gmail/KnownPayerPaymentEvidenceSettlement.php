@@ -145,6 +145,10 @@ final class KnownPayerPaymentEvidenceSettlement
             'create_credit' => false,
             'learn_alias' => false,
         ]);
+        $payment->forceFill(['metadata' => array_merge((array) $payment->metadata, [
+            'payment_email_evidence_id' => $item->id,
+            'alias_learning_skipped' => true,
+        ])])->save();
         $item->fill([
             'settled_payment_id' => $payment->id,
             'status' => 'reconciled',
