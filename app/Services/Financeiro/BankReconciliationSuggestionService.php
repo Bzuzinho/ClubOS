@@ -840,6 +840,7 @@ class BankReconciliationSuggestionService
                 $payment->user_id,
                 $payment->family_id,
                 $bankStatement,
+                (bool) ($options['learn_alias'] ?? true),
             );
 
             return $payment->fresh(['allocations.invoice', 'credits', 'bankStatement']);
