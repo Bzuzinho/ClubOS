@@ -14,12 +14,20 @@ final class GmailPaymentEvidenceReader
     private const API = 'https://gmail.googleapis.com/gmail/v1/users/me';
     private const MAX_BYTES = 5_000_000;
 
-    public function __construct(private readonly BpiPaymentNotice $notice) {}
+    public function __construct(
+        private readonly BpiPaymentNotice $notice,
+        private readonly CompletedTransferDocument $documents,
+        private readonly PaymentDocumentTextExtractor $extractor,
+    ) {}
 
     public function sync(): array
     {
         if (! config('payment_evidence.gmail_enabled')) {
             return ['enabled' => false, 'received' => 0];
+        }
+        $extractDocuments = (bool) config('payment_evidence.documents_enabled');
+        if ($extractDocuments && ! $this->extractor->available()) {
+            throw new RuntimeException('Local document sandbox unavailable.');
         }
         $mailbox = strtolower(trim((string) config('payment_evidence.mailbox')));
         foreach (['client_id', 'client_secret', 'refresh_token', 'mailbox'] as $setting) {
@@ -80,16 +88,36 @@ final class GmailPaymentEvidenceReader
                     }
                     $values['raw_message'] = $raw;
                     $values['raw_sha256'] = hash('sha256', $decoded);
-                    $proof = $this->notice->extract($this->plainText($full['payload'] ?? []), (string) config('payment_evidence.beneficiary_iban'));
+                    $iban = (string) config('payment_evidence.beneficiary_iban');
+                    $proof = $this->notice->extract($this->plainText($full['payload'] ?? []), $iban);
+                    $attachments = $this->attachments($full['payload'] ?? []);
+                    $documentProof = false;
+                    if ($attachments !== []) {
+                        // One record per message: multiple documents or unknown formats require review.
+                        if ($extractDocuments && count($attachments) === 1) {
+                            $document = $this->documentProof($attachments[0], $api, $id, $iban);
+                            if ($document !== null && ($proof === null || $proof === $document)) {
+                                $proof = $document;
+                                $documentProof = true;
+                            } else {
+                                $proof = null;
+                            }
+                        } else {
+                            $proof = null;
+                        }
+                    }
                     if ($proof !== null) {
-                        $values['proof'] = $proof;
                         $values['proof_fingerprint'] = hash('sha256', json_encode($proof, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE));
+                        $values['proof'] = $documentProof ? array_merge($proof, ['source' => 'attachment']) : $proof;
                         $values['status'] = 'waiting_statement';
                         $values['reason'] = 'import_statement';
                     }
                 }
                 $record = PaymentEmailEvidence::query()->firstOrCreate(['mailbox' => $mailbox, 'provider_id' => $id], $values);
                 $received += (int) $record->wasRecentlyCreated;
+                if ($extractDocuments && $received >= 5) {
+                    return ['enabled' => true, 'received' => $received];
+                }
             }
             $next = $result['nextPageToken'] ?? null;
             if ($next === null || $next === '') {
@@ -97,6 +125,41 @@ final class GmailPaymentEvidenceReader
             }
         }
         throw new RuntimeException('Gmail scan limit reached; narrow configured start date.');
+    }
+
+    /** Named non-inline files; a PDF may be marked inline by the mail client. */
+    private function attachments(array $part): array
+    {
+        $mime = $part['mimeType'] ?? '';
+        $disposition = collect($part['headers'] ?? [])->first(fn ($h) => strtolower($h['name'] ?? '') === 'content-disposition')['value'] ?? '';
+        $files = ! empty($part['filename']) && ! (str_starts_with($mime, 'image/') && str_starts_with(strtolower($disposition), 'inline'))
+            ? [$part] : [];
+        foreach ($part['parts'] ?? [] as $child) {
+            $files = array_merge($files, $this->attachments($child));
+        }
+
+        return $files;
+    }
+
+    private function documentProof(array $part, callable $api, string $messageId, string $iban): ?array
+    {
+        $mime = $part['mimeType'] ?? '';
+        if (! in_array($mime, ['application/pdf', 'image/png', 'image/jpeg'], true)
+            || (int) ($part['body']['size'] ?? 0) > self::MAX_BYTES) {
+            return null;
+        }
+        $data = $part['body']['data'] ?? null;
+        $attachmentId = $part['body']['attachmentId'] ?? null;
+        if ($data === null && is_string($attachmentId) && preg_match('/^[A-Za-z0-9_-]{1,2048}$/D', $attachmentId)) {
+            $data = $api()->get(self::API.'/messages/'.$messageId.'/attachments/'.$attachmentId)->throw()->json('data');
+        }
+        $bytes = is_string($data) && strlen($data) <= 7_000_000 ? $this->decode($data) : null;
+        if ($bytes === null || strlen($bytes) > self::MAX_BYTES) {
+            return null;
+        }
+        $text = $this->extractor->extract($mime, $bytes);
+
+        return $text === null ? null : $this->documents->extract($text, $iban);
     }
 
     private function plainText(array $part): string
