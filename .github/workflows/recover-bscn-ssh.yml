@@ -1,0 +1,56 @@
+name: Authorize BSCN Windows SSH key (one-time)
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  authorize:
+    if: github.ref == 'refs/heads/main' && github.actor == 'Bzuzinho' && github.triggering_actor == 'Bzuzinho'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    concurrency:
+      group: clubos-production-deploy
+      cancel-in-progress: false
+    steps:
+      - name: Append the approved public key only
+        shell: bash
+        env:
+          VM_USER: ${{ secrets.ORACLE_VM_USER }}
+          VM_HOST: ${{ secrets.ORACLE_VM_HOST }}
+          VM_KNOWN_HOSTS: ${{ secrets.ORACLE_VM_KNOWN_HOSTS }}
+          DEPLOY_KEY: ${{ secrets.ORACLE_VM_SSH_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ "$VM_USER" == ubuntu && "$VM_HOST" == 129.159.13.211 ]]
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          printf '%s\n' "$DEPLOY_KEY" | tr -d '\r' > "$tmp/key"
+          printf '%s\n' "$VM_KNOWN_HOSTS" | tr -d '\r' > "$tmp/known_hosts"
+          unset DEPLOY_KEY
+          ssh-keygen -y -f "$tmp/key" > /dev/null
+          ssh-keygen -F "$VM_HOST" -f "$tmp/known_hosts" > /dev/null
+          ssh -i "$tmp/key" -o IdentitiesOnly=yes -o BatchMode=yes \
+            -o ConnectTimeout=15 -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$tmp/known_hosts" \
+            "$VM_USER@$VM_HOST" 'bash -s' <<'REMOTE'
+          set -euo pipefail
+          umask 077
+          [[ "$(id -un)" == ubuntu && "$(hostname)" == bscn-vnic-prod ]]
+          key='ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBFXiYrZMU9E49Ke+4nLy4OBeGJAKKZzsrkKh9PpwvsX clubos-bscn'
+          blob='AAAAC3NzaC1lZDI1NTE5AAAAIBFXiYrZMU9E49Ke+4nLy4OBeGJAKKZzsrkKh9PpwvsX'
+          auth="$HOME/.ssh/authorized_keys"
+          [[ -d "$HOME/.ssh" && ! -L "$HOME/.ssh" && -f "$auth" && ! -L "$auth" && -O "$auth" && -w "$auth" ]]
+          exec 9>"$HOME/.ssh/clubos-access-recovery.lock"
+          flock -x 9
+          if grep -Fq -- "$blob" "$auth"; then
+            echo "BSCN Windows key already present; no change."
+          else
+            backup="$(mktemp "$HOME/.ssh/authorized_keys.before-bscn-recovery.XXXXXX")"
+            cp -- "$auth" "$backup"
+            printf '\n%s\n' "$key" >> "$auth"
+            grep -Fxq -- "$key" "$auth"
+            echo "BSCN Windows public key appended; existing keys preserved."
+          fi
+          REMOTE
