@@ -36,7 +36,7 @@ interface OfficeAgent {
 
 export interface OfficeOverview {
     available: boolean;
-    payment_evidence?: { available: boolean; enabled: boolean; total: number | null; waiting_statement: number | null; bank_candidates: number | null; reconciled: number | null; auto_reconcile_enabled: boolean; items: { id: string; received_at: string; subject: string | null; status: string; reason: string | null; amount_cents: number | null; proof_date?: string | null; proof_reference?: string | null; bank_review?: { date: string; description: string; amount_cents: number; available_cents: number; confirmed_payer_target: string | null; payer_ambiguous: boolean } | null }[] };
+    payment_evidence?: { available: boolean; enabled: boolean; total: number | null; waiting_statement: number | null; bank_candidates: number | null; reconciled: number | null; auto_reconcile_enabled: boolean; items: { id: string; received_at: string; subject: string | null; status: string; reason: string | null; amount_cents: number | null; proof_date?: string | null; proof_reference?: string | null; bank_review?: { id?: string; proposals?: { id: string; target: string | null; allocated_cents: number; unallocated_cents: number; explanation: string | null }[]; date: string; description: string; amount_cents: number; available_cents: number; confirmed_payer_target: string | null; payer_ambiguous: boolean } | null }[] };
     agent: OfficeAgent;
     additional_agents?: { agent: OfficeAgent; runs: OfficeRun[] }[];
     budget?: {
@@ -481,6 +481,15 @@ function PaymentEvidencePanel({ evidence }: { evidence: NonNullable<OfficeOvervi
                         <p className="break-words">{item.bank_review.date} · {item.bank_review.description} · {new Intl.NumberFormat('pt-PT', { style: 'currency', currency: 'EUR' }).format(item.bank_review.amount_cents / 100)}</p>
                         <p>Por conciliar: {new Intl.NumberFormat('pt-PT', { style: 'currency', currency: 'EUR' }).format(item.bank_review.available_cents / 100)}</p>
                         <p>{item.bank_review.payer_ambiguous ? 'Ordenante associado a vários titulares: confirmar.' : item.bank_review.confirmed_payer_target ? `Associação bancária aprendida: ${item.bank_review.confirmed_payer_target}` : 'Ordenante sem associação confirmada única.'}</p>
+                        {!!item.bank_review.proposals?.length && <div className="space-y-2 border-t pt-2">
+                            <p className="font-medium">Propostas existentes do Financeiro</p>
+                            {item.bank_review.proposals.map(proposal => <div key={proposal.id} className="rounded border p-2">
+                                <p className="font-medium">{proposal.target ?? 'Titular por confirmar'}</p>
+                                <p>Distribuição proposta: {new Intl.NumberFormat('pt-PT', { style: 'currency', currency: 'EUR' }).format(proposal.allocated_cents / 100)} · Por distribuir: {new Intl.NumberFormat('pt-PT', { style: 'currency', currency: 'EUR' }).format(proposal.unallocated_cents / 100)}</p>
+                                {proposal.explanation && <p className="text-muted-foreground break-words">{proposal.explanation}</p>}
+                            </div>)}
+                        </div>}
+                        {item.bank_review.id && <Button variant="outline" size="sm" onClick={() => router.visit(route('financeiro.index', { tab: 'banco', bank_statement_id: item.bank_review!.id }))}>Abrir movimento no Banco</Button>}
                         {item.status === 'review_bank' && <p className="text-muted-foreground">Validar a identidade e a distribuição no Financeiro &gt; Banco. A coincidência não liquida o pagamento.</p>}
                     </div>}
                 </li>)}
