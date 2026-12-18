@@ -8,6 +8,7 @@ use App\Services\Financeiro\Gmail\GmailPaymentEvidenceReader;
 use App\Services\Financeiro\Gmail\ExactPaymentEvidenceSettlement;
 use App\Services\Financeiro\Gmail\PaymentEvidenceBankMatcher;
 use App\Services\Financeiro\Gmail\PaymentEvidenceSuggestionBridge;
+use App\Services\Financeiro\Gmail\KnownPayerPaymentEvidenceSettlement;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Cache;
 use Throwable;
@@ -18,7 +19,7 @@ final class PaymentEmailEvidenceCommand extends Command
 
     protected $description = 'Recebe comprovativos Gmail e verifica candidatos bancários e liquida referências exatas se autorizado';
 
-    public function handle(GmailPaymentEvidenceReader $reader, PaymentEvidenceBankMatcher $matcher, ExactPaymentEvidenceSettlement $settlement, PaymentEvidenceSuggestionBridge $bridge): int
+    public function handle(GmailPaymentEvidenceReader $reader, PaymentEvidenceBankMatcher $matcher, ExactPaymentEvidenceSettlement $settlement, PaymentEvidenceSuggestionBridge $bridge, KnownPayerPaymentEvidenceSettlement $knownPayer): int
     {
         if (! config('payment_evidence.gmail_enabled')) {
             $this->info('Receção Gmail desativada.');
@@ -52,6 +53,7 @@ final class PaymentEmailEvidenceCommand extends Command
 
             try {
                 $this->info('Movimentos enviados para análise canónica: '.$bridge->prepare());
+                $this->info('Pagamentos conciliados por ordenante conhecido: '.($this->option('retry-unparsed') ? 0 : $knownPayer->reconcile()));
             } catch (Throwable) {
                 $this->error('Preparação de sugestões bancárias não concluída.');
                 $failed = true;

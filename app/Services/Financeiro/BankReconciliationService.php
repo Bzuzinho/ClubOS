@@ -12,6 +12,7 @@ use App\Models\MapaConciliacao;
 use App\Models\Movement;
 use App\Models\Payment;
 use App\Models\PaymentAllocation;
+use App\Models\PaymentEmailEvidence;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -251,7 +252,12 @@ class BankReconciliationService
             );
 
             foreach ($payments as $payment) {
-                $this->reconciliationAliasService->forgetFromUnreconciledPayment($bankStatement, $payment);
+                if (! data_get($payment->metadata, 'alias_learning_skipped', false)) {
+                    $this->reconciliationAliasService->forgetFromUnreconciledPayment($bankStatement, $payment);
+                }
+                // A manual reversal must never cause the Gmail agent to replay the same payment.
+                PaymentEmailEvidence::query()->where('settled_payment_id', $payment->id)
+                    ->update(['status' => 'review_allocation', 'reason' => 'payment_reversed_manual_review']);
                 $this->reconciliationRepositoryService->forgetFromUnreconciledPayment($bankStatement, $payment);
             }
 

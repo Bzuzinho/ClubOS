@@ -5,6 +5,8 @@ declare(strict_types=1);
 return [
     // Explicit opt-in; the ChatGPT Gmail connection is not a ClubOS credential.
     'auto_reconcile_enabled' => env('FINANCE_GMAIL_AUTO_RECONCILE', false),
+    // Independent opt-in for the learned-payer path; not enabled by exact references alone.
+    'auto_known_payer_enabled' => env('FINANCE_GMAIL_AUTO_KNOWN_PAYER', false),
     'gmail_enabled' => env('FINANCE_GMAIL_ENABLED', false),
     'documents_enabled' => env('FINANCE_GMAIL_DOCUMENTS_ENABLED', false),
     // Opt-in number of days since intake; null means no automatic purge.

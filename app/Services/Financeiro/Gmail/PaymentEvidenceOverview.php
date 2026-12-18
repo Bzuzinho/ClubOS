@@ -41,6 +41,7 @@ final class PaymentEvidenceOverview
             'total' => $available ? PaymentEmailEvidence::query()->count() : null,
             'waiting_statement' => $available ? PaymentEmailEvidence::query()->where('status', 'waiting_statement')->count() : null,
             'auto_reconcile_enabled' => (bool) config('payment_evidence.auto_reconcile_enabled'),
+            'auto_known_payer_enabled' => (bool) config('payment_evidence.auto_reconcile_enabled') && (bool) config('payment_evidence.auto_known_payer_enabled'),
             'reconciled' => $available ? PaymentEmailEvidence::query()->where('status', 'reconciled')->count() : null,
             'bank_candidates' => $available ? PaymentEmailEvidence::query()->where('status', 'bank_candidate')->count() : null,
             'items' => $items,
