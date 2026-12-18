@@ -107,11 +107,13 @@ class PaymentDocumentTextExtractor
             '--dev', '/dev', '--proc', '/proc', '--tmpfs', '/tmp'];
         if ($dir !== null) {
             $args = array_merge($args, ['--bind', $dir, '/work', '--chdir', '/work']);
+        } else {
+            $args = array_merge($args, ['--chdir', '/']);
         }
 
         try {
             $process = new Process(array_merge($args, ['--', '/usr/bin/prlimit',
-                '--as=402653184', '--cpu=12', '--fsize=4000000', '--', ...$command]));
+                '--as=402653184', '--cpu=12', '--fsize=4000000', '--nofile=64', '--nproc=64', '--', ...$command]));
             $process->setTimeout(18);
             $process->disableOutput();
 
