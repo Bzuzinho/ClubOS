@@ -303,6 +303,18 @@ final class FiscalDocumentRequestProcessingService
                     return $item;
                 }
 
+                if ($request->invoice_id) {
+                    Invoice::query()->whereKey($request->invoice_id)->lockForUpdate()->first();
+                }
+                if (app(FiscalCreditReviewGuard::class)->requiresManualReview($request, lockPayments: true)) {
+                    $item['ready'] = false;
+                    $item['blocked_reasons'] = array_values(array_unique(array_merge($item['blocked_reasons'] ?? [], [FiscalCreditReviewGuard::REASON])));
+                    $item['action'] = 'blocked_credit_manual_review';
+                    $item['processed'] = false;
+
+                    return $item;
+                }
+
                 $provider = (string) $request->provider;
                 $result = $adapterMap[$provider]->issueReceipt((array) ($item['provider_payload_preview'] ?? []));
 

@@ -384,6 +384,10 @@ final class FiscalDocumentIssuePreflightService
         $warnings = [];
         $missing = [];
 
+        if (app(FiscalCreditReviewGuard::class)->requiresManualReview($request)) {
+            $blocked[] = FiscalCreditReviewGuard::REASON;
+        }
+
         if (blank($request->provider) || ! in_array((string) $request->provider, [FiscalDocumentRequest::PROVIDER_WINTOUCH], true)) {
             $blocked[] = 'missing_or_unknown_provider';
             $missing[] = 'provider';

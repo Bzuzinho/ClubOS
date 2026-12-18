@@ -169,6 +169,60 @@ final class FiscalDocumentRequestProcessingCommandTest extends TestCase
         $this->assertSame($before, $this->snapshot());
     }
 
+    public function test_credit_and_undistributed_amount_require_manual_review_even_after_credit_is_spent(): void
+    {
+        [$invoice, $payment, , $request] = $this->paidPendingChain(amount: 30);
+        $payment->update(['amount' => 35, 'unallocated_amount' => 5]);
+        $provider = \Mockery::mock(FiscalDocumentProviderAdapter::class);
+        $provider->allows('provider')->andReturn(FiscalDocumentRequest::PROVIDER_WINTOUCH);
+        $provider->shouldNotReceive('issueReceipt');
+        $this->app->instance(FiscalDocumentProviderAdapter::class, $provider);
+
+        $guard = app(\App\Services\Financeiro\FiscalCreditReviewGuard::class);
+        $this->assertTrue($guard->requiresManualReview($request));
+        $credit = app(\App\Services\Financeiro\AccountCreditService::class)->createFromPaymentOverpayment($payment);
+        $this->assertSame(5.0, (float) $credit->amount);
+        $this->assertSame(0.0, (float) $payment->fresh()->unallocated_amount);
+        $this->assertTrue($guard->requiresManualReview($request));
+        $credit->update(['remaining_amount' => 0, 'status' => \App\Models\AccountCredit::STATUS_USED]);
+
+        $exitCode = Artisan::call('finance:process-fiscal-document-requests', [
+            '--fiscal-request' => [$request->id],
+            '--apply' => true,
+            '--confirm-external-issue' => true,
+            '--json' => true,
+        ]);
+        $payload = json_decode(trim(Artisan::output()), true);
+        $this->assertSame(1, $exitCode);
+        $this->assertContains(\App\Services\Financeiro\FiscalCreditReviewGuard::REASON, $payload['items'][0]['blocked_reasons']);
+        $this->assertSame(FiscalDocumentRequest::STATUS_PENDING, $request->fresh()->status);
+        $this->assertNull($invoice->fresh()->numero_recibo);
+    }
+
+    public function test_credit_guard_is_rechecked_after_preflight_before_provider_dispatch(): void
+    {
+        [, $payment, , $request] = $this->paidPendingChain(amount: 30);
+        $provider = \Mockery::mock(FiscalDocumentProviderAdapter::class);
+        $provider->shouldReceive('provider')->andReturnUsing(function () use ($payment): string {
+            $payment->update(['amount' => 35, 'unallocated_amount' => 5]);
+
+            return FiscalDocumentRequest::PROVIDER_WINTOUCH;
+        });
+        $provider->shouldNotReceive('issueReceipt');
+        $this->app->instance(FiscalDocumentProviderAdapter::class, $provider);
+
+        $exitCode = Artisan::call('finance:process-fiscal-document-requests', [
+            '--fiscal-request' => [$request->id],
+            '--apply' => true,
+            '--confirm-external-issue' => true,
+            '--json' => true,
+        ]);
+        $payload = json_decode(trim(Artisan::output()), true);
+        $this->assertSame(1, $exitCode);
+        $this->assertSame('blocked_credit_manual_review', $payload['items'][0]['action']);
+        $this->assertSame(FiscalDocumentRequest::STATUS_PENDING, $request->fresh()->status);
+    }
+
     public function test_apply_with_fake_provider_success_marks_request_and_invoice_issued(): void
     {
         $this->app->instance(FiscalDocumentProviderAdapter::class, new FakeFiscalProviderAdapter());

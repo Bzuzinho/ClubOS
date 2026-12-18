@@ -137,6 +137,9 @@ function getCustomerLabel(request: FiscalDocumentRequest) {
 }
 
 function getRequestAlert(request: FiscalDocumentRequest) {
+  if (request.manual_credit_review && ['pending', 'in_progress', 'error_data', 'api_error'].includes(request.status)) {
+    return 'Crédito ou excedente — validação manual obrigatória';
+  }
   if (!(request.status === 'pending' || request.status === 'in_progress')) {
     return null;
   }
