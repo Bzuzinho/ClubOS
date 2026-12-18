@@ -19,7 +19,8 @@ final class PaymentEvidenceOverview
         $available = Schema::hasTable('payment_email_evidence');
         $records = $available ? PaymentEmailEvidence::query()->orderByDesc('received_at')->limit(20)
             ->get(['id', 'received_at', 'subject', 'status', 'reason', 'proof', 'candidate_bank_statement_id']) : collect();
-        $banks = BankStatement::query()->whereIn('id', $records->pluck('candidate_bank_statement_id')->filter()->unique()->values())
+        $bankIds = $records->pluck('candidate_bank_statement_id')->filter()->unique()->values();
+        $banks = $bankIds->isEmpty() ? collect() : BankStatement::query()->whereIn('id', $bankIds)
             ->where('conta', (string) config('payment_evidence.statement_account'))->get()->keyBy('id');
         $items = $records->map(fn (PaymentEmailEvidence $item): array => [
                 'id' => $item->id,
