@@ -34,3 +34,9 @@ Schedule::command('agents:observe-scheduled')
 if (config('payment_evidence.gmail_enabled', false)) {
     Schedule::command('finance:receive-payment-evidence')->everyFiveMinutes()->withoutOverlapping(30);
 }
+
+// Independent opt-in, so retention continues even if Gmail intake is paused.
+if (filled(config('payment_evidence.raw_retention_days'))) {
+    Schedule::command('finance:purge-raw-email-evidence --apply')
+        ->dailyAt('03:25')->timezone('Europe/Lisbon')->withoutOverlapping(10);
+}

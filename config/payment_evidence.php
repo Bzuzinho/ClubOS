@@ -7,6 +7,8 @@ return [
     'auto_reconcile_enabled' => env('FINANCE_GMAIL_AUTO_RECONCILE', false),
     'gmail_enabled' => env('FINANCE_GMAIL_ENABLED', false),
     'documents_enabled' => env('FINANCE_GMAIL_DOCUMENTS_ENABLED', false),
+    // Opt-in number of days since intake; null means no automatic purge.
+    'raw_retention_days' => env('FINANCE_GMAIL_RAW_RETENTION_DAYS'),
     'mailbox' => env('FINANCE_GMAIL_MAILBOX'),
     'client_id' => env('FINANCE_GMAIL_CLIENT_ID'),
     'client_secret' => env('FINANCE_GMAIL_CLIENT_SECRET'),
