@@ -59,6 +59,18 @@ final class PaymentEvidenceBankMatcher
 
                             return;
                         }
+                        // A unique date/amount match is useful for manual review only.
+                        // Never promote it to bank_candidate: that state is the autonomous gate.
+                        if ($rows->count() === 1 && $matches->isEmpty()) {
+                            $bank = $rows->first();
+                            $this->state($item, 'review_bank',
+                                $bank->availableForReceipt() === (float) ($proof['amount_cents'] / 100)
+                                    ? 'same_date_amount_review'
+                                    : 'already_or_partially_allocated',
+                                $bank->id);
+
+                            return;
+                        }
                         if ($rows->isNotEmpty() || BankStatement::query()->where('conta', $account)
                             ->whereDate('data_movimento', '>=', $proof['date'])->exists()) {
                             $this->state($item, 'review_bank', $matches->count() > 1 ? 'ambiguous_bank_rows' : 'bank_not_matched');
