@@ -37,3 +37,9 @@ Rollback: desligar FINANCE_GMAIL_ENABLED e reiniciar cache de configuração; ma
 ### Liquidação autónoma restrita (opt-in separado)
 
 FINANCE_GMAIL_AUTO_RECONCILE=false por defeito. Ativar apenas depois de CI e de provar as referências únicas reais. O motor só usa uma referência completa de pagamento que coincida literalmente na mensagem, na linha de extrato disponível e numa única mensalidade já existente e integralmente em aberto. Bloqueia referências ambíguas, pagamentos prévios, mapas prévios, pedidos fiscais, material, créditos e movimentos mistos. Locks e transação conjunta com FinancialSettlementService e vínculo ao Payment evitam criação repetida. O pedido fiscal canónico nasce da liquidação; emissão e envio permanecem bloqueados. Sem as condições, a evidência entra em revisão, sem pagamento.
+
+### Conta bancária principal (instalações com uma única conta)
+
+Definir `FINANCE_BANK_PRIMARY_ACCOUNT` como referência interna estável em minúsculas (ex.: `bscn-principal`). Quando a conta vem vazia numa criação/importação, o backend usa essa referência; contas explícitas são preservadas. O matcher Gmail herda a referência por defeito, salvo configuração explícita de `FINANCE_GMAIL_STATEMENT_ACCOUNT`. O IBAN do beneficiário continua independente em `FINANCE_GMAIL_BENEFICIARY_IBAN`.
+
+Depois de confirmar documentalmente que todas as linhas antigas pertencem à mesma conta, correr `php artisan finance:assign-primary-bank-account` (simulação) e, só após rever a contagem, `php artisan finance:assign-primary-bank-account --apply`. Recusa contas diferentes, altera exclusivamente a coluna `conta` sem recalcular saldos nem modificar conciliações e é idempotente. Manter a receção e conciliação Gmail desligadas até concluir a preparação.
