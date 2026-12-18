@@ -13,5 +13,5 @@ return [
     'since' => env('FINANCE_GMAIL_SINCE', '2026-09-01'),
     'beneficiary_iban' => env('FINANCE_GMAIL_BENEFICIARY_IBAN'),
     // Exact account code as stored on BankStatement.conta, not an inferred account.
-    'statement_account' => env('FINANCE_GMAIL_STATEMENT_ACCOUNT'),
+    'statement_account' => env('FINANCE_GMAIL_STATEMENT_ACCOUNT', env('FINANCE_BANK_PRIMARY_ACCOUNT')),
 ];
