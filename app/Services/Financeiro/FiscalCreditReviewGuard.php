@@ -7,6 +7,7 @@ namespace App\Services\Financeiro;
 use App\Models\AccountCredit;
 use App\Models\AccountCreditUsage;
 use App\Models\FiscalDocumentRequest;
+use App\Models\FinancialEntry;
 use App\Models\MapaConciliacao;
 use App\Models\Payment;
 use App\Models\PaymentAllocation;
@@ -40,7 +41,9 @@ final class FiscalCreditReviewGuard
             ->where(fn ($query) => $query->whereIn('invoice_id', $invoiceIds)->orWhereIn('financial_entry_id', $entryIds))
             ->get(['invoice_id', 'financial_entry_id', 'payment_id']);
         $maps = MapaConciliacao::query()->whereIn('id', $mapIds)->get(['id', 'payment_id'])->keyBy('id');
-        $paymentIds = $allocations->pluck('payment_id')->concat($maps->pluck('payment_id'))->filter()->unique()->values();
+        $entries = FinancialEntry::query()->whereIn('id', $entryIds)->get(['id', 'payment_id', 'origem_tipo']);
+        $paymentIds = $allocations->pluck('payment_id')->concat($maps->pluck('payment_id'))
+            ->concat($entries->pluck('payment_id'))->filter()->unique()->values();
 
         // The issuing path calls this inside its transaction; credit creation locks
         // the same payment row, so recheck current balances before any provider call.
@@ -63,7 +66,10 @@ final class FiscalCreditReviewGuard
         $blockedInvoices = $blockedAllocations->pluck('invoice_id')->filter()->concat(
             AccountCreditUsage::query()->applied()->whereIn('invoice_id', $invoiceIds)->pluck('invoice_id')
         )->unique();
-        $blockedEntries = $blockedAllocations->pluck('financial_entry_id')->filter()->unique();
+        $blockedEntries = $blockedAllocations->pluck('financial_entry_id')->filter()->concat(
+            $entries->filter(fn ($entry) => $blockedIds->contains($entry->payment_id)
+                || in_array($entry->origem_tipo, ['account_credit', 'account_credit_usage'], true))->pluck('id')
+        )->unique();
 
         return $requests->filter(fn (FiscalDocumentRequest $request) =>
             ($request->invoice_id && $blockedInvoices->contains($request->invoice_id))
