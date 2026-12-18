@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services\Financeiro\Gmail;
 
 use App\Models\BankReconciliationAlias;
+use App\Models\BankReconciliationSuggestion;
 use App\Models\BankStatement;
 use App\Models\PaymentEmailEvidence;
 use App\Services\Financeiro\BankAliasNormalizer;
@@ -68,8 +69,22 @@ final class PaymentEvidenceOverview
                 ->values();
         }
         $target = $targets->count() === 1 ? $targets->first() : null;
+        $proposals = $bank->availableForReceipt() > 0
+            ? $bank->suggestions()->where('status', BankReconciliationSuggestion::STATUS_SUGGESTED)
+                ->where('score', '>', 0)->with(['user:id,name', 'family:id,nome'])
+                ->orderByDesc('score')->orderBy('id')->limit(3)->get()
+                ->map(fn (BankReconciliationSuggestion $proposal): array => [
+                    'id' => $proposal->id,
+                    'target' => $proposal->family?->nome ?? $proposal->user?->name,
+                    'allocated_cents' => (int) round((float) $proposal->total_allocated_amount * 100),
+                    'unallocated_cents' => (int) round((float) $proposal->unallocated_amount * 100),
+                    'explanation' => $proposal->explanation,
+                ])->all()
+            : [];
 
         return [
+            'id' => $bank->id,
+            'proposals' => $proposals,
             'date' => $bank->data_movimento->toDateString(),
             'description' => $bank->descricao,
             'amount_cents' => (int) round((float) $bank->valor * 100),
