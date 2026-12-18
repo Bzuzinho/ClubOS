@@ -18,8 +18,10 @@ final class CompletedTransferDocument
     public function extract(string $text, string $expectedIban): ?array
     {
         $text = str_replace(["\r\n", "\r", "\xc2\xa0"], ["\n", "\n", ' '], $text);
-        if (! preg_match('/^\h*(?:Situação|Estado)\h*:?\h+(?:Executada|Concluída)\h*$/imu', $text)
-            || preg_match('/^\h*(?:Situação|Estado)\h*:?\h+(?:Pendente|Agendada|Aceite|Cancelada|Rejeitada|Em processamento)\b/imu', $text)) {
+        if (preg_match('/^\h*(?:Situação|Estado)\h*:?\h+(?:Pendente|Agendada|Aceite|Cancelada|Rejeitada|Em processamento)\b/imu', $text)) {
+            return null;
+        }
+        if (! preg_match('/^\h*(?:Situação|Estado)\h*:?\h+(?:Executada|Concluída)\h*$/imu', $text)) {
             return $this->bpi->extract($text, $expectedIban);
         }
 
