@@ -167,6 +167,50 @@ final class PaymentEmailEvidenceTest extends TestCase
         $this->assertDatabaseCount('fiscal_document_requests', 0);
     }
 
+    public function test_bridge_prepares_canonical_bank_proposals_without_settling(): void
+    {
+        $this->travelTo(Carbon::parse('2026-12-18 12:00:00', 'Europe/Lisbon'));
+        config([
+            'payment_evidence.statement_account' => 'TEST_ACCOUNT',
+            'payment_evidence.gmail_enabled' => true,
+            'payment_evidence.auto_reconcile_enabled' => false,
+        ]);
+        $user = \App\Models\User::factory()->create(['name' => 'Atleta Teste']);
+        $center = \App\Models\CostCenter::query()->create(['codigo' => 'CC-BRIDGE', 'nome' => 'Teste', 'tipo' => 'departamento', 'ativo' => true]);
+        $invoice = \App\Models\Invoice::query()->create([
+            'user_id' => $user->id, 'data_fatura' => '2026-12-01', 'data_emissao' => '2026-12-01',
+            'data_vencimento' => '2026-12-16', 'mes' => '2026-12', 'valor_total' => 35,
+            'estado_pagamento' => 'pendente', 'centro_custo_id' => $center->id, 'tipo' => 'mensalidade', 'oculta' => false,
+        ]);
+        $bank = BankStatement::query()->create([
+            'conta' => 'TEST_ACCOUNT', 'data_movimento' => '2026-12-16',
+            'descricao' => 'TRF CR INTRAB 14 DE ORDENANTE TESTE', 'valor' => 35, 'valor_por_conciliar' => 35,
+            'valor_conciliado' => 0, 'conciliado' => false,
+        ]);
+        $proof = ['date' => '2026-12-16', 'reference' => 'NATACAO ATLETA TESTE', 'amount_cents' => 3500];
+        $evidence = PaymentEmailEvidence::query()->create([
+            'mailbox' => 'club@example.test', 'provider_id' => 'bridge1', 'received_at' => now(),
+            'proof' => $proof, 'proof_fingerprint' => hash('sha256', json_encode($proof)),
+            'status' => 'waiting_statement',
+        ]);
+        app(\App\Services\Financeiro\ReconciliationAliasService::class)->learnFromConfirmedReconciliation($bank, $user->id);
+        app(PaymentEvidenceBankMatcher::class)->recheck();
+
+        $bridge = app(\App\Services\Financeiro\Gmail\PaymentEvidenceSuggestionBridge::class);
+        $this->assertSame(1, $bridge->prepare());
+        $this->assertSame(0, $bridge->prepare());
+        $this->assertSame('review_bank', $evidence->fresh()->status);
+        $suggestion = $bank->suggestions()->where('status', 'suggested')->firstOrFail();
+        $this->assertSame($invoice->id, $suggestion->suggested_allocations[0]['invoice_id']);
+        $review = app(PaymentEvidenceOverview::class)->read()['items'][0]['bank_review'];
+        $this->assertSame($bank->id, $review['id']);
+        $this->assertSame($suggestion->id, $review['proposals'][0]['id']);
+        $this->assertSame(3500, $review['proposals'][0]['allocated_cents']);
+        $this->assertDatabaseCount('payments', 0);
+        $this->assertDatabaseCount('fiscal_document_requests', 0);
+        $this->assertFalse($bank->fresh()->conciliado);
+    }
+
     public function test_wrong_mailbox_fails_before_listing_messages(): void
     {
         config([
