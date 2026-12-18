@@ -13,7 +13,7 @@ use Throwable;
 
 final class PaymentEmailEvidenceCommand extends Command
 {
-    protected $signature = 'finance:receive-payment-evidence';
+    protected $signature = 'finance:receive-payment-evidence {--retry-unparsed : Retry five previously unparsed records without autonomous settlement}';
 
     protected $description = 'Recebe comprovativos Gmail e verifica candidatos bancários e liquida referências exatas se autorizado';
 
@@ -31,8 +31,11 @@ final class PaymentEmailEvidenceCommand extends Command
         $failed = false;
         try {
             try {
-                $result = $reader->sync();
+                $result = $reader->sync((bool) $this->option('retry-unparsed'));
                 $this->info('Novas mensagens: '.$result['received']);
+                if ($this->option('retry-unparsed')) {
+                    $this->info('Evidências reprocessadas: '.($result['retried'] ?? 0));
+                }
             } catch (Throwable) {
                 $this->error('Receção Gmail não concluída. Verificar configuração e ligação sem expor credenciais.');
                 $failed = true;
@@ -40,7 +43,7 @@ final class PaymentEmailEvidenceCommand extends Command
             // An outage in Gmail must not prevent rechecking previously received claims.
             try {
                 $this->info('Evidências reavaliadas: '.$matcher->recheck());
-                $this->info('Pagamentos conciliados: '.$settlement->reconcile());
+                $this->info('Pagamentos conciliados: '.($this->option('retry-unparsed') ? 0 : $settlement->reconcile()));
             } catch (Throwable) {
                 $this->error('Verificação bancária não concluída.');
                 $failed = true;
