@@ -2841,7 +2841,7 @@ class FinanceiroController extends Controller
             'centro_custo_id' => ['required', 'exists:cost_centers,id'],
         ]);
 
-        $attributes = $this->buildBankStatementAttributes($data);
+        $attributes = $this->buildBankStatementAttributes($data, useDefaultAccount: true);
 
         if (\App\Models\BankStatement::findDuplicateFor($attributes)) {
             throw \Illuminate\Validation\ValidationException::withMessages([
@@ -2890,7 +2890,7 @@ class FinanceiroController extends Controller
         $preparedRows = collect($data['extratos'])
             ->values()
             ->map(function (array $row, int $index): array {
-                $attributes = $this->buildBankStatementAttributes($row);
+                $attributes = $this->buildBankStatementAttributes($row, useDefaultAccount: true);
                 return [
                     'line' => $index + 1,
                     'attributes' => $attributes,
@@ -2978,10 +2978,15 @@ class FinanceiroController extends Controller
      * @param  array<string, mixed>  $data
      * @return array<string, mixed>
      */
-    private function buildBankStatementAttributes(array $data): array
+    private function buildBankStatementAttributes(array $data, bool $useDefaultAccount = false): array
     {
+        $account = $data['conta'] ?? null;
+        if ($useDefaultAccount && blank($account)) {
+            $account = config('banking.primary_statement_account') ?: null;
+        }
+
         return [
-            'conta' => $data['conta'] ?? null,
+            'conta' => $account,
             'data_movimento' => $data['data_movimento'],
             'descricao' => trim((string) $data['descricao']),
             'valor' => round((float) $data['valor'], 2),
