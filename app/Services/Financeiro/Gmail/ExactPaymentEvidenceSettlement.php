@@ -52,6 +52,9 @@ final class ExactPaymentEvidenceSettlement
             return false;
         }
         $proof = $item->proof;
+        if (($proof['source'] ?? null) === 'attachment') {
+            return $this->review($item, 'document_extraction_requires_review');
+        }
         $reference = $proof['reference'] ?? '';
         $cents = $proof['amount_cents'] ?? 0;
         $account = (string) config('payment_evidence.statement_account');
