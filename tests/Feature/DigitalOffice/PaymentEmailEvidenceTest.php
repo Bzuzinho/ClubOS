@@ -126,6 +126,47 @@ final class PaymentEmailEvidenceTest extends TestCase
         $this->assertDatabaseMissing('fiscal_document_requests', ['status' => 'issued']);
     }
 
+    public function test_date_amount_candidate_and_learned_payer_are_review_only(): void
+    {
+        config([
+            'payment_evidence.statement_account' => 'TEST_ACCOUNT',
+            'payment_evidence.gmail_enabled' => true,
+            'payment_evidence.auto_reconcile_enabled' => true,
+        ]);
+        $user = \App\Models\User::factory()->create(['name' => 'Atleta Teste']);
+        $bank = BankStatement::query()->create([
+            'conta' => 'TEST_ACCOUNT', 'data_movimento' => '2026-12-16',
+            'descricao' => 'TRF CR INTRAB 14 DE ORDENANTE TESTE', 'valor' => 35,
+            'valor_por_conciliar' => 35, 'valor_conciliado' => 0, 'conciliado' => false,
+        ]);
+        $proof = ['date' => '2026-12-16', 'reference' => 'NATACAO ATLETA TESTE', 'amount_cents' => 3500];
+        $evidence = PaymentEmailEvidence::query()->create([
+            'mailbox' => 'club@example.test', 'provider_id' => 'review1', 'received_at' => now(),
+            'proof' => $proof, 'proof_fingerprint' => hash('sha256', json_encode($proof)),
+            'status' => 'waiting_statement',
+        ]);
+        app(PaymentEvidenceBankMatcher::class)->recheck();
+        $this->assertSame('review_bank', $evidence->fresh()->status);
+        $this->assertSame('same_date_amount_review', $evidence->fresh()->reason);
+        $this->assertSame($bank->id, $evidence->fresh()->candidate_bank_statement_id);
+        $review = app(PaymentEvidenceOverview::class)->read()['items'][0]['bank_review'];
+        $this->assertNull($review['confirmed_payer_target']);
+
+        $aliases = app(\App\Services\Financeiro\ReconciliationAliasService::class);
+        $aliases->learnFromConfirmedReconciliation($bank, $user->id);
+        $review = app(PaymentEvidenceOverview::class)->read()['items'][0]['bank_review'];
+        $this->assertSame('Atleta Teste', $review['confirmed_payer_target']);
+        $this->assertSame(3500, $review['available_cents']);
+        $other = \App\Models\User::factory()->create();
+        $aliases->learnFromConfirmedReconciliation($bank, $other->id);
+        $review = app(PaymentEvidenceOverview::class)->read()['items'][0]['bank_review'];
+        $this->assertTrue($review['payer_ambiguous']);
+        $this->assertNull($review['confirmed_payer_target']);
+        $this->assertSame(0, app(\App\Services\Financeiro\Gmail\ExactPaymentEvidenceSettlement::class)->reconcile());
+        $this->assertDatabaseCount('payments', 0);
+        $this->assertDatabaseCount('fiscal_document_requests', 0);
+    }
+
     public function test_wrong_mailbox_fails_before_listing_messages(): void
     {
         config([

@@ -36,7 +36,7 @@ interface OfficeAgent {
 
 export interface OfficeOverview {
     available: boolean;
-    payment_evidence?: { available: boolean; enabled: boolean; total: number | null; waiting_statement: number | null; bank_candidates: number | null; reconciled: number | null; auto_reconcile_enabled: boolean; items: { id: string; received_at: string; subject: string | null; status: string; reason: string | null; amount_cents: number | null }[] };
+    payment_evidence?: { available: boolean; enabled: boolean; total: number | null; waiting_statement: number | null; bank_candidates: number | null; reconciled: number | null; auto_reconcile_enabled: boolean; items: { id: string; received_at: string; subject: string | null; status: string; reason: string | null; amount_cents: number | null; proof_date?: string | null; proof_reference?: string | null; bank_review?: { date: string; description: string; amount_cents: number; available_cents: number; confirmed_payer_target: string | null; payer_ambiguous: boolean } | null }[] };
     agent: OfficeAgent;
     additional_agents?: { agent: OfficeAgent; runs: OfficeRun[] }[];
     budget?: {
@@ -464,7 +464,7 @@ export function DigitalOfficePanel({ office, onRefresh, refreshing = false }: {
 
 function PaymentEvidencePanel({ evidence }: { evidence: NonNullable<OfficeOverview['payment_evidence']> }) {
     const statuses: Record<string, string> = { review_extraction: 'Comprovativo por interpretar', waiting_statement: 'A aguardar extrato', bank_candidate: 'Candidato bancário localizado', review_bank: 'Rever correspondência bancária', review_allocation: 'Validar alocação', reconciled: 'Conciliado' };
-    const reasons: Record<string, string> = { unsupported_proof_format: 'Formato por interpretar', attachment_size_limit: 'Mensagem acima do limite', import_statement: 'Importar extrato', exact_bank_candidate: '  Correspondência exata de data, valor e descritivo', duplicate_claim: 'Possível comprovativo repetido', already_or_partially_allocated: 'Movimento já alocado total ou parcialmente', ambiguous_bank_rows: 'Vários movimentos correspondentes', bank_not_matched: 'Sem correspondência exata', invalid_evidence: 'Dados insuficientes', explicit_invoice_reference_required: 'Referência única de mensalidade necessária', bank_changed_or_previously_allocated: 'Movimento alterado ou já alocado', invoice_not_unique_or_not_open: 'Mensalidade não única ou não disponível', canonical_validation_failed: 'Validação financeira impediu a operação', canonical_payment_confirmed: 'Pagamento registado no fluxo canónico' };
+    const reasons: Record<string, string> = { unsupported_proof_format: 'Formato por interpretar', attachment_size_limit: 'Mensagem acima do limite', import_statement: 'Importar extrato', exact_bank_candidate: '  Correspondência exata de data, valor e descritivo', duplicate_claim: 'Possível comprovativo repetido', already_or_partially_allocated: 'Movimento já alocado total ou parcialmente', ambiguous_bank_rows: 'Vários movimentos correspondentes', bank_not_matched: 'Sem correspondência exata', same_date_amount_review: 'Data e valor coincidem; confirmar ordenante e destino', scheduled_not_payment: 'Transferência agendada — não confirma pagamento', document_unrecognized_or_conflicting: 'Documento não reconhecido ou divergente', multiple_attachments: 'Vários anexos por rever', text_format_or_beneficiary_mismatch: 'Texto ou beneficiário não reconhecido', invalid_evidence: 'Dados insuficientes', explicit_invoice_reference_required: 'Referência única de mensalidade necessária', bank_changed_or_previously_allocated: 'Movimento alterado ou já alocado', invoice_not_unique_or_not_open: 'Mensalidade não única ou não disponível', canonical_validation_failed: 'Validação financeira impediu a operação', canonical_payment_confirmed: 'Pagamento registado no fluxo canónico' };
     return <Card className="p-4 space-y-3">
         <div className="flex flex-wrap justify-between gap-2"><h2 className="font-semibold">Agente financeiro · Comprovativos recebidos</h2><Badge variant="outline">{evidence.enabled ? 'Receção autorizada' : 'Gmail por configurar'}</Badge></div>
         {!evidence.available ? <p role="status">Histórico indisponível. Confirme a migração.</p> : <>
@@ -475,6 +475,14 @@ function PaymentEvidencePanel({ evidence }: { evidence: NonNullable<OfficeOvervi
                 {evidence.items.map(item => <li key={item.id} className="py-2 space-y-1">
                     <div className="flex flex-wrap justify-between gap-2"><p className="text-sm font-medium break-words">{item.subject ?? 'Sem assunto'}</p><Badge variant="outline">{statuses[item.status] ?? 'Rever'}</Badge></div>
                     <p className="text-xs text-muted-foreground">{new Date(item.received_at).toLocaleString('pt-PT')} · {item.amount_cents === null ? 'Valor por interpretar' : new Intl.NumberFormat('pt-PT', { style: 'currency', currency: 'EUR' }).format(item.amount_cents / 100)} · {reasons[item.reason ?? ''] ?? 'Rever evidência'}</p>
+                    {item.proof_date && <p className="text-sm break-words">Comprovativo: {item.proof_date} · {item.proof_reference ?? 'Sem descritivo'}</p>}
+                    {item.bank_review && <div className="rounded-md border p-2 text-sm space-y-1">
+                        <p className="font-medium">Movimento bancário candidato</p>
+                        <p className="break-words">{item.bank_review.date} · {item.bank_review.description} · {new Intl.NumberFormat('pt-PT', { style: 'currency', currency: 'EUR' }).format(item.bank_review.amount_cents / 100)}</p>
+                        <p>Por conciliar: {new Intl.NumberFormat('pt-PT', { style: 'currency', currency: 'EUR' }).format(item.bank_review.available_cents / 100)}</p>
+                        <p>{item.bank_review.payer_ambiguous ? 'Ordenante associado a vários titulares: confirmar.' : item.bank_review.confirmed_payer_target ? `Associação bancária aprendida: ${item.bank_review.confirmed_payer_target}` : 'Ordenante sem associação confirmada única.'}</p>
+                        {item.status === 'review_bank' && <p className="text-muted-foreground">Validar a identidade e a distribuição no Financeiro &gt; Banco. A coincidência não liquida o pagamento.</p>}
+                    </div>}
                 </li>)}
             </ul>}
         </>}
