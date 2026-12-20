@@ -36,8 +36,10 @@ final class PaymentEvidenceBankMatcher
                         if ($item->status === 'reconciled' && $item->reason === 'existing_payment_linked') {
                             $bank = BankStatement::query()->lockForUpdate()->find($item->candidate_bank_statement_id);
                             $payment = $bank && $bank->conta === $account ? $this->fullyAllocatedPayment($bank) : null;
-                            if (! $payment || $payment->id !== $item->settled_payment_id) {
-                                $item->fill(['status' => 'review_allocation', 'reason' => 'payment_reversed_manual_review'])->save();
+                            if (! $payment || $payment->id !== $item->settled_payment_id
+                                || $this->normalize($bank->referencia) !== $this->normalize($item->proof['reference'] ?? null)
+                                || (int) round((float) $bank->valor * 100) !== ($item->proof['amount_cents'] ?? null)) {
+                                $item->fill(['status' => 'review_allocation', 'reason' => 'existing_payment_needs_review'])->save();
                             }
 
                             return;
