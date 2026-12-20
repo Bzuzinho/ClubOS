@@ -12,7 +12,7 @@ final class OfficeOverview
 {
     public const HISTORY_LIMIT = 20;
 
-    public function read(): array
+    public function read(int $evidencePage = 1): array
     {
         $agent = $this->agent(FinanceObservationAgent::KEY);
         $budget = app(AiBudgetLedger::class)->summary();
@@ -33,7 +33,7 @@ final class OfficeOverview
 
         return [
             'available' => $available,
-            'payment_evidence' => app(\App\Services\Financeiro\Gmail\PaymentEvidenceOverview::class)->read(),
+            'payment_evidence' => app(\App\Services\Financeiro\Gmail\PaymentEvidenceOverview::class)->read($evidencePage),
             'budget' => $budget,
             'simulation' => $simulation,
             'schedule' => $schedule,
