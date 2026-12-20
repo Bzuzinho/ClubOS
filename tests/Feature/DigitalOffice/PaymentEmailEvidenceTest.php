@@ -114,6 +114,45 @@ final class PaymentEmailEvidenceTest extends TestCase
         $this->assertArrayNotHasKey('raw_message', $overview['items'][0]);
     }
 
+    public function test_bank_window_is_inclusive_and_late_import_remains_review_only(): void
+    {
+        config(['payment_evidence.statement_account' => 'TEST_ACCOUNT']);
+        $evidence = PaymentEmailEvidence::query()->create([
+            'mailbox' => 'club@example.test', 'provider_id' => 'window',
+            'received_at' => '2026-12-16 10:00:00', 'subject' => 'Window',
+            'status' => 'waiting_statement', 'proof_fingerprint' => hash('sha256', 'window'),
+            'proof' => ['date' => '2026-12-16', 'amount_cents' => 3500, 'reference' => 'WINDOW PAYMENT'],
+        ]);
+        $matcher = app(PaymentEvidenceBankMatcher::class);
+        BankStatement::query()->create([
+            'conta' => 'TEST_ACCOUNT', 'data_movimento' => '2026-12-12',
+            'descricao' => 'WINDOW PAYMENT', 'valor' => 35, 'valor_por_conciliar' => 35,
+        ]);
+        BankStatement::query()->create([
+            'conta' => 'TEST_ACCOUNT', 'data_movimento' => '2026-12-17',
+            'descricao' => 'OTHER', 'valor' => 10, 'valor_por_conciliar' => 10,
+        ]);
+        $matcher->recheck();
+        $this->assertSame('waiting_statement', $evidence->fresh()->status);
+
+        $bank = BankStatement::query()->create([
+            'conta' => 'TEST_ACCOUNT', 'data_movimento' => '2026-12-23',
+            'descricao' => 'WINDOW PAYMENT', 'valor' => 35, 'valor_por_conciliar' => 35,
+        ]);
+        $matcher->recheck();
+        $this->assertSame('window_amount_review', $evidence->fresh()->reason);
+        $this->assertSame($bank->id, $evidence->fresh()->candidate_bank_statement_id);
+        BankStatement::query()->create([
+            'conta' => 'TEST_ACCOUNT', 'data_movimento' => '2026-12-13',
+            'descricao' => 'WINDOW PAYMENT', 'valor' => 35, 'valor_por_conciliar' => 35,
+        ]);
+        $matcher->recheck();
+        $this->assertSame('ambiguous_bank_rows', $evidence->fresh()->reason);
+        $this->assertNull($evidence->fresh()->candidate_bank_statement_id);
+        $this->assertDatabaseCount('payments', 0);
+        $this->assertDatabaseCount('fiscal_document_requests', 0);
+    }
+
     public function test_only_explicit_unique_invoice_reference_can_settle_and_repeat_is_safe(): void
     {
         config([
