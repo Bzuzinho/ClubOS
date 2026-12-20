@@ -471,7 +471,7 @@ class FinanceiroController extends Controller
 
     private function buildFiscalRequestsPayload(bool $full = false): Collection
     {
-        return FiscalDocumentRequest::query()
+        $requests = FiscalDocumentRequest::query()
             ->whereIn('status', ['pending', 'in_progress', 'error_data', 'api_error'])
             ->whereIn('document_type', ['receipt','invoice_receipt'])
             ->whereNull('issued_at')
@@ -502,6 +502,10 @@ class FinanceiroController extends Controller
             ->latest('created_at')
             ->when(!$full, fn ($query) => $query->limit(1000))
             ->get();
+
+        $blockedIds = app(\App\Services\Financeiro\FiscalCreditReviewGuard::class)->blockedRequestIds($requests);
+
+        return $requests->each(fn ($request) => $request->setAttribute('manual_credit_review', $blockedIds->contains($request->id)));
     }
 
     private function shouldUseIndexCache(Request $request): bool
