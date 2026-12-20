@@ -279,6 +279,77 @@ final class PaymentEmailEvidenceTest extends TestCase
         $this->assertSame(0, $service->reconcile());
     }
 
+    public function test_known_payer_settles_all_due_months_only_with_explicit_plural_purpose(): void
+    {
+        $this->travelTo(Carbon::parse('2026-12-18 12:00:00', 'Europe/Lisbon'));
+        config([
+            'payment_evidence.statement_account' => 'TEST_ACCOUNT',
+            'payment_evidence.gmail_enabled' => true,
+            'payment_evidence.auto_reconcile_enabled' => true,
+            'payment_evidence.auto_known_payer_enabled' => true,
+        ]);
+        $user = \App\Models\User::factory()->create(['name' => 'Atleta Teste']);
+        $actor = \App\Models\User::factory()->create();
+        $center = \App\Models\CostCenter::query()->create(['codigo' => 'CC-MULTI', 'nome' => 'Teste', 'tipo' => 'departamento', 'ativo' => true]);
+        $invoice = \App\Models\Invoice::query()->create([
+            'user_id' => $user->id, 'data_fatura' => '2026-12-01', 'data_emissao' => '2026-12-01',
+            'data_vencimento' => '2026-12-16', 'mes' => '2026-12', 'valor_total' => 35,
+            'estado_pagamento' => 'pendente', 'centro_custo_id' => $center->id, 'tipo' => 'mensalidade', 'oculta' => false,
+        ]);
+        \App\Models\InvoiceItem::query()->create([
+            'fatura_id' => $invoice->id, 'descricao' => 'Mensalidade', 'quantidade' => 1,
+            'valor_unitario' => 35, 'imposto_percentual' => 0, 'total_linha' => 35, 'centro_custo_id' => $center->id,
+        ]);
+        $previous = $invoice->replicate();
+        $previous->fill([
+            'mes' => '2026-11', 'data_fatura' => '2026-11-01', 'data_emissao' => '2026-11-01',
+            'data_vencimento' => '2026-11-16',
+        ])->save();
+        \App\Models\InvoiceItem::query()->create([
+            'fatura_id' => $previous->id, 'descricao' => 'Mensalidade', 'quantidade' => 1,
+            'valor_unitario' => 35, 'imposto_percentual' => 0, 'total_linha' => 35, 'centro_custo_id' => $center->id,
+        ]);
+        $bank = BankStatement::query()->create([
+            'conta' => 'TEST_ACCOUNT', 'data_movimento' => '2026-12-16',
+            'descricao' => 'TRF CR INTRAB 14 DE ORDENANTE TESTE', 'valor' => 70, 'valor_por_conciliar' => 70,
+            'valor_conciliado' => 0, 'conciliado' => false,
+        ]);
+        $proof = ['date' => '2026-12-16', 'reference' => 'MENSALIDADE', 'amount_cents' => 7000];
+        $evidence = PaymentEmailEvidence::query()->create([
+            'mailbox' => 'club@example.test', 'provider_id' => 'multi1', 'received_at' => now(),
+            'proof' => $proof, 'proof_fingerprint' => hash('sha256', json_encode($proof)),
+            'status' => 'waiting_statement',
+        ]);
+        $aliases = app(\App\Services\Financeiro\ReconciliationAliasService::class);
+        $alias = $aliases->learnFromConfirmedReconciliation($bank, $user->id, null, $actor->id)[0];
+        app(PaymentEvidenceBankMatcher::class)->recheck();
+        app(\App\Services\Financeiro\Gmail\PaymentEvidenceSuggestionBridge::class)->prepare();
+        $proposal = $bank->suggestions()->where('status', 'suggested')->sole();
+
+        $service = app(\App\Services\Financeiro\Gmail\KnownPayerPaymentEvidenceSettlement::class);
+        $this->assertSame(0, $service->reconcile()); // singular cannot settle two months
+        $proof['reference'] = 'MENSALIDADES';
+        $evidence->update(['proof' => $proof, 'proof_fingerprint' => hash('sha256', json_encode($proof))]);
+        $allocations = $proposal->suggested_allocations;
+        $this->assertCount(2, $allocations);
+        $proposal->update(['suggested_allocations' => [$allocations[0], $allocations[0]]]);
+        $this->assertSame(0, $service->reconcile()); // repeated obligation
+        $proposal->update(['suggested_allocations' => $allocations]);
+
+        $previous->update(['data_vencimento' => '2026-12-20']);
+        $this->assertSame(0, $service->reconcile()); // not yet due
+        $previous->update(['data_vencimento' => '2026-11-16']);
+        $this->assertSame(1, $service->reconcile());
+        $this->assertSame(0, $service->reconcile());
+        $this->assertSame('pago', $invoice->fresh()->estado_pagamento);
+        $this->assertSame('pago', $previous->fresh()->estado_pagamento);
+        $this->assertSame('reconciled', $evidence->fresh()->status);
+        $this->assertSame('confirmed', $proposal->fresh()->status);
+        $this->assertSame(1, $alias->fresh()->match_count);
+        $this->assertDatabaseCount('payments', 1);
+        $this->assertDatabaseMissing('fiscal_document_requests', ['status' => 'issued']);
+    }
+
     public function test_wrong_mailbox_fails_before_listing_messages(): void
     {
         config([
