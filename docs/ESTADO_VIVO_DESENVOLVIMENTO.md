@@ -1441,3 +1441,12 @@ Financeiro > Banco apresenta a correção apenas em linhas com mapa confirmado c
 | 2026-12-17 | Financeiro / Gabinete Digital | Fila real por mensagem Gmail, MIME cifrado, opt-in OAuth read-only, identificação de aviso textual BPI e novo cruzamento bancário após importação. Painel apresenta evidências individuais e estado de espera. | PaymentEmailEvidence; GmailPaymentEvidenceReader; PaymentEvidenceBankMatcher; PaymentEmailEvidenceTest; docs/FINANCEIRO_AGENTE_EMAIL.md | Financeiro 91%, Fiscal 90%, Gabinete 60% | Mantidos | CI, credenciais específicas do ClubOS, validação real, retenção, extração PDF/imagem, alocação canónica, adaptador fiscal produtivo e envio idempotente. |
 
 Complemento: liquidação autónoma opcional, exclusivamente referência canónica única de mensalidade, valor integral e extrato confirmado, com transação e vínculo Payment. FINANCE_GMAIL_AUTO_RECONCILE=false por defeito. Não suporta ainda pagamentos mistos nem emissão Wintouch. Percentagens mantidas até CI e runtime.
+
+
+### 2026-12-20 · Auditoria de continuidade Financeiro / agente
+
+| Data | Módulo | Desenvolvimento / análise | Evidência | Percentagem antes | Percentagem depois | Pendências |
+|---|---|---|---|---|---|---|
+| 2026-12-20 | Financeiro / Fiscal / Gabinete Digital | Auditoria estática da integração, distingue núcleo canónico existente de fluxos autónomos, lacunas de associação, OCR, janela de extrato, fecho manual de evidência, crédito/família, emissão e envio. Freeze proposto da PR #467 até desenho integrado; não recriar conciliação já implementada. | [Auditoria e matriz de aceitação](AUDITORIA_INTEGRACAO_AGENTE_FINANCEIRO.md); main 78fe4503; CI push verde | Financeiro 91%, Fiscal 90%, Gabinete 60% (históricos) | Mantidos, sem certificar autonomia | Validação read-only da VM/dados reais, política única de orquestração, testes E2E e autorização da ativação; emissão real Wintouch e envio oficial não comprovados. |
+
+Prioridade: integrar o agente no fluxo canónico existente, não criar variantes de liquidação por tipo de obrigação. Verificar os contratos e a matriz de aceitação do documento de auditoria antes de novos lotes. Sem alteração operacional nesta análise.
