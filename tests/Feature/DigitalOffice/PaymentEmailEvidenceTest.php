@@ -21,6 +21,40 @@ final class PaymentEmailEvidenceTest extends TestCase
 
     private const API = 'https://gmail.googleapis.com/gmail/v1/users/me';
 
+    public function test_overview_keeps_old_open_cases_visible_separately_from_recent_activity(): void
+    {
+        $base = ['mailbox' => 'club@example.test', 'received_at' => '2026-12-01 10:00:00'];
+        for ($i = 0; $i < 21; $i++) {
+            PaymentEmailEvidence::query()->create($base + [
+                'provider_id' => 'old-'.$i, 'subject' => 'Open '.$i, 'status' => 'review_extraction',
+            ]);
+        }
+        for ($i = 0; $i < 21; $i++) {
+            PaymentEmailEvidence::query()->create([
+                'mailbox' => 'club@example.test', 'provider_id' => 'late-'.$i,
+                'received_at' => '2026-12-20 10:00:00', 'subject' => 'Recent '.$i, 'status' => 'reconciled',
+            ]);
+        }
+        PaymentEmailEvidence::query()->create($base + [
+            'provider_id' => 'waiting', 'subject' => 'Waiting', 'status' => 'waiting_statement',
+        ]);
+        $first = app(PaymentEvidenceOverview::class)->read();
+        $second = app(PaymentEvidenceOverview::class)->read(2);
+        $this->assertSame(43, $first['total']);
+        $this->assertSame(21, $first['open_count']);
+        $this->assertSame(21, $first['reconciled']);
+        $this->assertSame(1, $first['waiting_statement']);
+        $this->assertSame(2, $first['work_last_page']);
+        $this->assertCount(20, $first['work_items']);
+        $this->assertCount(1, $second['work_items']);
+        $this->assertSame(2, $second['work_page']);
+        $this->assertSame(2, app(PaymentEvidenceOverview::class)->read(999)['work_page']);
+        $this->assertSame(['review_extraction'], collect($first['work_items'])->pluck('status')->unique()->values()->all());
+        $this->assertSame(['reconciled'], collect($first['items'])->pluck('status')->unique()->values()->all());
+        $this->assertNotContains($second['work_items'][0]['id'], collect($first['work_items'])->pluck('id')->all());
+        $this->assertDatabaseCount('payment_email_evidence', 43);
+    }
+
     public function test_default_off_never_contacts_gmail(): void
     {
         config(['payment_evidence.gmail_enabled' => false]);

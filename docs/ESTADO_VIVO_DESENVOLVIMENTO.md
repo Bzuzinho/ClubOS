@@ -1450,3 +1450,10 @@ Complemento: liquidação autónoma opcional, exclusivamente referência canóni
 | 2026-12-20 | Financeiro / Fiscal / Gabinete Digital | Auditoria estática da integração, distingue núcleo canónico existente de fluxos autónomos, lacunas de associação, OCR, janela de extrato, fecho manual de evidência, crédito/família, emissão e envio. Freeze proposto da PR #467 até desenho integrado; não recriar conciliação já implementada. | [Auditoria e matriz de aceitação](AUDITORIA_INTEGRACAO_AGENTE_FINANCEIRO.md); main 78fe4503; CI push verde | Financeiro 91%, Fiscal 90%, Gabinete 60% (históricos) | Mantidos, sem certificar autonomia | Validação read-only da VM/dados reais, política única de orquestração, testes E2E e autorização da ativação; emissão real Wintouch e envio oficial não comprovados. |
 
 Prioridade: integrar o agente no fluxo canónico existente, não criar variantes de liquidação por tipo de obrigação. Verificar os contratos e a matriz de aceitação do documento de auditoria antes de novos lotes. Sem alteração operacional nesta análise.
+
+
+### 2026-12-20 · Gabinete Digital — vista operacional
+
+| Data | Módulo | Desenvolvimento / análise | Evidência | Percentagem antes | Percentagem depois | Pendências |
+|---|---|---|---|---|---|---|
+| 2026-12-20 | Gabinete Digital / Financeiro | Substitui a abertura técnica por uma lista paginada de comprovativos ainda por tratar, com contagens globais reais, espera de extrato agregada, atividade distinta e ligações nativas ao Banco e à emissão fiscal. Diagnóstico, observações, laboratório, orçamento e triagem técnica permanecem disponíveis noutra vista. | DigitalOfficePanel, DigitalOffice, PaymentEvidenceOverview, OfficeOverview, DashboardController, PaymentEmailEvidenceTest e DigitalOfficePanel.test | 60% (histórico) | Mantido até validação real | CI e teste em browser; fila de comprovativos não representa todas as exceções fiscais/financeiras; não resolve automaticamente conciliação manual nem altera a política de execução, emissão ou envio. |

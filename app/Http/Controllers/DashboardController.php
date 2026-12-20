@@ -66,7 +66,7 @@ class DashboardController extends Controller
             abort_unless(app(AdministratorAuthority::class)->isAdministrator($user), 403);
 
             return Inertia::render('Dashboard/DigitalOffice', [
-                'office' => app(OfficeOverview::class)->read(),
+                'office' => app(OfficeOverview::class)->read(request()->integer('evidence_page', 1)),
             ]);
         }
 

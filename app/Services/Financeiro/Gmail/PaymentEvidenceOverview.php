@@ -15,15 +15,31 @@ use Illuminate\Support\Facades\Schema;
 
 final class PaymentEvidenceOverview
 {
-    public function read(): array
+    public const PAGE_SIZE = 20;
+
+    public function read(int $page = 1): array
     {
         $available = Schema::hasTable('payment_email_evidence');
-        $records = $available ? PaymentEmailEvidence::query()->orderByDesc('received_at')->limit(20)
-            ->get(['id', 'received_at', 'subject', 'status', 'reason', 'proof', 'candidate_bank_statement_id']) : collect();
+        $counts = $available ? PaymentEmailEvidence::query()->selectRaw('status, count(*) as aggregate')
+            ->groupBy('status')->pluck('aggregate', 'status')->map(fn ($count) => (int) $count) : collect();
+        $waiting = (int) $counts->get('waiting_statement', 0);
+        $reconciled = (int) $counts->get('reconciled', 0);
+        $total = (int) $counts->sum();
+        $open = $total - $waiting - $reconciled;
+        $lastPage = max(1, (int) ceil($open / self::PAGE_SIZE));
+        $page = min(max(1, $page), $lastPage);
+        $fields = ['id', 'received_at', 'subject', 'status', 'reason', 'proof', 'candidate_bank_statement_id'];
+        // Operational queue and recent activity are separate. A recent completed
+        // message must never displace an old, still unresolved case.
+        $recent = $available ? PaymentEmailEvidence::query()->orderByDesc('received_at')->orderByDesc('id')
+            ->limit(self::PAGE_SIZE)->get($fields) : collect();
+        $work = $available ? PaymentEmailEvidence::query()->whereNotIn('status', ['waiting_statement', 'reconciled'])
+            ->orderBy('received_at')->orderBy('id')->forPage($page, self::PAGE_SIZE)->get($fields) : collect();
+        $records = $recent->concat($work)->unique('id');
         $bankIds = $records->pluck('candidate_bank_statement_id')->filter()->unique()->values();
         $banks = $bankIds->isEmpty() ? collect() : BankStatement::query()->whereIn('id', $bankIds)
             ->where('conta', (string) config('payment_evidence.statement_account'))->get()->keyBy('id');
-        $items = $records->map(fn (PaymentEmailEvidence $item): array => [
+        $items = $records->mapWithKeys(fn (PaymentEmailEvidence $item): array => [$item->id => [
                 'id' => $item->id,
                 'received_at' => $item->received_at->toIso8601String(),
                 'subject' => $item->subject,
@@ -33,20 +49,25 @@ final class PaymentEvidenceOverview
                 'proof_date' => $item->proof['date'] ?? null,
                 'proof_reference' => $item->proof['reference'] ?? null,
                 'bank_review' => $this->bankReview($banks->get($item->candidate_bank_statement_id)),
-            ])->all();
+            ]]);
 
         return [
             'available' => $available,
             'enabled' => (bool) config('payment_evidence.gmail_enabled'),
-            'total' => $available ? PaymentEmailEvidence::query()->count() : null,
-            'waiting_statement' => $available ? PaymentEmailEvidence::query()->where('status', 'waiting_statement')->count() : null,
+            'total' => $available ? $total : null,
+            'waiting_statement' => $available ? $waiting : null,
+            'open_count' => $available ? $open : null,
+            'work_page' => $page,
+            'work_last_page' => $lastPage,
             'auto_reconcile_enabled' => (bool) config('payment_evidence.auto_reconcile_enabled'),
             'auto_known_payer_enabled' => (bool) config('payment_evidence.auto_reconcile_enabled') && (bool) config('payment_evidence.auto_known_payer_enabled'),
-            'reconciled' => $available ? PaymentEmailEvidence::query()->where('status', 'reconciled')->count() : null,
-            'bank_candidates' => $available ? PaymentEmailEvidence::query()->where('status', 'bank_candidate')->count() : null,
-            'items' => $items,
+            'reconciled' => $available ? $reconciled : null,
+            'bank_candidates' => $available ? (int) $counts->get('bank_candidate', 0) : null,
+            'items' => $recent->map(fn (PaymentEmailEvidence $item): array => $items->get($item->id))->all(),
+            'work_items' => $work->map(fn (PaymentEmailEvidence $item): array => $items->get($item->id))->all(),
         ];
     }
+
     /** Confirmed aliases are displayed as context only; not authority to settle this evidence. */
     private function bankReview(?BankStatement $bank): ?array
     {
