@@ -352,6 +352,116 @@ final class PaymentEmailEvidenceTest extends TestCase
         $this->assertSame(0, $service->reconcile());
     }
 
+    public function test_manual_settlement_closes_existing_evidence_without_replaying_finance(): void
+    {
+        config([
+            'payment_evidence.statement_account' => 'TEST_ACCOUNT',
+            'payment_evidence.gmail_enabled' => true,
+            'payment_evidence.auto_reconcile_enabled' => false,
+        ]);
+        Http::preventStrayRequests();
+        \Illuminate\Support\Facades\Mail::fake();
+        $user = \App\Models\User::factory()->create();
+        $center = \App\Models\CostCenter::query()->create(['codigo' => 'CC-LINK', 'nome' => 'Teste', 'tipo' => 'departamento', 'ativo' => true]);
+        $invoices = [];
+        foreach (['2026-11', '2026-12'] as $month) {
+            $invoice = \App\Models\Invoice::query()->create([
+                'user_id' => $user->id, 'data_fatura' => $month.'-01', 'data_emissao' => $month.'-01',
+                'data_vencimento' => $month.'-08', 'mes' => $month, 'valor_total' => 35,
+                'estado_pagamento' => 'pendente', 'centro_custo_id' => $center->id, 'tipo' => 'mensalidade', 'oculta' => false,
+            ]);
+            \App\Models\InvoiceItem::query()->create([
+                'fatura_id' => $invoice->id, 'descricao' => 'Mensalidade', 'quantidade' => 1,
+                'valor_unitario' => 35, 'imposto_percentual' => 0, 'total_linha' => 35, 'centro_custo_id' => $center->id,
+            ]);
+            $invoices[] = $invoice;
+        }
+        $bank = BankStatement::query()->create([
+            'conta' => 'TEST_ACCOUNT', 'data_movimento' => '2026-12-18',
+            'descricao' => 'TRANSFERENCIA', 'referencia' => 'REF-LINK-90812',
+            'valor' => 70, 'valor_por_conciliar' => 70, 'valor_conciliado' => 0,
+            'conciliado' => false, 'conciliacao_status' => 'unreconciled',
+        ]);
+        $proof = ['date' => '2026-12-16', 'reference' => 'REF-LINK-90812', 'amount_cents' => 7000];
+        $evidence = PaymentEmailEvidence::query()->create([
+            'mailbox' => 'club@example.test', 'provider_id' => 'link1', 'received_at' => now(),
+            'proof' => $proof, 'proof_fingerprint' => hash('sha256', json_encode($proof)),
+            'status' => 'review_allocation',
+        ]);
+        $matcher = app(PaymentEvidenceBankMatcher::class);
+        $settlement = app(\App\Services\Financeiro\FinancialSettlementService::class);
+        $options = ['bank_statement_id' => $bank->id, 'method' => 'transferencia', 'user_id' => $user->id, 'create_credit' => false];
+        $settlement->settleMixedAllocations($bank, [['invoice_id' => $invoices[0]->id, 'amount' => 35]], $options);
+        $matcher->recheck();
+        $this->assertSame('review_allocation', $evidence->fresh()->status);
+        $this->assertNull($evidence->fresh()->settled_payment_id);
+        $payment = $settlement->settleMixedAllocations($bank->fresh(), [['invoice_id' => $invoices[1]->id, 'amount' => 35]], $options);
+        $before = DB::table('fiscal_document_requests')->count();
+        $matcher->recheck();
+        $matcher->recheck();
+        $this->assertSame('reconciled', $evidence->fresh()->status);
+        $this->assertSame('existing_payment_linked', $evidence->fresh()->reason);
+        $this->assertSame($payment->id, $evidence->fresh()->settled_payment_id);
+        $this->assertSame($bank->id, $evidence->fresh()->candidate_bank_statement_id);
+        $this->assertSame(0, app(PaymentEvidenceOverview::class)->read()['open_count']);
+        $this->assertDatabaseCount('payments', 1);
+        $this->assertDatabaseCount('payment_allocations', 2);
+        $this->assertDatabaseCount('fiscal_document_requests', $before);
+        // A second claim for the same payment must never acquire its link.
+        $otherProof = ['date' => '2026-12-17', 'reference' => 'REF-LINK-90812', 'amount_cents' => 7000];
+        $other = PaymentEmailEvidence::query()->create([
+            'mailbox' => 'club@example.test', 'provider_id' => 'link-other', 'received_at' => now(),
+            'proof' => $otherProof, 'proof_fingerprint' => hash('sha256', json_encode($otherProof)),
+            'status' => 'waiting_statement',
+        ]);
+        $amountOnlyProof = ['date' => '2026-12-16', 'reference' => 'TRANSFERENCIA', 'amount_cents' => 7000];
+        $amountOnly = PaymentEmailEvidence::query()->create([
+            'mailbox' => 'club@example.test', 'provider_id' => 'link-amount-only', 'received_at' => now(),
+            'proof' => $amountOnlyProof, 'proof_fingerprint' => hash('sha256', json_encode($amountOnlyProof)),
+            'status' => 'waiting_statement',
+        ]);
+        $matcher->recheck();
+        $this->assertNull($other->fresh()->settled_payment_id);
+        $this->assertNull($amountOnly->fresh()->settled_payment_id);
+        $this->assertSame('review_bank', $other->fresh()->status);
+        $this->assertSame('review_bank', $amountOnly->fresh()->status);
+        $this->assertDatabaseCount('fiscal_document_requests', $before);
+        $this->assertDatabaseMissing('fiscal_document_requests', ['status' => 'issued']);
+        app(\App\Services\Financeiro\BankReconciliationService::class)->unreconcile($bank->fresh());
+        $matcher->recheck();
+        $this->assertSame('review_allocation', $evidence->fresh()->status);
+        $this->assertSame('payment_reversed_manual_review', $evidence->fresh()->reason);
+        $this->assertSame($payment->id, $evidence->fresh()->settled_payment_id);
+        $this->assertSame('review_bank', $other->fresh()->status);
+        $this->assertSame('duplicate_claim', $other->fresh()->reason);
+        $this->assertNull($other->fresh()->settled_payment_id);
+        Http::assertNothingSent();
+        \Illuminate\Support\Facades\Mail::assertNothingSent();
+    }
+
+    public function test_reconciled_bank_flag_without_payment_is_not_enough_to_close_evidence(): void
+    {
+        config(['payment_evidence.statement_account' => 'TEST_ACCOUNT']);
+        $bank = BankStatement::query()->create([
+            'conta' => 'TEST_ACCOUNT', 'data_movimento' => '2026-12-16',
+            'descricao' => 'TRANSFERENCIA', 'referencia' => 'REF-ONLY-FLAG',
+            'valor' => 35, 'valor_por_conciliar' => 0, 'valor_conciliado' => 35,
+            'conciliado' => true, 'conciliacao_status' => 'reconciled',
+        ]);
+        $proof = ['date' => '2026-12-16', 'reference' => 'REF-ONLY-FLAG', 'amount_cents' => 3500];
+        $evidence = PaymentEmailEvidence::query()->create([
+            'mailbox' => 'club@example.test', 'provider_id' => 'flag1', 'received_at' => now(),
+            'proof' => $proof, 'proof_fingerprint' => hash('sha256', json_encode($proof)),
+            'status' => 'waiting_statement',
+        ]);
+        app(PaymentEvidenceBankMatcher::class)->recheck();
+        $this->assertSame('review_bank', $evidence->fresh()->status);
+        $this->assertSame('already_or_partially_allocated', $evidence->fresh()->reason);
+        $this->assertSame($bank->id, $evidence->fresh()->candidate_bank_statement_id);
+        $this->assertNull($evidence->fresh()->settled_payment_id);
+        $this->assertDatabaseCount('payments', 0);
+    }
+
     public function test_wrong_mailbox_fails_before_listing_messages(): void
     {
         config([
