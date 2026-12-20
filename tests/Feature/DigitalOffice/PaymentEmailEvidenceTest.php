@@ -407,6 +407,25 @@ final class PaymentEmailEvidenceTest extends TestCase
         $this->assertDatabaseCount('payments', 1);
         $this->assertDatabaseCount('payment_allocations', 2);
         $this->assertDatabaseCount('fiscal_document_requests', $before);
+        // A second claim for the same payment must never acquire its link.
+        $otherProof = ['date' => '2026-12-17', 'reference' => 'REF-LINK-90812', 'amount_cents' => 7000];
+        $other = PaymentEmailEvidence::query()->create([
+            'mailbox' => 'club@example.test', 'provider_id' => 'link-other', 'received_at' => now(),
+            'proof' => $otherProof, 'proof_fingerprint' => hash('sha256', json_encode($otherProof)),
+            'status' => 'waiting_statement',
+        ]);
+        $amountOnlyProof = ['date' => '2026-12-16', 'reference' => 'TRANSFERENCIA', 'amount_cents' => 7000];
+        $amountOnly = PaymentEmailEvidence::query()->create([
+            'mailbox' => 'club@example.test', 'provider_id' => 'link-amount-only', 'received_at' => now(),
+            'proof' => $amountOnlyProof, 'proof_fingerprint' => hash('sha256', json_encode($amountOnlyProof)),
+            'status' => 'waiting_statement',
+        ]);
+        $matcher->recheck();
+        $this->assertNull($other->fresh()->settled_payment_id);
+        $this->assertNull($amountOnly->fresh()->settled_payment_id);
+        $this->assertSame('review_bank', $other->fresh()->status);
+        $this->assertSame('review_bank', $amountOnly->fresh()->status);
+        $this->assertDatabaseCount('fiscal_document_requests', $before);
         $this->assertDatabaseMissing('fiscal_document_requests', ['status' => 'issued']);
         app(\App\Services\Financeiro\BankReconciliationService::class)->unreconcile($bank->fresh());
         $matcher->recheck();
