@@ -34,9 +34,11 @@ interface OfficeAgent {
     sample_label?: string | null;
 }
 
+type PaymentEvidenceItem = { id: string; received_at: string; subject: string | null; status: string; reason: string | null; amount_cents: number | null; proof_date?: string | null; proof_reference?: string | null; bank_review?: { id?: string; proposals?: { id: string; target: string | null; allocated_cents: number; unallocated_cents: number; explanation: string | null }[]; date: string; description: string; amount_cents: number; available_cents: number; confirmed_payer_target: string | null; payer_ambiguous: boolean } | null };
+
 export interface OfficeOverview {
     available: boolean;
-    payment_evidence?: { available: boolean; enabled: boolean; total: number | null; waiting_statement: number | null; bank_candidates: number | null; reconciled: number | null; auto_reconcile_enabled: boolean; auto_known_payer_enabled?: boolean; items: { id: string; received_at: string; subject: string | null; status: string; reason: string | null; amount_cents: number | null; proof_date?: string | null; proof_reference?: string | null; bank_review?: { id?: string; proposals?: { id: string; target: string | null; allocated_cents: number; unallocated_cents: number; explanation: string | null }[]; date: string; description: string; amount_cents: number; available_cents: number; confirmed_payer_target: string | null; payer_ambiguous: boolean } | null }[] };
+    payment_evidence?: { available: boolean; enabled: boolean; total: number | null; waiting_statement: number | null; bank_candidates: number | null; reconciled: number | null; open_count?: number | null; work_page?: number; work_last_page?: number; auto_reconcile_enabled: boolean; auto_known_payer_enabled?: boolean; items: PaymentEvidenceItem[]; work_items?: PaymentEvidenceItem[] };
     agent: OfficeAgent;
     additional_agents?: { agent: OfficeAgent; runs: OfficeRun[] }[];
     budget?: {
@@ -334,9 +336,8 @@ function AdditionalAgentPanel({ agent, runs, available }: { agent: OfficeAgent; 
     </Card>;
 }
 
-export function DigitalOfficePanel({ office, onRefresh, refreshing = false }: {
+function TechnicalOfficePanel({ office, refreshing = false }: {
     office: OfficeOverview;
-    onRefresh: () => void;
     refreshing?: boolean;
 }) {
     const [running, setRunning] = useState(false);
@@ -349,14 +350,12 @@ export function DigitalOfficePanel({ office, onRefresh, refreshing = false }: {
     const failures = office.runs.filter(run => run.decision === 'failed' || run.decision === 'unknown').length;
 
     return <div className="space-y-4">
-        {office.payment_evidence && <PaymentEvidencePanel evidence={office.payment_evidence} />}
         <Card className="p-4">
             <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="min-w-0">
                     <h2 className="text-base font-semibold">{office.agent.label}</h2>
                     <p className="mt-1 text-sm text-muted-foreground">Financeiro · Observação manual local</p>
                 </div>
-                <Button variant="outline" onClick={onRefresh} disabled={refreshing}>{refreshing ? 'A consultar…' : 'Atualizar histórico'}</Button>
             </div>
             {office.available && office.decision_queue?.available && office.agent.execution && <div className="mt-4 space-y-2 rounded-md border p-3">
                 <p className="text-sm">Executar uma observação local de até {office.agent.execution.manual_web_limit} movimentos. Nenhum pagamento, recibo ou stock será alterado.</p>
@@ -462,39 +461,166 @@ export function DigitalOfficePanel({ office, onRefresh, refreshing = false }: {
     </div>;
 }
 
-function PaymentEvidencePanel({ evidence }: { evidence: NonNullable<OfficeOverview['payment_evidence']> }) {
-    const statuses: Record<string, string> = { review_extraction: 'Comprovativo por interpretar', waiting_statement: 'A aguardar extrato', bank_candidate: 'Candidato bancário localizado', review_bank: 'Rever correspondência bancária', review_allocation: 'Validar alocação', reconciled: 'Conciliado' };
-    const reasons: Record<string, string> = { unsupported_proof_format: 'Formato por interpretar', attachment_size_limit: 'Mensagem acima do limite', import_statement: 'Importar extrato', exact_bank_candidate: '  Correspondência exata de data, valor e descritivo', duplicate_claim: 'Possível comprovativo repetido', already_or_partially_allocated: 'Movimento já alocado total ou parcialmente', ambiguous_bank_rows: 'Vários movimentos correspondentes', bank_not_matched: 'Sem correspondência exata', same_date_amount_review: 'Data e valor coincidem; confirmar ordenante e destino', scheduled_not_payment: 'Transferência agendada — não confirma pagamento', document_unrecognized_or_conflicting: 'Documento não reconhecido ou divergente', multiple_attachments: 'Vários anexos por rever', text_format_or_beneficiary_mismatch: 'Texto ou beneficiário não reconhecido', invalid_evidence: 'Dados insuficientes', explicit_invoice_reference_required: 'Referência única de mensalidade necessária', bank_changed_or_previously_allocated: 'Movimento alterado ou já alocado', invoice_not_unique_or_not_open: 'Mensalidade não única ou não disponível', canonical_validation_failed: 'Validação financeira impediu a operação', canonical_payment_confirmed: 'Pagamento registado no fluxo canónico', known_payer_payment_confirmed: 'Pagamento de ordenante conhecido conciliado', payment_reversed_manual_review: 'Conciliação revertida — validar manualmente' };
-    return <Card className="p-4 space-y-3">
-        <div className="flex flex-wrap justify-between gap-2"><h2 className="font-semibold">Agente financeiro · Comprovativos recebidos</h2><Badge variant="outline">{evidence.enabled ? 'Receção autorizada' : 'Gmail por configurar'}</Badge></div>
-        {!evidence.available ? <p role="status">Histórico indisponível. Confirme a migração.</p> : <>
-            <div className="grid gap-2 grid-cols-1 sm:grid-cols-4">
-                {([['Emails recebidos', evidence.total], ['A aguardar extrato', evidence.waiting_statement], ['Candidatos bancários', evidence.bank_candidates], ['Conciliados', evidence.reconciled]] as const).map(([label, count]) => <div key={label} className="rounded-md border p-3"><p className="text-sm text-muted-foreground">{label}</p><p className="text-xl font-semibold">{count ?? '—'}</p></div>)}
+const statuses: Record<string, string> = { review_extraction: 'Comprovativo por interpretar', waiting_statement: 'A aguardar extrato', bank_candidate: 'Candidato bancário localizado', review_bank: 'Rever correspondência bancária', review_allocation: 'Validar alocação', reconciled: 'Conciliado' };
+const reasons: Record<string, string> = { unsupported_proof_format: 'Formato por interpretar', attachment_size_limit: 'Mensagem acima do limite', import_statement: 'Importar extrato', exact_bank_candidate: 'Correspondência exata de data, valor e descritivo', duplicate_claim: 'Possível comprovativo repetido', already_or_partially_allocated: 'Movimento já alocado total ou parcialmente', ambiguous_bank_rows: 'Vários movimentos correspondentes', bank_not_matched: 'Sem correspondência exata', same_date_amount_review: 'Data e valor coincidem; confirmar ordenante e destino', scheduled_not_payment: 'Transferência agendada — não confirma pagamento', document_unrecognized_or_conflicting: 'Documento não reconhecido ou divergente', multiple_attachments: 'Vários anexos por rever', text_format_or_beneficiary_mismatch: 'Texto ou beneficiário não reconhecido', invalid_evidence: 'Dados insuficientes', explicit_invoice_reference_required: 'Referência única de mensalidade necessária', bank_changed_or_previously_allocated: 'Movimento alterado ou já alocado', invoice_not_unique_or_not_open: 'Mensalidade não única ou não disponível', canonical_validation_failed: 'Validação financeira impediu a operação', canonical_payment_confirmed: 'Pagamento registado no fluxo canónico', known_payer_payment_confirmed: 'Pagamento de ordenante conhecido conciliado', payment_reversed_manual_review: 'Conciliação revertida — validar manualmente' };
+
+const money = (cents: number | null) => cents === null ? 'Valor por interpretar' :
+    new Intl.NumberFormat('pt-PT', { style: 'currency', currency: 'EUR' }).format(cents / 100);
+
+function EvidenceCase({ item }: { item: PaymentEvidenceItem }) {
+    const bank = item.bank_review;
+    const action = item.status === 'review_extraction' ? 'Consultar o comprovativo no email do clube'
+        : item.status === 'waiting_statement' ? 'Aguardar a importação do extrato'
+        : item.status === 'reconciled' ? null
+        : bank?.id ? 'Conferir a associação e distribuição no Banco'
+        : 'Conferir o extrato e o comprovativo no Financeiro';
+
+    return <li className="space-y-3 px-4 py-4 sm:px-5">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="min-w-0 flex-1">
+                <p className="text-sm font-semibold break-words">{item.subject ?? 'Sem assunto'}</p>
+                <p className="mt-1 text-xs text-muted-foreground">{formatDate(item.received_at)}</p>
             </div>
-            {!evidence.items.length ? <p className="text-sm">Ainda não foram recebidos comprovativos pelo ClubOS.</p> : <ul className="divide-y">
-                {evidence.items.map(item => <li key={item.id} className="py-2 space-y-1">
-                    <div className="flex flex-wrap justify-between gap-2"><p className="text-sm font-medium break-words">{item.subject ?? 'Sem assunto'}</p><Badge variant="outline">{statuses[item.status] ?? 'Rever'}</Badge></div>
-                    <p className="text-xs text-muted-foreground">{new Date(item.received_at).toLocaleString('pt-PT')} · {item.amount_cents === null ? 'Valor por interpretar' : new Intl.NumberFormat('pt-PT', { style: 'currency', currency: 'EUR' }).format(item.amount_cents / 100)} · {reasons[item.reason ?? ''] ?? 'Rever evidência'}</p>
-                    {item.proof_date && <p className="text-sm break-words">Comprovativo: {item.proof_date} · {item.proof_reference ?? 'Sem descritivo'}</p>}
-                    {item.bank_review && <div className="rounded-md border p-2 text-sm space-y-1">
+            <div className="shrink-0 text-right">
+                <p className="text-sm font-semibold tabular-nums">{money(item.amount_cents)}</p>
+                <Badge variant={item.status === 'reconciled' ? 'secondary' : 'outline'} className="mt-1 whitespace-normal text-right">{statuses[item.status] ?? 'Rever'}</Badge>
+            </div>
+        </div>
+        <p className="text-sm text-muted-foreground">{reasons[item.reason ?? ''] ?? 'Rever evidência'}</p>
+        {bank?.confirmed_payer_target && !bank.payer_ambiguous && <p className="text-sm">Ordenante associado a <strong>{bank.confirmed_payer_target}</strong></p>}
+        {bank?.payer_ambiguous && <p className="text-sm font-medium text-amber-700 dark:text-amber-400">Ordenante associado a vários titulares.</p>}
+        {(bank || item.proof_date || item.proof_reference) && <details className="rounded-md border bg-muted/20 px-3 py-2 text-sm">
+            <summary className="cursor-pointer font-medium">Ver análise e propostas</summary>
+            <div className="mt-2 space-y-3">
+                {item.proof_date && <p className="break-words">Comprovativo: {item.proof_date} · {item.proof_reference ?? 'Sem descritivo'}</p>}
+                {bank && <>
+                    <div className="space-y-1">
                         <p className="font-medium">Movimento bancário candidato</p>
-                        <p className="break-words">{item.bank_review.date} · {item.bank_review.description} · {new Intl.NumberFormat('pt-PT', { style: 'currency', currency: 'EUR' }).format(item.bank_review.amount_cents / 100)}</p>
-                        <p>Por conciliar: {new Intl.NumberFormat('pt-PT', { style: 'currency', currency: 'EUR' }).format(item.bank_review.available_cents / 100)}</p>
-                        <p>{item.bank_review.payer_ambiguous ? 'Ordenante associado a vários titulares: confirmar.' : item.bank_review.confirmed_payer_target ? `Associação bancária aprendida: ${item.bank_review.confirmed_payer_target}` : 'Ordenante sem associação confirmada única.'}</p>
-                        {!!item.bank_review.proposals?.length && <div className="space-y-2 border-t pt-2">
-                            <p className="font-medium">Propostas existentes do Financeiro</p>
-                            {item.bank_review.proposals.map(proposal => <div key={proposal.id} className="rounded border p-2">
-                                <p className="font-medium">{proposal.target ?? 'Titular por confirmar'}</p>
-                                <p>Distribuição proposta: {new Intl.NumberFormat('pt-PT', { style: 'currency', currency: 'EUR' }).format(proposal.allocated_cents / 100)} · Por distribuir: {new Intl.NumberFormat('pt-PT', { style: 'currency', currency: 'EUR' }).format(proposal.unallocated_cents / 100)}</p>
-                                {proposal.explanation && <p className="text-muted-foreground break-words">{proposal.explanation}</p>}
-                            </div>)}
-                        </div>}
-                        {item.bank_review.id && <Button variant="outline" size="sm" onClick={() => router.visit(route('financeiro.index', { tab: 'banco', bank_statement_id: item.bank_review!.id }))}>Abrir movimento no Banco</Button>}
-                        {item.status === 'review_bank' && <p className="text-muted-foreground">Validar a identidade e a distribuição no Financeiro &gt; Banco. A coincidência não liquida o pagamento.</p>}
+                        <p className="break-words">{bank.date} · {bank.description} · {money(bank.amount_cents)}</p>
+                        <p>Por conciliar: {money(bank.available_cents)}</p>
+                        {!bank.confirmed_payer_target && !bank.payer_ambiguous && <p>Ordenante sem associação confirmada única.</p>}
+                    </div>
+                    {!!bank.proposals?.length && <div className="space-y-2 border-t pt-2">
+                        <p className="font-medium">Propostas existentes do Financeiro</p>
+                        {bank.proposals.map(proposal => <div key={proposal.id} className="rounded border bg-background p-3">
+                            <p className="font-medium">{proposal.target ?? 'Titular por confirmar'}</p>
+                            <p>Distribuição proposta: {money(proposal.allocated_cents)} · Por distribuir: {money(proposal.unallocated_cents)}</p>
+                            {proposal.explanation && <p className="mt-1 break-words text-muted-foreground">{proposal.explanation}</p>}
+                        </div>)}
                     </div>}
-                </li>)}
-            </ul>}
+                </>}
+            </div>
+        </details>}
+        {action && <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-sm font-medium">{action}</p>
+            {item.status !== 'review_extraction' && item.status !== 'waiting_statement' && bank?.id &&
+                <Button asChild size="sm"><a href={'/financeiro?tab=banco&bank_statement_id=' + encodeURIComponent(bank.id)}>Abrir movimento no Banco</a></Button>}
+            {item.status !== 'review_extraction' && item.status !== 'waiting_statement' && !bank?.id &&
+                <Button asChild variant="outline" size="sm"><a href="/financeiro?tab=banco">Abrir Banco</a></Button>}
+        </div>}
+    </li>;
+}
+
+type WorkspaceView = 'work' | 'activity' | 'technical';
+
+export function DigitalOfficePanel({ office, onRefresh, refreshing = false }: {
+    office: OfficeOverview;
+    onRefresh: () => void;
+    refreshing?: boolean;
+}) {
+    const [view, setView] = useState<WorkspaceView>('work');
+    const evidence = office.payment_evidence;
+    const work = evidence?.work_items ?? [];
+    const open = evidence?.open_count ?? null;
+    const waiting = evidence?.waiting_statement ?? null;
+    const page = evidence?.work_page ?? 1;
+    const lastPage = evidence?.work_last_page ?? 1;
+
+    function changePage(next: number) {
+        router.get('/dashboard', { mode: 'admin', section: 'gabinete-digital', evidence_page: next }, {
+            only: ['office'], preserveState: true, preserveScroll: true, replace: true,
+        });
+    }
+
+    return <div className="mx-auto w-full max-w-6xl space-y-5 pb-6">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+                <h2 className="text-xl font-semibold tracking-tight">Trabalho do clube</h2>
+                <p className="mt-1 text-sm text-muted-foreground">Acompanhar pagamentos e tratar exceções.</p>
+            </div>
+            <Button variant="outline" size="sm" onClick={onRefresh} disabled={refreshing}>{refreshing ? 'A consultar…' : 'Atualizar'}</Button>
+        </div>
+        <nav aria-label="Vistas do Gabinete Digital" className="flex flex-wrap items-center gap-1 border-b pb-2">
+            {([['work', 'Por tratar'], ['activity', 'Atividade'], ['technical', 'Configuração e diagnóstico']] as const).map(([key, label]) =>
+                <Button key={key} type="button" size="sm" variant={view === key ? 'default' : 'ghost'}
+                    aria-pressed={view === key} onClick={() => setView(key)}>{label}</Button>)}
+        </nav>
+
+        {view === 'work' && <>
+            <div className="grid gap-3 sm:grid-cols-3">
+                {([
+                    ['Comprovativos por tratar', open, 'text-foreground'],
+                    ['A aguardar extrato', waiting, 'text-amber-700 dark:text-amber-400'],
+                    ['Comprovativos conciliados', evidence?.reconciled ?? null, 'text-emerald-700 dark:text-emerald-400'],
+                ] as const).map(([label, count, color]) => <Card key={label} className="p-4 sm:p-5">
+                    <p className="text-sm text-muted-foreground">{label}</p>
+                    <p className={'mt-2 text-3xl font-semibold tabular-nums ' + color}>{count ?? '—'}</p>
+                </Card>)}
+            </div>
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                <span>{evidence?.enabled ? 'Receção Gmail autorizada' : 'Receção Gmail desativada'}</span>
+                <span>·</span><span>{evidence?.auto_reconcile_enabled ? 'Conciliação automática restrita autorizada' : 'Conciliação automática desativada'}</span>
+                <span>·</span><span>Emissão fiscal automática indisponível</span>
+            </div>
+            {waiting !== null && waiting > 0 && <Card className="flex flex-wrap items-center justify-between gap-3 border-amber-200 bg-amber-50/60 p-4 dark:bg-amber-950/20 dark:border-amber-900">
+                <div>
+                    <p className="font-semibold">Importar extrato bancário</p>
+                    <p className="mt-1 text-sm text-muted-foreground">{waiting} comprovativo(s) a aguardar o extrato. Serão reavaliados no próximo ciclo se a receção estiver ativa.</p>
+                </div>
+                <Button asChild variant="outline" size="sm"><a href="/financeiro?tab=banco">Ir ao Banco</a></Button>
+            </Card>}
+            <Card className="overflow-hidden">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-4 sm:px-5">
+                    <div>
+                        <h3 className="font-semibold">Comprovativos por tratar</h3>
+                        <p className="mt-1 text-xs text-muted-foreground">Casos ainda não concluídos, do mais antigo para o mais recente.</p>
+                    </div>
+                    {open !== null && <Badge variant="outline">{open} por tratar</Badge>}
+                </div>
+                {!evidence?.available ? <p role="status" className="p-5 text-sm text-muted-foreground">Lista de comprovativos indisponível.</p>
+                    : !work.length ? <p className="p-5 text-sm text-muted-foreground">{open === 0 ? 'Nenhum comprovativo por tratar.' : 'Não há casos nesta página. Atualize a lista.'}</p>
+                    : <ul className="divide-y">{work.map(item => <EvidenceCase key={item.id} item={item} />)}</ul>}
+                {lastPage > 1 && <div className="flex flex-wrap items-center justify-between gap-2 border-t px-4 py-3">
+                    <Button type="button" size="sm" variant="outline" disabled={page <= 1} onClick={() => changePage(page - 1)}>Anterior</Button>
+                    <span className="text-sm text-muted-foreground">Página {page} de {lastPage}</span>
+                    <Button type="button" size="sm" variant="outline" disabled={page >= lastPage} onClick={() => changePage(page + 1)}>Seguinte</Button>
+                </div>}
+            </Card>
+            <div className="grid gap-3 sm:grid-cols-2">
+                <Card className="flex flex-wrap items-center justify-between gap-3 p-4">
+                    <div><h3 className="font-semibold">Conciliação bancária</h3><p className="text-xs text-muted-foreground mt-1">Gerir extratos e propostas existentes.</p></div>
+                    <Button asChild variant="outline" size="sm"><a href="/financeiro?tab=banco">Abrir Banco</a></Button>
+                </Card>
+                <Card className="flex flex-wrap items-center justify-between gap-3 p-4">
+                    <div><h3 className="font-semibold">Recibos e documentos fiscais</h3><p className="text-xs text-muted-foreground mt-1">Consultar a fila fiscal existente.</p></div>
+                    <Button asChild variant="outline" size="sm"><a href="/financeiro?tab=emissao-fiscal">Abrir Emissão Fiscal</a></Button>
+                </Card>
+            </div>
         </>}
-        <p className="text-xs text-muted-foreground">Últimas 20 mensagens. Um candidato não equivale a pagamento confirmado. {evidence.auto_reconcile_enabled ? 'Liquidação de referências exatas autorizada.' : 'Liquidação automática desativada.'} {evidence.auto_known_payer_enabled ? ' Ordenantes conhecidos: liquidação restrita autorizada.' : ' Ordenantes conhecidos: validação manual.'} Emissão fiscal automática ainda indisponível.</p>
-    </Card>;
+
+        {view === 'activity' && <Card className="overflow-hidden">
+            <div className="border-b px-4 py-4 sm:px-5">
+                <h3 className="font-semibold">Últimos comprovativos recebidos</h3>
+                <p className="mt-1 text-xs text-muted-foreground">Até 20 mensagens recentes, incluindo concluídas e em espera. Conciliado não significa recibo emitido.</p>
+            </div>
+            {!evidence?.available ? <p role="status" className="p-5">Atividade indisponível.</p>
+                : !evidence.items.length ? <p className="p-5 text-sm text-muted-foreground">Ainda não foram recebidos comprovativos pelo ClubOS.</p>
+                : <ul className="divide-y">{evidence.items.map(item => <EvidenceCase key={item.id} item={item} />)}</ul>}
+        </Card>}
+
+        {view === 'technical' && <>
+            <p className="text-sm text-muted-foreground">Controlos dos agentes de observação e histórico técnico. Esta triagem não substitui a decisão financeira.</p>
+            <TechnicalOfficePanel office={office} refreshing={refreshing} />
+        </>}
+    </div>;
 }
