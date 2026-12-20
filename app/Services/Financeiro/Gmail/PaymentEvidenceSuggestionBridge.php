@@ -26,7 +26,7 @@ final class PaymentEvidenceSuggestionBridge
             ->whereIn('id', PaymentEmailEvidence::query()
                 ->whereNotNull('proof_fingerprint')->whereNull('settled_payment_id')
                 ->whereIn('status', ['review_bank', 'bank_candidate', 'review_allocation'])
-                ->whereIn('reason', ['same_date_amount_review', 'exact_bank_candidate', 'explicit_invoice_reference_required', 'document_extraction_requires_review'])
+                ->whereIn('reason', ['same_date_amount_review', 'window_amount_review', 'exact_bank_candidate', 'explicit_invoice_reference_required', 'document_extraction_requires_review'])
                 ->whereNotNull('candidate_bank_statement_id')->select('candidate_bank_statement_id'))
             ->where(fn ($query) => $query->whereNull('suggestions_analyzed_at')
                 ->orWhere('suggestions_analyzed_at', '<=', now()->subMinutes(30)))
