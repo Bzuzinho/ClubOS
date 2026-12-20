@@ -79,6 +79,14 @@ final class PaymentEvidenceBankMatcher
                                 || ! in_array($reference, [$this->normalize($bank->referencia), $this->normalize($bank->descricao)], true)) {
                                 return;
                             }
+                            // A previously linked claim retains its reservation after reversal.
+                            // A second email must not reopen an autonomous settlement path.
+                            if (PaymentEmailEvidence::query()->whereKeyNot($item->id)
+                                ->where('candidate_bank_statement_id', $bank->id)->whereNotNull('settled_payment_id')->exists()) {
+                                $this->state($item, 'review_bank', 'duplicate_claim', $bank->id);
+
+                                return;
+                            }
                             if ($this->linkExistingPayment($item, $bank, $reference)) {
                                 return;
                             }
