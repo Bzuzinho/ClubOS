@@ -7,6 +7,7 @@ namespace App\Services\Financeiro\Gmail;
 use App\Models\BankStatement;
 use App\Models\PaymentEmailEvidence;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Str;
 
 /** Rechecks evidence after late statement imports, without allocating anything. */
@@ -41,8 +42,12 @@ final class PaymentEvidenceBankMatcher
 
                             return;
                         }
+                        $date = Carbon::parse($proof['date']);
+                        $start = $date->copy()->subDays(3)->toDateString();
+                        $end = $date->copy()->addDays(7)->toDateString();
                         $rows = BankStatement::query()->where('conta', $account)
-                            ->whereDate('data_movimento', $proof['date'])
+                            ->whereDate('data_movimento', '>=', $start)
+                            ->whereDate('data_movimento', '<=', $end)
                             ->where('valor', number_format($proof['amount_cents'] / 100, 2, '.', ''))
                             ->limit(101)->get();
                         $reference = $this->normalize($proof['reference']);
@@ -55,24 +60,27 @@ final class PaymentEvidenceBankMatcher
 
                                 return;
                             }
-                            $this->state($item, 'bank_candidate', 'exact_bank_candidate', $bank->id);
+                            // Keep the existing autonomous gate restricted to same-day matches.
+                            $sameDay = $bank->data_movimento->toDateString() === $proof['date'];
+                            $this->state($item, $sameDay ? 'bank_candidate' : 'review_bank',
+                                $sameDay ? 'exact_bank_candidate' : 'window_amount_review', $bank->id);
 
                             return;
                         }
-                        // A unique date/amount match is useful for manual review only.
+                        // A unique window/amount match is useful for manual review only.
                         // Never promote it to bank_candidate: that state is the autonomous gate.
                         if ($rows->count() === 1 && $matches->isEmpty()) {
                             $bank = $rows->first();
                             $this->state($item, 'review_bank',
                                 $bank->availableForReceipt() === (float) ($proof['amount_cents'] / 100)
-                                    ? 'same_date_amount_review'
+                                    ? ($bank->data_movimento->toDateString() === $proof['date'] ? 'same_date_amount_review' : 'window_amount_review')
                                     : 'already_or_partially_allocated',
                                 $bank->id);
 
                             return;
                         }
                         if ($rows->isNotEmpty() || BankStatement::query()->where('conta', $account)
-                            ->whereDate('data_movimento', '>=', $proof['date'])->exists()) {
+                            ->whereDate('data_movimento', '>=', $end)->exists()) {
                             $this->state($item, 'review_bank', $matches->count() > 1 ? 'ambiguous_bank_rows' : 'bank_not_matched');
 
                             return;
