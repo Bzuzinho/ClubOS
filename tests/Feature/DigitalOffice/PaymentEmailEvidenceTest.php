@@ -432,6 +432,9 @@ final class PaymentEmailEvidenceTest extends TestCase
         $this->assertSame('review_allocation', $evidence->fresh()->status);
         $this->assertSame('payment_reversed_manual_review', $evidence->fresh()->reason);
         $this->assertSame($payment->id, $evidence->fresh()->settled_payment_id);
+        $this->assertSame('review_bank', $other->fresh()->status);
+        $this->assertSame('duplicate_claim', $other->fresh()->reason);
+        $this->assertNull($other->fresh()->settled_payment_id);
         Http::assertNothingSent();
         \Illuminate\Support\Facades\Mail::assertNothingSent();
     }
