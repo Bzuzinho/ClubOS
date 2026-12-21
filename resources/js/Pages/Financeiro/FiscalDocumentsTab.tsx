@@ -152,7 +152,12 @@ function archiveNeedsReview(request: FiscalDocumentRequest) {
   return request.status === 'issued' && (request.metadata?.receipt_archive as { state?: string } | undefined)?.state === 'needs_review';
 }
 
+function deliveryReview(request: FiscalDocumentRequest) {
+  return request.status === 'issued' && (request.receipt_delivery_failed || ['needs_contact', 'needs_review'].includes((request.metadata?.receipt_delivery as { state?: string } | undefined)?.state ?? ''));
+}
+
 function getRequestStatusLabel(request: FiscalDocumentRequest) {
+  if (deliveryReview(request)) return 'Recibo emitido — envio por resolver';
   if (archiveNeedsReview(request)) return 'Recibo emitido — original em falta';
   return request.status === 'pending' && automaticIssueState(request) === 'retrying' && !request.manual_credit_review
     ? 'A repetir automaticamente'
@@ -160,6 +165,9 @@ function getRequestStatusLabel(request: FiscalDocumentRequest) {
 }
 
 function getRequestAlert(request: FiscalDocumentRequest) {
+  if (deliveryReview(request)) return (request.metadata?.receipt_delivery as { state?: string } | undefined)?.state === 'needs_contact'
+    ? 'Corrigir contacto; o sistema retoma automaticamente'
+    : 'Confirmar original ou envio na Comunicação; não voltar a emitir';
   if (archiveNeedsReview(request)) return 'Confirmar e arquivar o original sem voltar a emitir';
   if (request.status === 'api_error' && automaticIssueState(request) === 'needs_review') {
     return 'Confirmar se o recibo foi emitido na Wintouch';

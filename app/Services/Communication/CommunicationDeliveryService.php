@@ -13,6 +13,7 @@ use App\Models\Invoice;
 use App\Models\InAppAlert;
 use App\Models\SocialNetworkAccount;
 use App\Models\User;
+use App\Services\Financeiro\FiscalReceiptDeliveryService;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -50,10 +51,12 @@ class CommunicationDeliveryService
             );
         });
 
-        if ($delivery->wasRecentlyCreated) {
-            $recipients = in_array($channel->channel, ['facebook', 'instagram'], true)
-                ? $this->resolveSocialRecipients($channel)
-                : $this->segmentResolverService->resolveRecipients($campaign->segment, $channel->channel);
+        if ($delivery->wasRecentlyCreated || ($campaign->source_type === 'fiscal_receipt' && $delivery->status === 'processing' && ! $delivery->recipients()->exists())) {
+            $recipients = $campaign->source_type === 'fiscal_receipt'
+                ? app(FiscalReceiptDeliveryService::class)->recipients($campaign, $channel->channel)
+                : (in_array($channel->channel, ['facebook', 'instagram'], true)
+                    ? $this->resolveSocialRecipients($channel)
+                    : $this->segmentResolverService->resolveRecipients($campaign->segment, $channel->channel));
             $this->snapshotRecipients($delivery, $recipients);
 
             $delivery->update([
@@ -89,7 +92,7 @@ class CommunicationDeliveryService
                 continue;
             }
 
-            $attempt = $this->claimAttempt($recipientRow);
+            $attempt = $this->claimAttempt($recipientRow, $campaign->source_type === 'fiscal_receipt');
             if (! $attempt) {
                 continue;
             }
@@ -137,6 +140,10 @@ class CommunicationDeliveryService
         string $idempotencyKey,
     ): array
     {
+        if ($campaign->source_type === 'fiscal_receipt') {
+            return app(FiscalReceiptDeliveryService::class)->send($campaign, $channel, $recipient, $idempotencyKey);
+        }
+
         try {
             $outcome = match ($channel) {
                 'interno', 'alert_app' => $this->sendInApp($recipient, $subject, $body, $campaign, $delivery, $channel),
@@ -161,7 +168,7 @@ class CommunicationDeliveryService
 
     private function shouldCreateInAppAlerts(CommunicationCampaign $campaign, CommunicationCampaignChannel $channel): bool
     {
-        if (in_array($channel->channel, ['interno', 'alert_app'], true)) {
+        if ($campaign->source_type === 'fiscal_receipt' || in_array($channel->channel, ['interno', 'alert_app'], true)) {
             return false;
         }
 
@@ -227,12 +234,26 @@ class CommunicationDeliveryService
         return hash('sha256', sprintf('delivery:%s:recipient:%s', $delivery->id, $identity));
     }
 
-    private function claimAttempt(CommunicationDeliveryRecipient $recipient): ?CommunicationDeliveryAttempt
+    private function claimAttempt(CommunicationDeliveryRecipient $recipient, bool $fiscalReceipt = false): ?CommunicationDeliveryAttempt
     {
-        return DB::transaction(function () use ($recipient): ?CommunicationDeliveryAttempt {
+        return DB::transaction(function () use ($recipient, $fiscalReceipt): ?CommunicationDeliveryAttempt {
             $locked = CommunicationDeliveryRecipient::query()->lockForUpdate()->findOrFail($recipient->id);
 
             if (in_array($locked->status, ['sent', 'delivered', 'read'], true)) {
+                return null;
+            }
+
+            if ($fiscalReceipt && $locked->processing_at && $locked->processing_at->lte(now()->subMinutes(10))) {
+                $message = 'Envio por confirmar. Verificar a caixa de enviados antes de repetir.';
+                CommunicationDeliveryAttempt::query()->where('recipient_id', $locked->id)->where('status', 'processing')->update([
+                    'status' => 'failed', 'error_code' => 'delivery_unconfirmed', 'error_message' => $message, 'completed_at' => now(),
+                ]);
+                $locked->update(['status' => 'failed', 'error_message' => $message, 'processing_at' => null, 'next_attempt_at' => null]);
+
+                return null;
+            }
+
+            if ($fiscalReceipt && $locked->status === 'failed' && $locked->next_attempt_at === null) {
                 return null;
             }
 
@@ -272,7 +293,7 @@ class CommunicationDeliveryService
         DB::transaction(function () use ($recipient, $attempt, $outcome, $channel): void {
             $locked = CommunicationDeliveryRecipient::query()->lockForUpdate()->findOrFail($recipient->id);
             $completedAt = now();
-            $nextRetryAt = ! $outcome['success'] && $locked->attempt_count < $locked->max_attempts
+            $nextRetryAt = ! $outcome['success'] && ($outcome['retryable'] ?? true) && $locked->attempt_count < $locked->max_attempts
                 ? $completedAt->copy()->addSeconds($this->retryDelaySeconds($locked->attempt_count))
                 : null;
 

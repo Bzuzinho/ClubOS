@@ -43,6 +43,11 @@ class ProcessCommunicationCampaignJob implements ShouldQueue, ShouldBeUnique
             return;
         }
 
+        if ($campaign->source_type === 'fiscal_receipt'
+            && ($campaign->status === 'cancelada' || ! app(\App\Services\Financeiro\FiscalReceiptDeliveryService::class)->enabled())) {
+            return;
+        }
+
         foreach ($campaign->channels->where('is_enabled', true) as $channel) {
             $deliveryService->createAndExecuteDelivery($campaign, $channel, $this->executedBy);
         }

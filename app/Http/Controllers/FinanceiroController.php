@@ -504,7 +504,15 @@ class FinanceiroController extends Controller
                         });
                 })->orWhere(function ($archive): void {
                     $archive->where('status', FiscalDocumentRequest::STATUS_ISSUED)
-                        ->where('metadata->receipt_archive->state', 'needs_review');
+                        ->where(function ($review): void {
+                            $review->where('metadata->receipt_archive->state', 'needs_review')
+                                ->orWhereIn('metadata->receipt_delivery->state', ['needs_contact', 'needs_review'])
+                                ->orWhereExists(function ($campaign): void {
+                                    $campaign->selectRaw('1')->from('communication_campaigns')
+                                        ->where('source_type', 'fiscal_receipt')->whereIn('status', ['falhada', 'cancelada'])
+                                        ->whereRaw('communication_campaigns.source_id = CAST(fiscal_document_requests.id AS TEXT)');
+                                });
+                        });
                 });
             })
             ->latest('created_at')
@@ -513,7 +521,12 @@ class FinanceiroController extends Controller
 
         $blockedIds = app(\App\Services\Financeiro\FiscalCreditReviewGuard::class)->blockedRequestIds($requests);
 
-        return $requests->each(fn ($request) => $request->setAttribute('manual_credit_review', $blockedIds->contains($request->id)));
+        $failedDeliveries = \App\Models\CommunicationCampaign::query()->where('source_type', 'fiscal_receipt')
+            ->whereIn('status', ['falhada', 'cancelada'])->whereIn('source_id', $requests->pluck('id'))->pluck('source_id')->flip();
+
+        return $requests->each(fn ($request) => $request
+            ->setAttribute('manual_credit_review', $blockedIds->contains($request->id))
+            ->setAttribute('receipt_delivery_failed', $failedDeliveries->has($request->id)));
     }
 
     private function shouldUseIndexCache(Request $request): bool

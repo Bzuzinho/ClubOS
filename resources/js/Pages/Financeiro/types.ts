@@ -571,6 +571,7 @@ export interface FiscalDocumentRequestReconciliation {
 
 export interface FiscalDocumentRequest {
   manual_credit_review?: boolean;
+  receipt_delivery_failed?: boolean;
   id: string;
   provider: string;
   document_type: FiscalDocumentRequestDocumentType;
