@@ -104,6 +104,7 @@ final class FiscalCreditApprovalService
         $allocations = PaymentAllocation::withTrashed()->where('payment_id', $payment->id)->orderBy('id')->get();
         if (! $bank || ! $bank->conciliado || $this->cents($bank->valor) !== $this->cents($payment->amount)
             || $this->cents($bank->valor_por_conciliar) !== 0
+            || $this->cents($bank->valor_conciliado) !== $this->cents($payment->amount)
             || Payment::query()->confirmed()->where('bank_statement_id', $bank->id)->whereKeyNot($payment->id)->exists()
             || ! $credit || $credit->trashed() || $credit->status === AccountCredit::STATUS_CANCELLED
             || $credit->source !== AccountCredit::SOURCE_PAYMENT_OVERALLOCATION || $this->cents($credit->amount) <= 0
@@ -150,14 +151,22 @@ final class FiscalCreditApprovalService
             || $request->bank_statement_id !== $payment->bank_statement_id
             || $this->cents($request->amount) !== $allocation['amount_cents']
             || PaymentAllocation::query()->confirmed()->where('invoice_id', $request->invoice_id)->whereKeyNot($allocation['id'])->exists()
-            || AccountCreditUsage::query()->applied()->where('invoice_id', $request->invoice_id)->exists()) {
+            || AccountCreditUsage::query()->applied()->where('invoice_id', $request->invoice_id)->exists()
+            || FiscalDocumentRequest::query()->where('invoice_id', $request->invoice_id)->whereKeyNot($request->id)
+                ->whereIn('document_type', [FiscalDocumentRequest::DOCUMENT_TYPE_RECEIPT, FiscalDocumentRequest::DOCUMENT_TYPE_INVOICE_RECEIPT])
+                ->whereNotIn('status', [FiscalDocumentRequest::STATUS_CANCELLED, FiscalDocumentRequest::STATUS_NOT_APPLICABLE])->exists()) {
             $this->invalid('Existe um pedido fiscal que não corresponde integralmente à obrigação paga.');
         }
         $item = $this->preflight->creditReviewSnapshot($request);
         if (! data_get($item, 'readiness.ready')
             || data_get($item, 'payment_allocation.payment_id') !== $payment->id
             || data_get($item, 'payment_allocation.allocation_id') !== $allocation['id']
-            || data_get($item, 'invoice.tipo') !== 'mensalidade') {
+            || data_get($item, 'invoice.tipo') !== 'mensalidade'
+            || $this->cents(data_get($item, 'invoice.valor_total')) !== $allocation['amount_cents']
+            || $this->cents(data_get($item, 'invoice.valor_pago')) !== $allocation['amount_cents']
+            || blank(data_get($item, 'provider_payload_preview.customer.name'))
+            || collect(data_get($item, 'provider_payload_preview.line_items', []))
+                ->sum(fn ($line) => $this->cents($line['total'])) !== $allocation['amount_cents']) {
             $this->invalid('Corrija primeiro os dados fiscais ou financeiros dos documentos abrangidos.');
         }
 
