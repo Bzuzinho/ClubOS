@@ -120,7 +120,7 @@ final class PaidReceiptGroupLinkService
     }
 
     /** Called only by the authorised receipt commit, after PDF/hash/duplicate checks. */
-    public function link(ReceiptImportItem $item, User $actor, bool $authorizeDelivery = false): void
+    public function link(ReceiptImportItem $item, User $actor, bool $authorizeDelivery = false, ?string $externalDocumentId = null): void
     {
         if (! DB::transactionLevel()) {
             $this->invalid();
@@ -141,6 +141,7 @@ final class PaidReceiptGroupLinkService
         foreach (FiscalDocumentRequest::query()->whereIn('id', $preview['request_ids'])->orderBy('id')->get() as $request) {
             $this->requests->markIssued($request, [
                 'external_document_number' => $item->numero_recibo, 'issued_at' => $date,
+                'external_document_id' => $externalDocumentId,
             ], $actor->id);
             $request->refresh()->forceFill(['metadata' => array_merge((array) $request->metadata, [
                 'grouped_receipt' => $link + ['delivery_requested' => $authorizeDelivery && $request->id === $link['delivery_request_id']],

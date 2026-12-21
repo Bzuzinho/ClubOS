@@ -46,14 +46,7 @@ final class FiscalGroupedReceiptApprovalService
             if (! $payment || ! $payment->bank_statement_id) {
                 $this->invalid();
             }
-            // Same order as attaching a paid grouped original; re-read under locks.
-            BankStatement::query()->whereKey($payment->bank_statement_id)->lockForUpdate()->first();
-            $payment = Payment::query()->confirmed()->lockForUpdate()->findOrFail($payment->id);
-            $allocations = PaymentAllocation::withTrashed()->where('payment_id', $payment->id)->orderBy('id')->lockForUpdate()->get();
-            AccountCredit::withTrashed()->where('payment_id', $payment->id)->orderBy('id')->lockForUpdate()->get();
-            $invoiceIds = $allocations->pluck('invoice_id')->filter()->unique();
-            Invoice::query()->whereIn('id', $invoiceIds)->orderBy('id')->lockForUpdate()->get();
-            FiscalDocumentRequest::withTrashed()->whereIn('invoice_id', $invoiceIds)->orderBy('id')->lockForUpdate()->get();
+            $payment = $this->lockPayment($payment);
 
             $preview = $this->preview($request->fresh());
             if (! $preview || $preview['payment_id'] !== $payment->id || ! $preview['approval_eligible']
@@ -72,6 +65,23 @@ final class FiscalGroupedReceiptApprovalService
 
             return $this->preview($request->fresh());
         }, 3);
+    }
+
+    /** Shared lock order for approving and recording the provider original. */
+    public function lockPayment(Payment $payment): Payment
+    {
+        if (! DB::transactionLevel() || ! $payment->bank_statement_id) {
+            $this->invalid();
+        }
+        BankStatement::query()->whereKey($payment->bank_statement_id)->lockForUpdate()->first();
+        $payment = Payment::query()->confirmed()->lockForUpdate()->findOrFail($payment->id);
+        $allocations = PaymentAllocation::withTrashed()->where('payment_id', $payment->id)->orderBy('id')->lockForUpdate()->get();
+        AccountCredit::withTrashed()->where('payment_id', $payment->id)->orderBy('id')->lockForUpdate()->get();
+        $invoiceIds = $allocations->pluck('invoice_id')->filter()->unique();
+        Invoice::query()->whereIn('id', $invoiceIds)->orderBy('id')->lockForUpdate()->get();
+        FiscalDocumentRequest::withTrashed()->whereIn('invoice_id', $invoiceIds)->orderBy('id')->lockForUpdate()->get();
+
+        return $payment;
     }
 
     private function facts(FiscalDocumentRequest $request, Payment $payment, array $plan): ?array
