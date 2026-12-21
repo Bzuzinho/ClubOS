@@ -30,6 +30,13 @@ final class FiscalDocumentRequestProcessingService
     ) {
     }
 
+    public function receiptArtifactProvider(string $provider): ?\App\Services\Financeiro\FiscalProvider\FiscalReceiptArtifactProvider
+    {
+        $adapter = $this->providerAdapters()[$provider] ?? null;
+
+        return $adapter instanceof \App\Services\Financeiro\FiscalProvider\FiscalReceiptArtifactProvider ? $adapter : null;
+    }
+
     public function automaticApprovedIssuanceEnabled(): bool
     {
         return $this->automatedProviderIssuanceEnabled() && (bool) config('fiscal.auto_approved_credit_enabled', false);
