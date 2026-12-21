@@ -41,10 +41,10 @@ if (filled(config('payment_evidence.raw_retention_days'))) {
         ->dailyAt('03:25')->timezone('Europe/Lisbon')->withoutOverlapping(10);
 }
 
-// Approval is persisted; the scheduler resumes it without a second manual action.
-if (config('fiscal.auto_approved_credit_enabled', false) && config('fiscal.operation_mode') === 'provider_api') {
+// Only exact single-obligation bank receipts may issue automatically until grouped fiscal documents are supported.
+if (config('fiscal.auto_exact_bank_receipt_enabled', false) && config('fiscal.operation_mode') === 'provider_api') {
     Schedule::call(fn () => app(\App\Services\Financeiro\FiscalDocumentRequestProcessingService::class)->dispatchApprovedRequests())
-        ->name('finance:continue-approved-fiscal')->everyFiveMinutes()->withoutOverlapping(10);
+        ->name('finance:continue-exact-bank-fiscal')->everyFiveMinutes()->withoutOverlapping(10);
 }
 
 // Fetch already issued originals independently of the issuing scheduler.

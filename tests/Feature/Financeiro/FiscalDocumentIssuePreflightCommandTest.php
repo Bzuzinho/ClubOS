@@ -160,7 +160,18 @@ final class FiscalDocumentIssuePreflightCommandTest extends TestCase
         $this->assertTrue($payload['groups'][0]['payment_is_multi_allocation']);
         $this->assertEquals(50.0, $payload['groups'][0]['group_total']);
         $this->assertSame(2, $payload['groups'][0]['item_count_in_group']);
+        $this->assertSame(0, $payload['summary']['ready_count']);
+        foreach ($payload['items'] as $item) {
+            $this->assertSame(5000, $item['payment_receipt_coverage']['payment_total_cents']);
+            $this->assertCount(2, $item['payment_receipt_coverage']['allocations']);
+            $this->assertContains(\App\Services\Financeiro\FiscalPaymentReceiptCoverage::REASON, $item['readiness']['blocked_reasons']);
+        }
         $this->assertEqualsCanonicalizing([$invoiceA->id, $invoiceB->id], collect($payload['items'])->pluck('invoice.id')->all());
+        $invoiceB->update(['tipo' => 'material']);
+        $mixed = $this->jsonPayload(['--payment' => $payment->id]);
+        $this->assertSame(0, $mixed['summary']['ready_count']);
+        $this->assertSame(5000, $mixed['items'][0]['payment_receipt_coverage']['payment_total_cents']);
+        $this->assertEqualsCanonicalizing(['mensalidade', 'material'], array_column($mixed['items'][0]['payment_receipt_coverage']['allocations'], 'type'));
     }
 
     public function test_only_ready_filters_blocked_items(): void

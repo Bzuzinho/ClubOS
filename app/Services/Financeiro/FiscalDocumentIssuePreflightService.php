@@ -161,9 +161,16 @@ final class FiscalDocumentIssuePreflightService
         $customer = $this->customerSnapshot($request, $user);
         $amountAnalysis = $this->amountAnalysis($request, $invoice, $activeAllocations);
         $grouping = $this->grouping($request, $invoice, $primaryPayment, $activeAllocations);
+        $coverage = app(FiscalPaymentReceiptCoverage::class)->inspect($request, $activePayments);
         $readiness = $this->readiness($request, $invoice, $items, $activeAllocations, $activePayments, $receiptItems, $customer, $amountAnalysis, $checkCreditReview);
 
+        if ($checkCreditReview && $coverage['requires_review']) {
+            $readiness['ready'] = $readiness['safe_to_issue'] = false;
+            $readiness['blocked_reasons'][] = FiscalPaymentReceiptCoverage::REASON;
+        }
+
         return [
+            'payment_receipt_coverage' => $coverage,
             'fiscal_request' => $this->fiscalRequestSnapshot($request),
             'invoice' => $this->invoiceSnapshot($invoice),
             'user' => $customer,
