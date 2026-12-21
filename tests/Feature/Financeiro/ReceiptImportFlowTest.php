@@ -413,6 +413,76 @@ class ReceiptImportFlowTest extends TestCase
         $this->assertSame($original, $counts());
     }
 
+    public function test_grouped_paid_original_links_every_obligation_and_credit_without_new_settlement(): void
+    {
+        \Illuminate\Support\Facades\Http::preventStrayRequests();
+        \Illuminate\Support\Facades\Mail::fake();
+        $actor = User::factory()->admin()->create();
+        [$a, $b] = $this->createInvoicesForUser([30, 20], '123456789');
+        $bank = $this->createBankStatement(55, 'Pagamento agrupado');
+        $payment = app(\App\Services\Financeiro\FinancialSettlementService::class)->settleInvoices([
+            ['invoice_id' => $a->id, 'amount' => 30],
+            ['invoice_id' => $b->id, 'amount' => 20],
+        ], ['bank_statement_id' => $bank->id, 'created_by' => $actor->id, 'create_credit' => true]);
+        $credit = $payment->credits()->sole();
+        $this->assertSame(5.0, (float) $credit->amount);
+        $requests = \App\Models\FiscalDocumentRequest::query()->whereIn('invoice_id', [$a->id, $b->id])->get();
+        $this->assertCount(2, $requests);
+        foreach ($requests as $row) {
+            $row->update(['status' => 'pending', 'customer_tax_number' => '123456789', 'customer_name' => 'Socio Pagamentos']);
+        }
+        $this->bindExtractor(['group.pdf' => "Recibo N RC-725\nData 05/06/2026\nNIF 123456789\nValor 55,00 EUR"]);
+        $batch = app(ReceiptImportService::class)->createBatchFromPayloads([
+            ['name' => 'group.pdf', 'contents' => 'GROUPED-ORIGINAL'],
+        ], $actor);
+        $item = $batch->items->sole();
+        $edit = route('financeiro.receipt-imports.items.update', $item);
+        $commit = route('financeiro.receipt-imports.commit', $batch);
+        $this->actingAs($actor)->patchJson($edit, [
+            'user_id' => $a->user_id, 'invoice_ids' => [$a->id], 'link_paid' => true, 'notes' => 'Original agrupado conferido',
+        ])->assertOk()->assertJsonPath('item.paid_group.total_cents', 5500)
+            ->assertJsonPath('item.paid_group.credit_cents', 500)->assertJsonCount(2, 'item.invoice_ids');
+
+        $this->assertNull($a->fresh()->numero_recibo);
+        $counts = fn () => collect(['payments', 'payment_allocations', 'account_credits', 'bank_transaction_allocations', 'fiscal_document_requests', 'financial_entries', 'mapa_conciliacao'])
+            ->mapWithKeys(fn ($table) => [$table => \Illuminate\Support\Facades\DB::table($table)->count()])->all();
+        $before = $counts();
+        $bankBefore = $bank->fresh()->getAttributes();
+        $creditBefore = $credit->fresh()->getAttributes();
+        $paymentBefore = \Illuminate\Support\Arr::except($payment->fresh()->getAttributes(), ['metadata', 'updated_at']);
+
+        $payload = ['item_ids' => [$item->id], 'link_ids' => [$item->id]];
+        $this->postJson($commit, $payload)->assertUnprocessable();
+        $payload['reviews'] = [$item->id => $item->fresh()->reviewHash()];
+        $changed = $requests->last();
+        $changed->update(['customer_tax_number' => '987654321']);
+        $this->postJson($commit, $payload)->assertUnprocessable();
+        $this->assertNull($a->fresh()->numero_recibo);
+        $this->assertNull($b->fresh()->numero_recibo);
+        $changed->update(['customer_tax_number' => '123456789']);
+
+        $this->postJson($commit, $payload)->assertOk();
+        $this->postJson($commit, $payload)->assertOk();
+        foreach ([$a, $b] as $invoice) {
+            $this->assertSame('RC-725', $invoice->fresh()->numero_recibo);
+            $this->assertSame($item->id, $invoice->fresh()->receipt_import_item_id);
+            $this->assertSame($item->storage_path, $invoice->fresh()->recibo_pdf_path);
+        }
+        foreach ($requests as $request) {
+            $this->assertSame('issued', $request->fresh()->status);
+            $this->assertSame($item->id, data_get($request->fresh()->metadata, 'grouped_receipt.receipt_item_id'));
+            $this->assertSame(5500, data_get($request->fresh()->metadata, 'grouped_receipt.total_cents'));
+        }
+        $this->assertSame([$credit->id], data_get($payment->fresh()->metadata, 'grouped_fiscal_receipt.credit_ids'));
+        $this->assertSame($before, $counts());
+        $this->assertSame($bankBefore, $bank->fresh()->getAttributes());
+        $this->assertSame($creditBefore, $credit->fresh()->getAttributes());
+        $this->assertSame($paymentBefore, \Illuminate\Support\Arr::except($payment->fresh()->getAttributes(), ['metadata', 'updated_at']));
+        $this->postJson(route('financeiro.fiscal-document-requests.mark-cancelled', $requests->first()), ['reason' => 'Cancelamento isolado'])->assertUnprocessable();
+        \Illuminate\Support\Facades\Mail::assertNothingSent();
+        \Illuminate\Support\Facades\Http::assertNothingSent();
+    }
+
     public function test_paid_lookup_requires_financial_edit_even_for_import_operators(): void
     {
         $user = User::factory()->create();

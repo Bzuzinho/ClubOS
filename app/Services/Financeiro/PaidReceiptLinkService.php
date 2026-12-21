@@ -48,6 +48,14 @@ final class PaidReceiptLinkService
     public function link(ReceiptImportItem $item, User $actor): void
     {
         $this->authorize($actor);
+        if (data_get($item->metadata, 'paid_group')) {
+            app(PaidReceiptGroupLinkService::class)->link($item, $actor);
+
+            return;
+        }
+        if (DB::transactionLevel() && app(PaidReceiptGroupLinkService::class)->preview($item, lock: true)) {
+            throw ValidationException::withMessages(['items' => 'Reveja o pagamento completo antes de confirmar.']);
+        }
         if (!DB::transactionLevel() || !$item->recibo_emitido_em || $item->recibo_emitido_em->isFuture()
             || $item->bank_statement_id || ($item->metadata['invoice_ids'] ?? []) !== [$item->invoice_id]
             || mb_strlen($item->numero_recibo) > 100) {
