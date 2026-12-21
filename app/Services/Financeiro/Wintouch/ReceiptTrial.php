@@ -15,24 +15,31 @@ final class ReceiptTrial
 {
     public function recipient(?User $athlete): array
     {
+        return array_slice($this->recipientDetails($athlete), 0, 2);
+    }
+
+    /** Same priority and validation as the manual receipt trial, with the actual contact identity. */
+    public function recipientDetails(?User $athlete): array
+    {
         if (! $athlete) {
-            return ['Sem atleta associado', null];
+            return ['Sem atleta associado', null, null];
         }
         if ($email = $this->address($athlete)) {
-            return ['Atleta', $email];
+            return ['Atleta', $email, $athlete->id];
         }
         foreach (['Encarregado de educação', 'Responsável pela família'] as $index => $role) {
             $people = $index === 0 ? $athlete->encarregados : $athlete->families->where('ativo', true)->pluck('responsavel');
-            $emails = $people->filter()->map(fn ($person) => $this->address($person))->filter()->unique()->values();
+            $contacts = $people->filter()->sortBy('id')->map(fn ($person) => ['id' => $person->id, 'email' => $this->address($person)])->filter(fn ($row) => $row['email']);
+            $emails = $contacts->pluck('email')->unique()->values();
             if ($emails->count() > 1) {
-                return ["Vários contactos de $role. Confirmar antes da emissão.", null];
+                return ["Vários contactos de $role. Confirmar antes da emissão.", null, null];
             }
             if ($emails->count() === 1) {
-                return [$role, $emails->first()];
+                return [$role, $emails->first(), $contacts->firstWhere('email', $emails->first())['id']];
             }
         }
 
-        return ['Sem email válido', null];
+        return ['Sem email válido', null, null];
     }
 
     private function address(User $person): ?string
