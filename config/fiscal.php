@@ -17,4 +17,5 @@ return [
     'provider' => env('FISCAL_PROVIDER', 'wintouch'),
     // Separate opt-in: provider mode alone does not authorise unattended issuance.
     'auto_approved_credit_enabled' => env('FISCAL_AUTO_APPROVED_CREDIT_ENABLED', false),
+    'auto_archive_enabled' => env('FISCAL_AUTO_ARCHIVE_ENABLED', false),
 ];
