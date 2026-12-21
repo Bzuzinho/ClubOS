@@ -247,13 +247,17 @@ final class FiscalDocumentRequestProcessingCommandTest extends TestCase
         $guard = app(\App\Services\Financeiro\FiscalCreditReviewGuard::class);
         $approval = app(\App\Services\Financeiro\FiscalCreditApprovalService::class);
         $this->assertTrue($guard->requiresManualReview($request));
-        $preview = $approval->preview($request);
+        $endpoint = route('financeiro.fiscal-document-requests.mark-in-progress', $request);
+        $this->actingAs(User::factory()->create())->postJson($endpoint, ['credit_review' => 'preview'])->assertForbidden();
+        $preview = $this->actingAs($actor)->postJson($endpoint, ['credit_review' => 'preview'])
+            ->assertOk()->json('data');
         $this->assertSame(3500, $preview['paid_cents']);
         $this->assertSame(3000, $preview['allocated_cents']);
         $this->assertSame(500, $preview['credit_cents']);
         $this->assertCount(1, $preview['documents']);
         $this->assertNull(data_get($payment->fresh()->metadata, 'fiscal_credit_approval'));
-        $approval->approve($request, $actor->id, $preview['token']);
+        $this->postJson($endpoint, ['credit_review' => 'approve', 'token' => $preview['token']])
+            ->assertOk()->assertJsonPath('data.approved', true);
         $saved = data_get($payment->fresh()->metadata, 'fiscal_credit_approval');
         $this->assertSame($actor->id, $saved['approved_by']);
         $approval->approve($request, $actor->id, $preview['token']);
