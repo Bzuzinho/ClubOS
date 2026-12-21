@@ -45,11 +45,11 @@ final class PaidReceiptLinkService
     }
 
     // ReceiptCommitService holds the item and document locks and has checked the original PDF.
-    public function link(ReceiptImportItem $item, User $actor): void
+    public function link(ReceiptImportItem $item, User $actor, bool $authorizeDelivery = false): void
     {
         $this->authorize($actor);
         if (data_get($item->metadata, 'paid_group')) {
-            app(PaidReceiptGroupLinkService::class)->link($item, $actor);
+            app(PaidReceiptGroupLinkService::class)->link($item, $actor, $authorizeDelivery);
 
             return;
         }

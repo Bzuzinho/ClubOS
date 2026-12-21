@@ -239,11 +239,13 @@ class ReceiptImportController extends Controller
             'reviews.*' => ['string', 'size:64'],
             'link_ids' => ['sometimes', 'array', 'list'],
             'link_ids.*' => ['uuid', 'distinct'],
+            'send_group_ids' => ['sometimes', 'array', 'list'],
+            'send_group_ids.*' => ['uuid', 'distinct'],
             'item_ids' => ['required', 'array', 'min:1'],
             'item_ids.*' => ['uuid', 'exists:receipt_import_items,id'],
         ]);
 
-        $batch = $this->receiptCommitService->commitItems($batch, $data['item_ids'], $request->user(), $data['link_ids'] ?? [], $data['reviews'] ?? null);
+        $batch = $this->receiptCommitService->commitItems($batch, $data['item_ids'], $request->user(), $data['link_ids'] ?? [], $data['reviews'] ?? null, $data['send_group_ids'] ?? []);
 
         foreach (['financeiro:index', 'financeiro:fiscal_requests', 'financeiro:faturas'] as $key) {
             \Illuminate\Support\Facades\Cache::forget($key);

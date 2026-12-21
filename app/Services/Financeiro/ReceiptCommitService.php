@@ -25,9 +25,9 @@ class ReceiptCommitService
     ) {
     }
 
-    public function commitItems(ReceiptImportBatch $batch, array $itemIds, User $actor, array $linkIds = [], ?array $reviews = null): ReceiptImportBatch
+    public function commitItems(ReceiptImportBatch $batch, array $itemIds, User $actor, array $linkIds = [], ?array $reviews = null, array $sendGroupIds = []): ReceiptImportBatch
     {
-        return DB::transaction(function () use ($batch, $itemIds, $actor, $linkIds, $reviews) {
+        return DB::transaction(function () use ($batch, $itemIds, $actor, $linkIds, $reviews, $sendGroupIds) {
             $batch = ReceiptImportBatch::query()->lockForUpdate()->findOrFail($batch->id);
             $items = ReceiptImportItem::query()
                 ->orderBy('id')
@@ -40,6 +40,15 @@ class ReceiptCommitService
                 throw ValidationException::withMessages([
                     'items' => 'Selecione pelo menos um recibo para confirmar.',
                 ]);
+            }
+
+            if (array_diff($sendGroupIds, $linkIds) || array_diff($sendGroupIds, $itemIds)) {
+                throw ValidationException::withMessages(['items' => 'Autorize o envio apenas dos originais agrupados selecionados.']);
+            }
+            foreach ($items->whereIn('id', $sendGroupIds) as $item) {
+                if (! data_get($item->metadata, 'paid_group')) {
+                    throw ValidationException::withMessages(['items' => 'O envio selecionado não corresponde a um recibo agrupado.']);
+                }
             }
 
             $items = $items->reject(fn ($item) => $item->status === ReceiptImportItem::STATUS_IMPORTED);
@@ -55,7 +64,7 @@ class ReceiptCommitService
                 if (($item->metadata['link_paid'] ?? false) !== in_array($item->id, $linkIds, true)) {
                     throw ValidationException::withMessages(['items' => 'O modo de confirmação mudou. Atualize e reveja a seleção.']);
                 }
-                $this->commitItem($item, $actor);
+                $this->commitItem($item, $actor, in_array($item->id, $sendGroupIds, true));
             }
 
             $batch->forceFill([
@@ -78,7 +87,7 @@ class ReceiptCommitService
         }, 3);
     }
 
-    private function commitItem(ReceiptImportItem $item, User $actor): void
+    private function commitItem(ReceiptImportItem $item, User $actor, bool $authorizeDelivery): void
     {
         if (!$item->invoice_id || (!($item->metadata['link_paid'] ?? false) && !$item->bank_statement_id) || !$item->user_id || blank($item->numero_recibo)) {
             throw ValidationException::withMessages(['items' => 'Indique titular, operações, recibo e movimento bancário.']);
@@ -107,7 +116,7 @@ class ReceiptCommitService
         }
 
         if ($item->metadata['link_paid'] ?? false) {
-            $this->paidLinks->link($item, $actor);
+            $this->paidLinks->link($item, $actor, $authorizeDelivery);
 
             return;
         }
