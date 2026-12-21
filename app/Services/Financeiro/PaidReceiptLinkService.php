@@ -110,6 +110,17 @@ final class PaidReceiptLinkService
             'receipt_import_item_id' => $item->id, 'recibo_pdf_path' => $item->storage_path,
             'numero_recibo' => $item->numero_recibo, 'recibo_emitido_em' => $date,
         ])->save();
+        if ($request && data_get($request->metadata, 'receipt_archive.state') === 'needs_review') {
+            $request->forceFill(['metadata' => array_merge((array) $request->metadata, [
+                'receipt_archive' => array_merge((array) data_get($request->metadata, 'receipt_archive', []), [
+                    'state' => 'completed',
+                    'receipt_item_id' => $item->id,
+                    'archived_at' => now()->toIso8601String(),
+                    'resolved_by' => $actor->id,
+                    'next_attempt_at' => null,
+                ]),
+            ])])->save();
+        }
         $item->forceFill([
             'status' => ReceiptImportItem::STATUS_IMPORTED, 'committed_at' => now(),
             'metadata' => array_merge($item->metadata, [
