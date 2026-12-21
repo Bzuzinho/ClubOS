@@ -554,6 +554,106 @@ final class PaymentEmailEvidenceTest extends TestCase
         \Illuminate\Support\Facades\Mail::assertNothingQueued();
     }
 
+    public function test_explicit_mixed_payment_settles_monthly_registration_and_billed_material_once(): void
+    {
+        $this->travelTo(Carbon::parse('2026-09-18 12:00:00', 'Europe/Lisbon'));
+        Http::fake();
+        \Illuminate\Support\Facades\Mail::fake();
+        config([
+            'payment_evidence.statement_account' => 'TEST_ACCOUNT',
+            'payment_evidence.gmail_enabled' => true,
+            'payment_evidence.auto_reconcile_enabled' => true,
+            'payment_evidence.auto_known_payer_enabled' => true,
+        ]);
+        $user = \App\Models\User::factory()->create(['name' => 'Atleta Teste']);
+        $actor = \App\Models\User::factory()->create();
+        $center = \App\Models\CostCenter::query()->create(['codigo' => 'CC-MIXED', 'nome' => 'Teste', 'tipo' => 'departamento', 'ativo' => true]);
+        $fee = \App\Models\Invoice::query()->create([
+            'user_id' => $user->id, 'data_fatura' => '2026-09-01', 'data_emissao' => '2026-09-01',
+            'data_vencimento' => '2026-09-16', 'mes' => '2026-09', 'valor_total' => 35,
+            'estado_pagamento' => 'pendente', 'centro_custo_id' => $center->id, 'tipo' => 'mensalidade', 'oculta' => false,
+        ]);
+        $material = \App\Models\Invoice::query()->create([
+            'user_id' => $user->id, 'data_fatura' => '2026-09-01', 'data_emissao' => '2026-09-01',
+            'data_vencimento' => '2026-09-16', 'valor_total' => 15,
+            'estado_pagamento' => 'pendente', 'centro_custo_id' => $center->id, 'tipo' => 'material', 'oculta' => false,
+            'origem_tipo' => 'logistics_request', 'origem_id' => (string) \Illuminate\Support\Str::uuid(),
+        ]);
+        foreach ([$fee, $material] as $invoice) {
+            \App\Models\InvoiceItem::query()->create([
+                'fatura_id' => $invoice->id, 'descricao' => $invoice->tipo, 'quantidade' => 1,
+                'valor_unitario' => $invoice->valor_total, 'imposto_percentual' => 0, 'total_linha' => $invoice->valor_total,
+                'centro_custo_id' => $center->id,
+            ]);
+        }
+        $registration = \App\Models\Movement::query()->create([
+            'user_id' => $user->id, 'classificacao' => 'receita', 'tipo' => 'inscricao',
+            'origem_tipo' => 'season_registration', 'origem_id' => $fee->id,
+            'data_emissao' => '2026-09-01', 'data_vencimento' => '2026-09-16',
+            'centro_custo_id' => $center->id, 'estado_pagamento' => 'pendente', 'valor_total' => 20,
+            'observacoes' => 'Inscrição anual',
+        ]);
+        $registration->items()->create([
+            'descricao' => 'Inscrição anual', 'valor_unitario' => 20, 'quantidade' => 1,
+            'total_linha' => 20, 'centro_custo_id' => $center->id,
+        ]);
+        $bank = BankStatement::query()->create([
+            'conta' => 'TEST_ACCOUNT', 'data_movimento' => '2026-09-16',
+            'descricao' => 'TRF CR INTRAB 14 DE ORDENANTE TESTE', 'valor' => 70, 'valor_por_conciliar' => 70,
+            'valor_conciliado' => 0, 'conciliado' => false,
+        ]);
+        $proof = ['date' => '2026-09-16', 'reference' => 'MENSALIDADE INSCRICAO', 'amount_cents' => 7000];
+        $evidence = PaymentEmailEvidence::query()->create([
+            'mailbox' => 'club@example.test', 'provider_id' => 'known-mixed', 'received_at' => now(),
+            'proof' => $proof, 'proof_fingerprint' => hash('sha256', json_encode($proof)),
+            'status' => 'waiting_statement',
+        ]);
+        app(\App\Services\Financeiro\ReconciliationAliasService::class)
+            ->learnFromConfirmedReconciliation($bank, $user->id, null, $actor->id);
+        app(PaymentEvidenceBankMatcher::class)->recheck();
+        app(\App\Services\Financeiro\Gmail\PaymentEvidenceSuggestionBridge::class)->prepare();
+        $this->assertTrue($bank->suggestions()->where('status', 'suggested')->exists());
+
+        $service = app(\App\Services\Financeiro\Gmail\KnownPayerPaymentEvidenceSettlement::class);
+        $this->assertSame(0, $service->reconcile()); // excess is not permission to infer material
+        $proof['reference'] = 'MENSALIDADE INSCRIÇÃO E MATERIAL';
+        $evidence->update(['proof' => $proof, 'proof_fingerprint' => hash('sha256', json_encode($proof))]);
+        $material->update(['oculta' => true]);
+        $this->assertSame(0, $service->reconcile()); // an unpublished obligation cannot be collected
+        $material->update(['oculta' => false]);
+        $registration->update(['valor_total' => 25]);
+        $this->assertSame(0, $service->reconcile()); // no repricing or partial allocation
+        $registration->update(['valor_total' => 20]);
+
+        $this->assertDatabaseCount('payments', 0);
+        $this->assertSame(1, $service->reconcile());
+        $this->assertSame(0, $service->reconcile());
+        $paymentId = $evidence->fresh()->settled_payment_id;
+        foreach ([$fee, $material] as $invoice) {
+            $this->assertSame('pago', $invoice->fresh()->estado_pagamento);
+            $this->assertDatabaseHas('payment_allocations', [
+                'invoice_id' => $invoice->id, 'payment_id' => $paymentId, 'amount' => $invoice->valor_total,
+            ]);
+        }
+        $this->assertSame('pago', $registration->fresh()->estado_pagamento);
+        $entry = $registration->financialEntries()->sole();
+        $this->assertDatabaseHas('payment_allocations', [
+            'financial_entry_id' => $entry->id, 'payment_id' => $paymentId, 'amount' => 20,
+        ]);
+        $this->assertDatabaseHas('payments', [
+            'id' => $paymentId, 'bank_statement_id' => $bank->id, 'allocated_amount' => 70, 'unallocated_amount' => 0,
+        ]);
+        $this->assertSame('reconciled', $evidence->fresh()->status);
+        $this->assertTrue($bank->fresh()->conciliado);
+        $this->assertDatabaseCount('payments', 1);
+        $this->assertDatabaseCount('payment_allocations', 3);
+        $this->assertDatabaseCount('fiscal_document_requests', 3);
+        $this->assertDatabaseMissing('fiscal_document_requests', ['status' => 'issued']);
+        Http::assertNothingSent();
+        \Illuminate\Support\Facades\Mail::assertNothingSent();
+        \Illuminate\Support\Facades\Mail::assertNothingQueued();
+    }
+
     public function test_manual_settlement_closes_existing_evidence_without_replaying_finance(): void
     {
         config([
