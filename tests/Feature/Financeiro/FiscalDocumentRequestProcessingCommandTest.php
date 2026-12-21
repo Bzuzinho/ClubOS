@@ -223,6 +223,50 @@ final class FiscalDocumentRequestProcessingCommandTest extends TestCase
         $this->assertSame(FiscalDocumentRequest::STATUS_PENDING, $request->fresh()->status);
     }
 
+    public function test_credit_approval_is_explicit_idempotent_and_invalidated_by_changed_documents(): void
+    {
+        [$invoice, $payment, , $request] = $this->paidPendingChain(amount: 30);
+        $bank = \App\Models\BankStatement::query()->create([
+            'conta' => 'TEST', 'data_movimento' => '2026-06-10', 'descricao' => 'Transferência mensalidade',
+            'valor' => 35, 'conciliado' => true, 'valor_conciliado' => 35,
+            'valor_por_conciliar' => 0, 'conciliacao_status' => 'reconciled',
+        ]);
+        $payment->update(['bank_statement_id' => $bank->id, 'amount' => 35, 'unallocated_amount' => 5]);
+        $request->update(['bank_statement_id' => $bank->id]);
+        app(\App\Services\Financeiro\AccountCreditService::class)->createFromPaymentOverpayment($payment);
+        $evidence = \App\Models\PaymentEmailEvidence::query()->create([
+            'mailbox' => 'club@example.test', 'provider_id' => 'credit-approval-test',
+            'subject' => 'Comprovativo', 'received_at' => now(), 'status' => 'reconciled',
+            'settled_payment_id' => $payment->id,
+        ]);
+        $payment->refresh();
+        $payment->update(['metadata' => array_merge((array) $payment->metadata, [
+            'manual_credit_review' => true, 'payment_email_evidence_id' => $evidence->id,
+        ])]);
+        $actor = User::factory()->admin()->create();
+        $guard = app(\App\Services\Financeiro\FiscalCreditReviewGuard::class);
+        $approval = app(\App\Services\Financeiro\FiscalCreditApprovalService::class);
+        $this->assertTrue($guard->requiresManualReview($request));
+        $preview = $approval->preview($request);
+        $this->assertSame(3500, $preview['paid_cents']);
+        $this->assertSame(3000, $preview['allocated_cents']);
+        $this->assertSame(500, $preview['credit_cents']);
+        $this->assertCount(1, $preview['documents']);
+        $this->assertNull(data_get($payment->fresh()->metadata, 'fiscal_credit_approval'));
+        $approval->approve($request, $actor->id, $preview['token']);
+        $saved = data_get($payment->fresh()->metadata, 'fiscal_credit_approval');
+        $this->assertSame($actor->id, $saved['approved_by']);
+        $approval->approve($request, $actor->id, $preview['token']);
+        $this->assertSame($saved, data_get($payment->fresh()->metadata, 'fiscal_credit_approval'));
+        $this->assertFalse($guard->requiresManualReview($request->fresh()));
+        $this->assertSame(FiscalDocumentRequest::STATUS_PENDING, $request->fresh()->status);
+
+        InvoiceItem::query()->where('fatura_id', $invoice->id)->update(['descricao' => 'Descrição alterada']);
+        $this->assertTrue($guard->requiresManualReview($request->fresh()));
+        $this->expectException(\Illuminate\Validation\ValidationException::class);
+        $approval->approve($request->fresh(), $actor->id, $preview['token']);
+    }
+
     public function test_apply_with_fake_provider_success_marks_request_and_invoice_issued(): void
     {
         $this->app->instance(FiscalDocumentProviderAdapter::class, new FakeFiscalProviderAdapter());
