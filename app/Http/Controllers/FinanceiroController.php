@@ -472,32 +472,40 @@ class FinanceiroController extends Controller
     private function buildFiscalRequestsPayload(bool $full = false): Collection
     {
         $requests = FiscalDocumentRequest::query()
-            ->whereIn('status', ['pending', 'in_progress', 'error_data', 'api_error'])
-            ->whereIn('document_type', ['receipt','invoice_receipt'])
-            ->whereNull('issued_at')
-            ->whereNull('external_document_id')
-            ->where(fn ($q) => $q->whereNull('external_document_number')->orWhere('external_document_number', ''))
+            ->whereIn('document_type', ['receipt', 'invoice_receipt'])
             ->with([
                 'invoice:id,user_id,valor_total,estado_pagamento,numero_recibo,referencia_pagamento,tipo',
                 'user:id,name,nome_completo,email,nif,morada,codigo_postal,localidade',
                 'bankStatement:id,data_movimento,descricao,referencia',
                 'mapaConciliacao:id,extrato_id,lancamento_id,fatura_id,movimento_id,valor_conciliado',
             ])
-            ->where(function ($query): void {
-                $query
-                    ->whereHas('invoice', function ($invoiceQuery): void {
-                        $invoiceQuery->where(function ($types): void {
-                             $types->where('tipo', 'mensalidade')->orWhere(function ($sales): void {
-                                 $sales->where('tipo', 'material')->whereIn('origem_tipo', \App\Services\Financeiro\MaterialSaleService::ORIGINS);
-                             });
-                         })->where('estado_pagamento', 'pago')
-                            ->whereNull('receipt_import_item_id')->whereNull('recibo_emitido_em')
-                            ->where(fn ($q) => $q->whereNull('numero_recibo')->orWhere('numero_recibo', ''));
-                    })
-                    ->orWhereHas('financialEntry', function ($entryQuery): void {
-                        $entryQuery->where('tipo', 'receita')->where('estado', 'pago')
-                            ->where(fn ($q) => $q->whereNull('origem_tipo')->orWhere('origem_tipo','!=','opening_2526'));
-                    });
+            ->where(function ($scope): void {
+                $scope->where(function ($pending): void {
+                    $pending
+                        ->whereIn('status', ['pending', 'in_progress', 'error_data', 'api_error'])
+                        ->whereNull('issued_at')
+                        ->whereNull('external_document_id')
+                        ->where(fn ($q) => $q->whereNull('external_document_number')->orWhere('external_document_number', ''))
+                        ->where(function ($query): void {
+                            $query
+                                ->whereHas('invoice', function ($invoiceQuery): void {
+                                    $invoiceQuery->where(function ($types): void {
+                                         $types->where('tipo', 'mensalidade')->orWhere(function ($sales): void {
+                                             $sales->where('tipo', 'material')->whereIn('origem_tipo', \App\Services\Financeiro\MaterialSaleService::ORIGINS);
+                                         });
+                                     })->where('estado_pagamento', 'pago')
+                                        ->whereNull('receipt_import_item_id')->whereNull('recibo_emitido_em')
+                                        ->where(fn ($q) => $q->whereNull('numero_recibo')->orWhere('numero_recibo', ''));
+                                })
+                                ->orWhereHas('financialEntry', function ($entryQuery): void {
+                                    $entryQuery->where('tipo', 'receita')->where('estado', 'pago')
+                                        ->where(fn ($q) => $q->whereNull('origem_tipo')->orWhere('origem_tipo','!=','opening_2526'));
+                                });
+                        });
+                })->orWhere(function ($archive): void {
+                    $archive->where('status', FiscalDocumentRequest::STATUS_ISSUED)
+                        ->where('metadata->receipt_archive->state', 'needs_review');
+                });
             })
             ->latest('created_at')
             ->when(!$full, fn ($query) => $query->limit(1000))

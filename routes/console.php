@@ -46,3 +46,9 @@ if (config('fiscal.auto_approved_credit_enabled', false) && config('fiscal.opera
     Schedule::call(fn () => app(\App\Services\Financeiro\FiscalDocumentRequestProcessingService::class)->dispatchApprovedRequests())
         ->name('finance:continue-approved-fiscal')->everyFiveMinutes()->withoutOverlapping(10);
 }
+
+// Fetch already issued originals independently of the issuing scheduler.
+if (config('fiscal.auto_archive_enabled', false) && config('fiscal.operation_mode') === 'provider_api') {
+    Schedule::call(fn () => app(\App\Services\Financeiro\FiscalReceiptArchiveContinuation::class)->dispatch())
+        ->name('finance:archive-issued-fiscal')->everyFiveMinutes()->withoutOverlapping(10);
+}

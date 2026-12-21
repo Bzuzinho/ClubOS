@@ -3,6 +3,9 @@
 namespace App\Services\Financeiro;
 
 use App\Models\Invoice;
+use App\Models\FiscalDocumentRequest;
+use App\Services\Financeiro\FiscalProvider\FiscalReceiptArtifact;
+use Illuminate\Validation\ValidationException;
 use App\Models\ReceiptImportBatch;
 use App\Models\ReceiptImportItem;
 use App\Models\User;
@@ -26,6 +29,129 @@ class ReceiptImportService
         private readonly ReceiptPdfTextExtractor $pdfTextExtractor,
         private readonly ReceiptMatchingService $matchingService,
     ) {
+    }
+
+    /**
+     * Archive an original obtained from a verified provider for an already issued
+     * request. No matching, payment, reconciliation or fiscal issuance occurs.
+     */
+    public function archiveIssuedReceipt(string $requestId, FiscalReceiptArtifact $artifact): ReceiptImportItem
+    {
+        return DB::transaction(function () use ($requestId, $artifact): ReceiptImportItem {
+            $request = FiscalDocumentRequest::query()->lockForUpdate()->findOrFail($requestId);
+            $invoice = $request->invoice_id ? Invoice::query()->lockForUpdate()->find($request->invoice_id) : null;
+            $cents = static fn ($value): int => (int) round((float) $value * 100);
+            $invalid = static function (): never {
+                throw ValidationException::withMessages(['receipt' => 'O original não corresponde inequivocamente ao recibo emitido.']);
+            };
+
+            if (! $invoice || $request->status !== FiscalDocumentRequest::STATUS_ISSUED
+                || data_get($request->metadata, 'automatic_issue.state') !== 'completed'
+                || ! in_array($request->document_type, [FiscalDocumentRequest::DOCUMENT_TYPE_RECEIPT, FiscalDocumentRequest::DOCUMENT_TYPE_INVOICE_RECEIPT], true)
+                || ! filled($request->external_document_id) || $request->external_document_id !== $artifact->externalId
+                || ! filled($request->external_document_number) || $request->external_document_number !== $artifact->number
+                || $request->issued_at?->toDateString() !== $artifact->issuedDate
+                || ! filled($request->customer_tax_number) || $request->customer_tax_number !== $artifact->taxNumber
+                || $artifact->amountCents <= 0 || $cents($request->amount) !== $artifact->amountCents
+                || $invoice->user_id !== $request->user_id || $invoice->estado_pagamento !== 'pago'
+                || $invoice->numero_recibo !== $artifact->number
+                || $invoice->recibo_emitido_em?->toDateString() !== $artifact->issuedDate
+                || $cents($invoice->valor_total) !== $artifact->amountCents
+                || $cents($invoice->valor_pago) !== $artifact->amountCents
+                || $cents($invoice->valor_em_aberto) !== 0
+                || strlen($artifact->pdf) > 10 * 1024 * 1024
+                || ! str_starts_with($artifact->pdf, '%PDF-') || ! str_ends_with(trim($artifact->pdf), '%%EOF')) {
+                $invalid();
+            }
+
+            $hash = hash('sha256', $artifact->pdf);
+            $disk = Storage::disk('local');
+            if ($invoice->receipt_import_item_id) {
+                $existing = ReceiptImportItem::query()->find($invoice->receipt_import_item_id);
+                if ($existing && $existing->status === ReceiptImportItem::STATUS_IMPORTED
+                    && $existing->invoice_id === $invoice->id && $existing->numero_recibo === $artifact->number
+                    && $existing->storage_path === $invoice->recibo_pdf_path
+                    && hash_equals($existing->file_hash, $hash)
+                    && $disk->exists($existing->storage_path)
+                    && hash_equals($hash, hash('sha256', $disk->get($existing->storage_path)))) {
+                    $this->markProviderArchiveComplete($request, $existing);
+
+                    return $existing;
+                }
+                $invalid();
+            }
+
+            if (filled($invoice->recibo_pdf_path)
+                || FiscalDocumentRequest::withTrashed()->whereKeyNot($request->id)
+                    ->where(fn ($query) => $query->where('external_document_id', $artifact->externalId)
+                        ->orWhere('external_document_number', $artifact->number))->exists()
+                || Invoice::query()->whereKeyNot($invoice->id)->where('numero_recibo', $artifact->number)->exists()
+                || ReceiptImportItem::query()->where(fn ($query) => $query->where('numero_recibo', $artifact->number)
+                    ->orWhere('file_hash', $hash))->exists()) {
+                $invalid();
+            }
+
+            // Stable location: replay after a DB rollback can reuse only the
+            // identical PDF, never overwrite a different original.
+            $path = self::BATCH_DIRECTORY.'/'.$request->id.'/original.pdf';
+            if ($disk->exists($path)) {
+                if (! hash_equals($hash, hash('sha256', $disk->get($path)))) {
+                    $invalid();
+                }
+            } elseif (! $disk->put($path, $artifact->pdf, 'private')) {
+                throw new RuntimeException('Não foi possível guardar o original.');
+            }
+            if (! hash_equals($hash, hash('sha256', $disk->get($path)))) {
+                throw new RuntimeException('Não foi possível verificar o original guardado.');
+            }
+
+            $batch = ReceiptImportBatch::query()->create([
+                'source_type' => 'provider_archive',
+                'source_name' => $request->provider,
+                'status' => ReceiptImportBatch::STATUS_COMMITTED,
+                'items_count' => 1, 'processed_count' => 1, 'imported_count' => 1,
+                'committed_at' => now(),
+                'metadata' => ['fiscal_request_id' => $request->id, 'automatic' => true],
+            ]);
+            $item = $batch->items()->create([
+                'status' => ReceiptImportItem::STATUS_IMPORTED,
+                'file_name' => 'original.pdf',
+                'storage_path' => $path,
+                'file_hash' => $hash,
+                'invoice_id' => $invoice->id,
+                'user_id' => $invoice->user_id,
+                'numero_recibo' => $artifact->number,
+                'recibo_emitido_em' => $artifact->issuedDate,
+                'valor' => $artifact->amountCents / 100,
+                'extracted_nif' => $artifact->taxNumber,
+                'committed_at' => now(),
+                'metadata' => ['fiscal_request_id' => $request->id, 'external_document_id' => $artifact->externalId, 'automatic' => true],
+            ]);
+            $invoice->forceFill([
+                'receipt_import_item_id' => $item->id,
+                'recibo_pdf_path' => $path,
+            ])->save();
+
+            $this->markProviderArchiveComplete($request, $item);
+
+            return $item;
+        });
+    }
+
+    private function markProviderArchiveComplete(FiscalDocumentRequest $request, ReceiptImportItem $item): void
+    {
+        if (data_get($request->metadata, 'receipt_archive.state') === 'completed'
+            && data_get($request->metadata, 'receipt_archive.receipt_item_id') === $item->id) {
+            return;
+        }
+        $request->forceFill(['metadata' => array_merge((array) $request->metadata, [
+            'receipt_archive' => [
+                'state' => 'completed',
+                'receipt_item_id' => $item->id,
+                'archived_at' => now()->toIso8601String(),
+                'attempts' => (int) data_get($request->metadata, 'receipt_archive.attempts', 0) + 1,
+            ],
+        ])])->save();
     }
 
     public function createBatchFromZip(UploadedFile $zipFile, User $actor, array $options = []): ReceiptImportBatch

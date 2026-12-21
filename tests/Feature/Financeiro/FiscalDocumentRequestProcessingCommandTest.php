@@ -341,6 +341,89 @@ final class FiscalDocumentRequestProcessingCommandTest extends TestCase
         $this->assertSame(0, $processor->dispatchApprovedRequests());
     }
 
+    public function test_issued_receipt_archive_retries_without_issuing_and_links_private_original_once(): void
+    {
+        \Illuminate\Support\Facades\Storage::fake('local');
+        \Illuminate\Support\Facades\Bus::fake();
+        \Illuminate\Support\Facades\Http::preventStrayRequests();
+        \Illuminate\Support\Facades\Mail::fake();
+        [$invoice, $payment, $request] = $this->creditPendingChain();
+        $approval = app(\App\Services\Financeiro\FiscalCreditApprovalService::class);
+        $approval->approve($request, User::factory()->admin()->create()->id, $approval->preview($request)['token']);
+        config(['fiscal.auto_approved_credit_enabled' => true]);
+        $this->app->instance(FiscalDocumentProviderAdapter::class, new FakeIdempotentFiscalProviderAdapter([FakeFiscalProviderAdapter::$result]));
+        app(\App\Services\Financeiro\FiscalDocumentRequestProcessingService::class)->continueApprovedRequest($request->id);
+        $this->assertSame(FiscalDocumentRequest::STATUS_ISSUED, $request->fresh()->status);
+
+        $pdf = app(\App\Services\Financeiro\Wintouch\ReceiptTrial::class)->sample(30);
+        $artifact = new \App\Services\Financeiro\FiscalProvider\FiscalReceiptArtifact(
+            'wt-doc-1', 'WT-REC-1', '2026-07-17', 3000, '123456789', $pdf,
+        );
+        $adapter = new FakeReceiptArtifactAdapter($artifact, 1);
+        $this->app->instance(FiscalDocumentProviderAdapter::class, $adapter);
+        $archive = app(\App\Services\Financeiro\FiscalReceiptArchiveContinuation::class);
+        config(['fiscal.auto_archive_enabled' => false]);
+        $this->assertSame(0, $archive->dispatch());
+        $archive->archive($request->id);
+        $this->assertSame(0, $adapter->downloads);
+        config(['fiscal.auto_archive_enabled' => true]);
+        $this->assertSame(1, $archive->dispatch());
+        \Illuminate\Support\Facades\Bus::assertDispatched(\App\Jobs\Financeiro\ArchiveIssuedFiscalReceipt::class,
+            fn ($job) => $job->requestId === $request->id);
+        $job = new \App\Jobs\Financeiro\ArchiveIssuedFiscalReceipt($request->id);
+        $before = $payment->fresh()->toArray();
+        $job->handle($archive);
+        $this->assertSame('retrying', data_get($request->fresh()->metadata, 'receipt_archive.state'));
+        $this->assertSame(FiscalDocumentRequest::STATUS_ISSUED, $request->fresh()->status);
+        $job->handle($archive);
+        $this->assertSame(1, $adapter->downloads);
+
+        Carbon::setTestNow(now()->addMinutes(6));
+        $job->handle($archive);
+        $job->handle($archive);
+        $this->assertSame(2, $adapter->downloads);
+        $invoice->refresh();
+        $item = $invoice->receiptImportItem;
+        $this->assertNotNull($item);
+        $this->assertSame(\App\Models\ReceiptImportItem::STATUS_IMPORTED, $item->status);
+        $this->assertSame('provider_archive', $item->batch->source_type);
+        $this->assertSame(hash('sha256', $pdf), $item->file_hash);
+        $this->assertSame($item->storage_path, $invoice->recibo_pdf_path);
+        $this->assertSame($pdf, \Illuminate\Support\Facades\Storage::disk('local')->get($item->storage_path));
+        $this->assertSame('completed', data_get($request->fresh()->metadata, 'receipt_archive.state'));
+        $this->assertDatabaseCount('receipt_import_items', 1);
+        $this->assertDatabaseCount('receipt_import_batches', 1);
+        $this->assertSame($before, $payment->fresh()->toArray());
+        \Illuminate\Support\Facades\Mail::assertNothingSent();
+        \Illuminate\Support\Facades\Http::assertNothingSent();
+    }
+
+    public function test_archive_rejects_mismatched_original_and_preserves_issued_document(): void
+    {
+        \Illuminate\Support\Facades\Storage::fake('local');
+        [$invoice, , $request] = $this->creditPendingChain();
+        $approval = app(\App\Services\Financeiro\FiscalCreditApprovalService::class);
+        $approval->approve($request, User::factory()->admin()->create()->id, $approval->preview($request)['token']);
+        config(['fiscal.auto_approved_credit_enabled' => true, 'fiscal.auto_archive_enabled' => true]);
+        $this->app->instance(FiscalDocumentProviderAdapter::class, new FakeIdempotentFiscalProviderAdapter([FakeFiscalProviderAdapter::$result]));
+        app(\App\Services\Financeiro\FiscalDocumentRequestProcessingService::class)->continueApprovedRequest($request->id);
+        $this->assertSame(FiscalDocumentRequest::STATUS_ISSUED, $request->fresh()->status);
+        $adapter = new FakeReceiptArtifactAdapter(new \App\Services\Financeiro\FiscalProvider\FiscalReceiptArtifact(
+            'wrong-id', 'WT-REC-1', '2026-07-17', 3000, '123456789',
+            app(\App\Services\Financeiro\Wintouch\ReceiptTrial::class)->sample(30),
+        ));
+        $this->app->instance(FiscalDocumentProviderAdapter::class, $adapter);
+        $archive = app(\App\Services\Financeiro\FiscalReceiptArchiveContinuation::class);
+        $archive->archive($request->id);
+        $archive->archive($request->id);
+        $this->assertSame(1, $adapter->downloads);
+        $this->assertSame('needs_review', data_get($request->fresh()->metadata, 'receipt_archive.state'));
+        $this->assertSame(FiscalDocumentRequest::STATUS_ISSUED, $request->fresh()->status);
+        $this->assertSame('WT-REC-1', $invoice->fresh()->numero_recibo);
+        $this->assertNull($invoice->fresh()->recibo_pdf_path);
+        $this->assertDatabaseCount('receipt_import_items', 0);
+    }
+
     private function creditPendingChain(): array
     {
         [$invoice, $payment, , $request] = $this->paidPendingChain(amount: 30);
@@ -682,5 +765,35 @@ final class FakeIdempotentFiscalProviderAdapter implements \App\Services\Finance
         $this->keys[] = $key;
 
         return array_shift($this->results) ?? throw new \LogicException('Unexpected provider call.');
+    }
+}
+
+
+final class FakeReceiptArtifactAdapter implements \App\Services\Financeiro\FiscalProvider\FiscalReceiptArtifactProvider
+{
+    public int $downloads = 0;
+
+    public function __construct(
+        private readonly \App\Services\Financeiro\FiscalProvider\FiscalReceiptArtifact $artifact,
+        private readonly int $temporaryFailures = 0,
+    ) {}
+
+    public function provider(): string
+    {
+        return FiscalDocumentRequest::PROVIDER_WINTOUCH;
+    }
+
+    public function issueReceipt(array $payload): FiscalDocumentProviderResult
+    {
+        throw new \LogicException('The archive must never issue documents.');
+    }
+
+    public function fetchIssuedReceipt(string $externalId): \App\Services\Financeiro\FiscalProvider\FiscalReceiptArtifact
+    {
+        if (++$this->downloads <= $this->temporaryFailures) {
+            throw new \RuntimeException('Temporary retrieval failure');
+        }
+
+        return $this->artifact;
     }
 }

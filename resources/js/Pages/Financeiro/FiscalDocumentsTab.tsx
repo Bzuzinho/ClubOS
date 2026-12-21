@@ -148,13 +148,19 @@ function automaticIssueState(request: FiscalDocumentRequest): string | undefined
   return (request.metadata?.automatic_issue as { state?: string } | undefined)?.state;
 }
 
+function archiveNeedsReview(request: FiscalDocumentRequest) {
+  return request.status === 'issued' && (request.metadata?.receipt_archive as { state?: string } | undefined)?.state === 'needs_review';
+}
+
 function getRequestStatusLabel(request: FiscalDocumentRequest) {
+  if (archiveNeedsReview(request)) return 'Recibo emitido — original em falta';
   return request.status === 'pending' && automaticIssueState(request) === 'retrying' && !request.manual_credit_review
     ? 'A repetir automaticamente'
     : STATUS_LABELS[request.status];
 }
 
 function getRequestAlert(request: FiscalDocumentRequest) {
+  if (archiveNeedsReview(request)) return 'Confirmar e arquivar o original sem voltar a emitir';
   if (request.status === 'api_error' && automaticIssueState(request) === 'needs_review') {
     return 'Confirmar se o recibo foi emitido na Wintouch';
   }
@@ -686,7 +692,7 @@ export function FiscalDocumentsTab({ fiscalRequests: allRequests }: FiscalDocume
           <div>
             <h2 className="text-sm font-semibold text-foreground">Emissão fiscal</h2>
             <p className="mt-1 text-xs text-muted-foreground">
-              Só pagamentos com recibo por registar. Um recibo pode abranger várias linhas. Após a emissão na Wintouch, registe o número em cada linha abrangida.
+              Pagamentos com recibo por registar e originais emitidos que precisam de revisão. Não volte a emitir um recibo já existente.
             </p>
           </div>
 
