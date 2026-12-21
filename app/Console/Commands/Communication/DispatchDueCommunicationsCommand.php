@@ -85,9 +85,15 @@ final class DispatchDueCommunicationsCommand extends Command
                     $lease->whereNull('communication_campaigns.dispatch_requested_at')
                         ->orWhere('communication_campaigns.dispatch_requested_at', '<=', now()->subSeconds(30));
                 })
-                ->whereColumn('communication_delivery_recipients.attempt_count', '<', 'communication_delivery_recipients.max_attempts')
+                ->where(function ($attempts): void {
+                    $attempts->whereColumn('communication_delivery_recipients.attempt_count', '<', 'communication_delivery_recipients.max_attempts')
+                        ->orWhere(fn ($fiscal) => $fiscal->where('communication_campaigns.source_type', 'fiscal_receipt')->whereNotNull('communication_delivery_recipients.processing_at'));
+                })
                 ->where(function ($query): void {
                     $query->where(function ($due): void {
+                        $due->where('communication_campaigns.source_type', 'fiscal_receipt')
+                            ->where('communication_delivery_recipients.status', 'pending')->whereNull('communication_delivery_recipients.processing_at');
+                    })->orWhere(function ($due): void {
                         $due->where('communication_delivery_recipients.status', 'failed')
                             ->whereNotNull('communication_delivery_recipients.next_attempt_at')
                             ->where('communication_delivery_recipients.next_attempt_at', '<=', now());

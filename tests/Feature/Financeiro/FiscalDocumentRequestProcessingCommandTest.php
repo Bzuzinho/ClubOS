@@ -398,6 +398,99 @@ final class FiscalDocumentRequestProcessingCommandTest extends TestCase
         \Illuminate\Support\Facades\Http::assertNothingSent();
     }
 
+    public function test_archived_receipt_delivery_uses_existing_queue_and_never_resends(): void
+    {
+        \Illuminate\Support\Facades\Storage::fake('local');
+        \Illuminate\Support\Facades\Bus::fake();
+        \Illuminate\Support\Facades\Http::preventStrayRequests();
+        config(['mail.mailers.smtp' => ['transport' => 'array']]);
+        \Illuminate\Support\Facades\Mail::purge('smtp');
+        [$invoice, , $request] = $this->creditPendingChain();
+        $approval = app(\App\Services\Financeiro\FiscalCreditApprovalService::class);
+        $approval->approve($request, User::factory()->admin()->create()->id, $approval->preview($request)['token']);
+        config(['fiscal.auto_approved_credit_enabled' => true]);
+        $this->app->instance(FiscalDocumentProviderAdapter::class, new FakeIdempotentFiscalProviderAdapter([FakeFiscalProviderAdapter::$result]));
+        app(\App\Services\Financeiro\FiscalDocumentRequestProcessingService::class)->continueApprovedRequest($request->id);
+        $pdf = app(\App\Services\Financeiro\Wintouch\ReceiptTrial::class)->sample(30);
+        app(\App\Services\Financeiro\ReceiptImportService::class)->archiveIssuedReceipt($request->id,
+            new \App\Services\Financeiro\FiscalProvider\FiscalReceiptArtifact('wt-doc-1', 'WT-REC-1', '2026-07-17', 3000, '123456789', $pdf));
+        $request->user->forceFill(['email' => 'atleta@example.test', 'email_utilizador' => null])->save();
+        $delivery = app(\App\Services\Financeiro\FiscalReceiptDeliveryService::class);
+        config(['fiscal.auto_receipt_delivery_enabled' => false]);
+        $this->assertSame(0, $delivery->dispatch());
+        config(['fiscal.auto_receipt_delivery_enabled' => true]);
+        $this->assertSame(0, $delivery->dispatch());
+        $this->assertSame('needs_contact', data_get($request->fresh()->metadata, 'receipt_delivery.state'));
+
+        $request->user->forceFill(['email' => 'atleta@bscn.pt'])->save();
+        $this->assertSame(1, $delivery->dispatch());
+        $this->assertSame(0, $delivery->dispatch());
+        $campaign = \App\Models\CommunicationCampaign::query()->where('source_type', 'fiscal_receipt')->sole();
+        $this->assertSame($request->id, $campaign->source_id);
+        $job = new \App\Jobs\ProcessCommunicationCampaignJob($campaign->id);
+        $deliveries = app(\App\Services\Communication\CommunicationDeliveryService::class);
+        $campaigns = app(\App\Services\Communication\CommunicationCampaignService::class);
+        $transport = \Illuminate\Support\Facades\Mail::mailer('smtp')->getSymfonyTransport();
+        config(['fiscal.auto_receipt_delivery_enabled' => false]);
+        $job->handle($deliveries, $campaigns);
+        $this->assertCount(0, $transport->messages());
+        config(['fiscal.auto_receipt_delivery_enabled' => true]);
+
+        $path = $invoice->fresh()->recibo_pdf_path;
+        \Illuminate\Support\Facades\Storage::disk('local')->delete($path);
+        $job->handle($deliveries, $campaigns);
+        $this->assertCount(0, $transport->messages());
+        $recipient = \App\Models\CommunicationDeliveryRecipient::query()->sole();
+        $this->assertNotNull($recipient->next_attempt_at);
+        \Illuminate\Support\Facades\Storage::disk('local')->put($path, $pdf);
+        Carbon::setTestNow(now()->addMinutes(2));
+        $job->handle($deliveries, $campaigns);
+        $job->handle($deliveries, $campaigns);
+        $this->assertSame('enviada', $campaign->fresh()->status);
+        $this->assertCount(1, $transport->messages());
+        $message = $transport->messages()->first()->getOriginalMessage();
+        $this->assertSame('atleta@bscn.pt', $message->getTo()[0]->getAddress());
+        $this->assertSame($pdf, $message->getAttachments()[0]->getBody());
+        $this->assertDatabaseCount('communication_delivery_recipients', 1);
+        $this->assertDatabaseCount('communication_delivery_attempts', 2);
+        $this->assertSame('issued', $request->fresh()->status);
+        $this->assertSame('WT-REC-1', $invoice->fresh()->numero_recibo);
+        \Illuminate\Support\Facades\Http::assertNothingSent();
+    }
+
+    public function test_uncertain_smtp_submission_is_not_automatically_repeated(): void
+    {
+        \Illuminate\Support\Facades\Storage::fake('local');
+        \Illuminate\Support\Facades\Bus::fake();
+        \Illuminate\Support\Facades\Http::preventStrayRequests();
+        [$invoice, , $request] = $this->creditPendingChain();
+        $approval = app(\App\Services\Financeiro\FiscalCreditApprovalService::class);
+        $approval->approve($request, User::factory()->admin()->create()->id, $approval->preview($request)['token']);
+        config(['fiscal.auto_approved_credit_enabled' => true]);
+        $this->app->instance(FiscalDocumentProviderAdapter::class, new FakeIdempotentFiscalProviderAdapter([FakeFiscalProviderAdapter::$result]));
+        app(\App\Services\Financeiro\FiscalDocumentRequestProcessingService::class)->continueApprovedRequest($request->id);
+        $pdf = app(\App\Services\Financeiro\Wintouch\ReceiptTrial::class)->sample(30);
+        app(\App\Services\Financeiro\ReceiptImportService::class)->archiveIssuedReceipt($request->id,
+            new \App\Services\Financeiro\FiscalProvider\FiscalReceiptArtifact('wt-doc-1', 'WT-REC-1', '2026-07-17', 3000, '123456789', $pdf));
+        $request->user->forceFill(['email' => 'atleta@bscn.pt', 'email_utilizador' => null])->save();
+        config(['fiscal.auto_receipt_delivery_enabled' => true]);
+        $this->assertSame(1, app(\App\Services\Financeiro\FiscalReceiptDeliveryService::class)->dispatch());
+        $campaign = \App\Models\CommunicationCampaign::query()->where('source_type', 'fiscal_receipt')->sole();
+        \Illuminate\Support\Facades\Mail::shouldReceive('mailer')->with('smtp')->once()->andThrow(new \RuntimeException('SMTP outcome unknown'));
+        $job = new \App\Jobs\ProcessCommunicationCampaignJob($campaign->id);
+        $deliveries = app(\App\Services\Communication\CommunicationDeliveryService::class);
+        $campaigns = app(\App\Services\Communication\CommunicationCampaignService::class);
+        $job->handle($deliveries, $campaigns);
+        Carbon::setTestNow(now()->addMinutes(20));
+        $job->handle($deliveries, $campaigns);
+        $recipient = \App\Models\CommunicationDeliveryRecipient::query()->sole();
+        $this->assertSame('failed', $recipient->status);
+        $this->assertNull($recipient->next_attempt_at);
+        $this->assertSame(1, $recipient->attempt_count);
+        $this->assertSame('falhada', $campaign->fresh()->status);
+        $this->assertSame('issued', $request->fresh()->status);
+    }
+
     public function test_archive_rejects_mismatched_original_and_preserves_issued_document(): void
     {
         \Illuminate\Support\Facades\Storage::fake('local');

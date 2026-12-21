@@ -38,4 +38,19 @@ final class EmailChannelAdapter implements CommunicationChannelAdapter
             $sentMessage?->getMessageId() ?: $messageId,
         );
     }
+    public function sendReceipt(string $email, string $pdf, string $idempotencyKey): CommunicationSendResult
+    {
+        $messageId = $idempotencyKey.'@clubos.local';
+        $sent = Mail::mailer('smtp')->raw('Segue em anexo o seu recibo do Benedita Sport Club Natação.', function ($message) use ($email, $pdf, $messageId): void {
+            $message->to($email)->subject('Recibo BSCN')->attachData($pdf, 'recibo.pdf', ['mime' => 'application/pdf']);
+            $headers = $message->getSymfonyMessage()->getHeaders();
+            if (! $headers->has('Message-ID')) {
+                $headers->addIdHeader('Message-ID', $messageId);
+            }
+        });
+
+        return $sent
+            ? CommunicationSendResult::success('mail:smtp', $sent->getMessageId() ?: $messageId)
+            : CommunicationSendResult::failure('mail:smtp', 'delivery_unconfirmed', 'Envio por confirmar. Verificar antes de repetir.');
+    }
 }

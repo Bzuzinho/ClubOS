@@ -52,3 +52,9 @@ if (config('fiscal.auto_archive_enabled', false) && config('fiscal.operation_mod
     Schedule::call(fn () => app(\App\Services\Financeiro\FiscalReceiptArchiveContinuation::class)->dispatch())
         ->name('finance:archive-issued-fiscal')->everyFiveMinutes()->withoutOverlapping(10);
 }
+
+// Independent opt-in: archive completion alone does not authorise real email.
+if (config('fiscal.auto_receipt_delivery_enabled', false) && config('fiscal.operation_mode') === 'provider_api') {
+    Schedule::call(fn () => app(\App\Services\Financeiro\FiscalReceiptDeliveryService::class)->dispatch())
+        ->name('finance:deliver-archived-receipts')->everyFiveMinutes()->withoutOverlapping(10);
+}
