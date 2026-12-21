@@ -76,11 +76,14 @@ final class FiscalCreditReviewGuard
             || ($request->financial_entry_id && $blockedEntries->contains($request->financial_entry_id))
             || ($request->bank_statement_id && $blockedBanks->contains($request->bank_statement_id))
             || ($request->mapa_conciliacao_id && $blockedIds->contains($maps->get($request->mapa_conciliacao_id)?->payment_id))
-        )->reject(function (FiscalDocumentRequest $request) use ($blockedPayments): bool {
-            if (! $request->bank_statement_id) {
+        )->reject(function (FiscalDocumentRequest $request) use ($blockedPayments, $allocations): bool {
+            // The invoice observer can create the fiscal request before its bank
+            // reference is known. Its confirmed allocation is the canonical link.
+            if (! $request->invoice_id) {
                 return false;
             }
-            $candidates = $blockedPayments->where('bank_statement_id', $request->bank_statement_id)->values();
+            $ids = $allocations->where('invoice_id', $request->invoice_id)->pluck('payment_id')->unique();
+            $candidates = $blockedPayments->whereIn('id', $ids)->values();
             $payment = $candidates->count() === 1 ? $candidates->first() : null;
 
             return $payment && app(FiscalCreditApprovalService::class)->isApproved($request, $payment);
