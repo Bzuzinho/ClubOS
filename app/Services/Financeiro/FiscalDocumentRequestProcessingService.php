@@ -4,7 +4,10 @@ declare(strict_types=1);
 
 namespace App\Services\Financeiro;
 
+use App\Jobs\Financeiro\ContinueApprovedFiscalRequest;
 use App\Models\FiscalDocumentRequest;
+use App\Models\Payment;
+use App\Models\PaymentAllocation;
 use App\Models\Invoice;
 use App\Services\Financeiro\FiscalProvider\FiscalDocumentProviderAdapter;
 use App\Services\Financeiro\FiscalProvider\FiscalDocumentProviderResult;
@@ -30,6 +33,38 @@ final class FiscalDocumentRequestProcessingService
     public function automaticApprovedIssuanceEnabled(): bool
     {
         return $this->automatedProviderIssuanceEnabled() && (bool) config('fiscal.auto_approved_credit_enabled', false);
+    }
+
+    public function dispatchApprovedRequests(int $limit = 25): int
+    {
+        if (! $this->automaticApprovedIssuanceEnabled()) {
+            return 0;
+        }
+        $providers = array_keys(array_filter($this->providerAdapters(),
+            fn ($adapter) => $adapter instanceof IdempotentFiscalDocumentProviderAdapter));
+        if ($providers === []) {
+            return 0;
+        }
+        $approvedPaymentIds = Payment::query()->confirmed()
+            ->whereNotNull('metadata->fiscal_credit_approval')->select('id');
+        $invoiceIds = PaymentAllocation::query()->confirmed()->whereIn('payment_id', $approvedPaymentIds)
+            ->whereNotNull('invoice_id')->select('invoice_id');
+
+        $count = 0;
+        $query = FiscalDocumentRequest::query()->pending()->whereIn('invoice_id', $invoiceIds)
+            ->whereIn('provider', $providers)->whereNull('handled_at')
+            ->whereNull('external_document_number')->whereNull('external_document_id')
+            ->whereNull('issued_at');
+        foreach ($query->lazyById(100) as $request) {
+            if ($this->automaticRequestEligible($request)) {
+                ContinueApprovedFiscalRequest::dispatch($request->id);
+                if (++$count >= max(1, min(100, $limit))) {
+                    break;
+                }
+            }
+        }
+
+        return $count;
     }
 
     // A queued job always rechecks the flag, provider contract and current
@@ -400,7 +435,7 @@ final class FiscalDocumentRequestProcessingService
                     return $item;
                 }
 
-                $this->markIssued($request, $result);
+                $this->markIssued($request, $result, $automatic);
 
                 $item['action'] = 'processed';
                 $item['processed'] = true;
@@ -476,10 +511,10 @@ final class FiscalDocumentRequestProcessingService
             || ($invoice instanceof Invoice && (filled($invoice->numero_recibo) || filled($invoice->recibo_emitido_em)));
     }
 
-    private function markIssued(FiscalDocumentRequest $request, FiscalDocumentProviderResult $result): void
+    private function markIssued(FiscalDocumentRequest $request, FiscalDocumentProviderResult $result, bool $automatic = false): void
     {
         $metadata = array_merge((array) ($request->metadata ?? []), [
-            'provider_issue_response' => $result->rawResponse,
+            'provider_issue_response' => $automatic ? [] : $result->rawResponse,
             'processed_by' => self::VERSION,
             'processed_at' => Carbon::now()->toIso8601String(),
         ]);
