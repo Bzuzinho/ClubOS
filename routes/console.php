@@ -40,3 +40,9 @@ if (filled(config('payment_evidence.raw_retention_days'))) {
     Schedule::command('finance:purge-raw-email-evidence --apply')
         ->dailyAt('03:25')->timezone('Europe/Lisbon')->withoutOverlapping(10);
 }
+
+// Approval is persisted; the scheduler resumes it without a second manual action.
+if (config('fiscal.auto_approved_credit_enabled', false) && config('fiscal.operation_mode') === 'provider_api') {
+    Schedule::call(fn () => app(\App\Services\Financeiro\FiscalDocumentRequestProcessingService::class)->dispatchApprovedRequests())
+        ->name('finance:continue-approved-fiscal')->everyFiveMinutes()->withoutOverlapping(10);
+}

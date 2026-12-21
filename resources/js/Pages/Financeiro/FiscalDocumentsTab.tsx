@@ -144,7 +144,23 @@ function getCustomerLabel(request: FiscalDocumentRequest) {
   return request.customer_name || request.user?.nome_completo || request.user?.name || 'Sem cliente';
 }
 
+function automaticIssueState(request: FiscalDocumentRequest): string | undefined {
+  return (request.metadata?.automatic_issue as { state?: string } | undefined)?.state;
+}
+
+function getRequestStatusLabel(request: FiscalDocumentRequest) {
+  return request.status === 'pending' && automaticIssueState(request) === 'retrying' && !request.manual_credit_review
+    ? 'A repetir automaticamente'
+    : STATUS_LABELS[request.status];
+}
+
 function getRequestAlert(request: FiscalDocumentRequest) {
+  if (request.status === 'api_error' && automaticIssueState(request) === 'needs_review') {
+    return 'Confirmar se o recibo foi emitido na Wintouch';
+  }
+  if (request.status === 'pending' && automaticIssueState(request) === 'retrying' && !request.manual_credit_review) {
+    return null;
+  }
   if (request.manual_credit_review && ['pending', 'in_progress', 'error_data', 'api_error'].includes(request.status)) {
     return 'Crédito ou excedente — validação manual obrigatória';
   }
@@ -778,7 +794,7 @@ export function FiscalDocumentsTab({ fiscalRequests: allRequests }: FiscalDocume
                     <div className="flex flex-wrap items-start justify-between gap-2">
                       <div className="flex flex-wrap gap-2">
                         <Badge variant="outline" className={STATUS_BADGE_CLASSNAMES[request.status]}>
-                          {STATUS_LABELS[request.status]}
+                          {getRequestStatusLabel(request)}
                         </Badge>
                         <Badge variant="outline" className={PRIORITY_BADGE_CLASSNAMES[request.priority]}>
                           {PRIORITY_LABELS[request.priority]}
@@ -841,7 +857,7 @@ export function FiscalDocumentsTab({ fiscalRequests: allRequests }: FiscalDocume
                       <TableCell className="align-top whitespace-normal break-words">
                         <div className="flex flex-col gap-1">
                           <Badge variant="outline" className={STATUS_BADGE_CLASSNAMES[request.status]}>
-                            {STATUS_LABELS[request.status]}
+                            {getRequestStatusLabel(request)}
                           </Badge>
                           {alert ? (
                             <Badge variant="outline" className="w-fit border-orange-200 bg-orange-50 text-orange-700">
