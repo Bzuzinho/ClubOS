@@ -315,6 +315,17 @@ final class FiscalDocumentRequestProcessingService
                     return $item;
                 }
 
+                $current = $this->preflightService->creditReviewSnapshot($request);
+                if (! data_get($current, 'readiness.ready')
+                    || $current['provider_payload_preview'] !== ($item['provider_payload_preview'] ?? null)) {
+                    $item['ready'] = false;
+                    $item['blocked_reasons'] = array_values(array_unique(array_merge($item['blocked_reasons'] ?? [], ['fiscal_payload_changed_since_preflight'])));
+                    $item['action'] = 'blocked_changed_preflight';
+                    $item['processed'] = false;
+
+                    return $item;
+                }
+
                 $provider = (string) $request->provider;
                 $result = $adapterMap[$provider]->issueReceipt((array) ($item['provider_payload_preview'] ?? []));
 

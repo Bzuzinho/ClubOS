@@ -164,6 +164,29 @@ class FiscalDocumentRequestController extends Controller
 
     public function markInProgress(Request $request, FiscalDocumentRequest $fiscalDocumentRequest): JsonResponse
     {
+        if ($request->has('credit_review')) {
+            abort_unless(
+                app(\App\Services\AccessControl\AdministratorAuthority::class)->isAdministrator($request->user())
+                || app(\App\Services\AccessControl\UserTypeAccessControlService::class)
+                    ->canAccessPermission($request->user(), 'financeiro.dashboard', 'edit', requireExplicit: true),
+                403
+            );
+            $validated = $request->validate([
+                'credit_review' => ['required', 'in:preview,approve'],
+                'token' => ['required_if:credit_review,approve', 'string', 'size:64'],
+            ]);
+            $approval = app(\App\Services\Financeiro\FiscalCreditApprovalService::class);
+            if ($validated['credit_review'] === 'preview') {
+                $data = \Illuminate\Support\Arr::except($approval->preview($fiscalDocumentRequest), ['payment_fingerprint', 'request_fingerprints']);
+            } else {
+                abort_unless($request->user(), 403);
+                $data = $approval->approve($fiscalDocumentRequest, $request->user()->id, $validated['token']);
+                $this->invalidateFinanceiroCaches();
+            }
+
+            return response()->json(['data' => $data])->header('Cache-Control', 'no-store');
+        }
+
         $updatedRequest = $this->service->markInProgress($fiscalDocumentRequest, $request->user()?->id);
         $this->invalidateFinanceiroCaches();
 

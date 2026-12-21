@@ -684,6 +684,10 @@ final class PaymentEmailEvidenceTest extends TestCase
             }
             $invoices = [];
             foreach (array_filter([$first, $second]) as $user) {
+                \App\Models\DadosPessoais::query()->create([
+                    'user_id' => $user->id, 'nome_completo' => $user->name,
+                    'nif' => '123456789', 'morada' => 'Rua Teste', 'codigo_postal' => '1000-100', 'localidade' => 'Lisboa',
+                ]);
                 $invoice = \App\Models\Invoice::query()->create([
                     'user_id' => $user->id, 'data_fatura' => '2026-12-01', 'data_emissao' => '2026-12-01',
                     'data_vencimento' => '2026-12-16', 'mes' => '2026-12', 'valor_total' => 35,
@@ -751,7 +755,16 @@ final class PaymentEmailEvidenceTest extends TestCase
             ]);
             $creditService->applyToInvoice($credit, $nextInvoice, 5);
             $this->assertSame(0.0, (float) $credit->fresh()->remaining_amount);
-            $this->assertTrue($guard->requiresManualReview($invoices[0]->fiscalDocumentRequests()->sole()));
+            $firstRequest = $invoices[0]->fiscalDocumentRequests()->sole();
+            $this->assertTrue($guard->requiresManualReview($firstRequest));
+            $approval = app(\App\Services\Financeiro\FiscalCreditApprovalService::class);
+            $preview = $approval->preview($firstRequest);
+            $this->assertCount(count($invoices), $preview['documents']);
+            $this->assertSame(500, $preview['credit_cents']);
+            $approval->approve($firstRequest, $actor->id, $preview['token']);
+            foreach ($invoices as $invoice) {
+                $this->assertFalse($guard->requiresManualReview($invoice->fiscalDocumentRequests()->sole()));
+            }
         }
         $this->assertDatabaseCount('payments', 2);
         $this->assertDatabaseCount('account_credits', 2);

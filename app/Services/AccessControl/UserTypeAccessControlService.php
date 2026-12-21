@@ -318,20 +318,20 @@ class UserTypeAccessControlService
         return in_array($moduleKey, $this->getCurrentUserAccess($user)['visibleMenuModules'] ?? [], true);
     }
 
-    public function canAccessPermission(?User $user, string $permissionKey, string $capability = 'view'): bool
+    public function canAccessPermission(?User $user, string $permissionKey, string $capability = 'view', bool $requireExplicit = false): bool
     {
         if ($user === null) {
             return false;
         }
 
         if (! $this->isReady() || ! $this->tableExists('permission_nodes') || ! $this->tableExists('user_type_permissions')) {
-            return true;
+            return ! $requireExplicit;
         }
 
         $userType = $this->resolveUserType($user);
 
         if ($userType === null) {
-            return true;
+            return ! $requireExplicit;
         }
 
         $permissionNode = $this->permissionNodeForKey($permissionKey);
@@ -351,7 +351,7 @@ class UserTypeAccessControlService
         $settings = $this->getUserTypeSettings($userType);
 
         if (($settings['permissions'] ?? []) === []) {
-            return true;
+            return ! $requireExplicit;
         }
 
         $column = match ($capability) {

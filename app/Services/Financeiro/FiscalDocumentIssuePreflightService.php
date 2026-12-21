@@ -137,7 +137,14 @@ final class FiscalDocumentIssuePreflightService
     /**
      * @return array<string,mixed>
      */
-    private function buildItem(FiscalDocumentRequest $request): array
+    // Used only by the explicit credit approval and its verification. All other
+    // fiscal checks are identical to the ordinary preflight.
+    public function creditReviewSnapshot(FiscalDocumentRequest $request): array
+    {
+        return $this->buildItem($request, checkCreditReview: false);
+    }
+
+    private function buildItem(FiscalDocumentRequest $request, bool $checkCreditReview = true): array
     {
         $invoice = $request->invoice_id ? Invoice::query()->find($request->invoice_id) : null;
         $user = $this->resolveUser($request, $invoice);
@@ -154,7 +161,7 @@ final class FiscalDocumentIssuePreflightService
         $customer = $this->customerSnapshot($request, $user);
         $amountAnalysis = $this->amountAnalysis($request, $invoice, $activeAllocations);
         $grouping = $this->grouping($request, $invoice, $primaryPayment, $activeAllocations);
-        $readiness = $this->readiness($request, $invoice, $items, $activeAllocations, $activePayments, $receiptItems, $customer, $amountAnalysis);
+        $readiness = $this->readiness($request, $invoice, $items, $activeAllocations, $activePayments, $receiptItems, $customer, $amountAnalysis, $checkCreditReview);
 
         return [
             'fiscal_request' => $this->fiscalRequestSnapshot($request),
@@ -378,13 +385,13 @@ final class FiscalDocumentIssuePreflightService
      * @param array<string,mixed> $amountAnalysis
      * @return array<string,mixed>
      */
-    private function readiness(FiscalDocumentRequest $request, ?Invoice $invoice, Collection $items, Collection $activeAllocations, Collection $activePayments, Collection $receiptItems, array $customer, array $amountAnalysis): array
+    private function readiness(FiscalDocumentRequest $request, ?Invoice $invoice, Collection $items, Collection $activeAllocations, Collection $activePayments, Collection $receiptItems, array $customer, array $amountAnalysis, bool $checkCreditReview): array
     {
         $blocked = [];
         $warnings = [];
         $missing = [];
 
-        if (app(FiscalCreditReviewGuard::class)->requiresManualReview($request)) {
+        if ($checkCreditReview && app(FiscalCreditReviewGuard::class)->requiresManualReview($request)) {
             $blocked[] = FiscalCreditReviewGuard::REASON;
         }
 
