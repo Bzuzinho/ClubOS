@@ -81,7 +81,8 @@ final class FiscalCreditApprovalService
         $ids = PaymentAllocation::query()->confirmed()->where('invoice_id', $request->invoice_id)
             ->whereNotNull('invoice_id')->pluck('payment_id')->unique()->values();
         $payment = $ids->count() === 1 ? Payment::query()->confirmed()->find($ids->first()) : null;
-        if (! $payment || ! $request->bank_statement_id || $request->bank_statement_id !== $payment->bank_statement_id) {
+        if (! $payment || ! $payment->bank_statement_id
+            || ($request->bank_statement_id && $request->bank_statement_id !== $payment->bank_statement_id)) {
             $this->invalid('Não foi identificado um único pagamento elegível para aprovação.');
         }
 
@@ -148,7 +149,7 @@ final class FiscalCreditApprovalService
         $allocation = collect($allocations)->firstWhere('invoice_id', $request->invoice_id);
         if (! $allocation || $request->status !== FiscalDocumentRequest::STATUS_PENDING
             || ! in_array($request->document_type, [FiscalDocumentRequest::DOCUMENT_TYPE_RECEIPT, FiscalDocumentRequest::DOCUMENT_TYPE_INVOICE_RECEIPT], true)
-            || $request->bank_statement_id !== $payment->bank_statement_id
+            || ($request->bank_statement_id && $request->bank_statement_id !== $payment->bank_statement_id)
             || $this->cents($request->amount) !== $allocation['amount_cents']
             || PaymentAllocation::query()->confirmed()->where('invoice_id', $request->invoice_id)->whereKeyNot($allocation['id'])->exists()
             || AccountCreditUsage::query()->applied()->where('invoice_id', $request->invoice_id)->exists()
@@ -161,6 +162,7 @@ final class FiscalCreditApprovalService
         if (! data_get($item, 'readiness.ready')
             || data_get($item, 'payment_allocation.payment_id') !== $payment->id
             || data_get($item, 'payment_allocation.allocation_id') !== $allocation['id']
+            || data_get($item, 'payment_allocation.bank_statement_id') !== $payment->bank_statement_id
             || data_get($item, 'invoice.tipo') !== 'mensalidade'
             || $this->cents(data_get($item, 'invoice.valor_total')) !== $allocation['amount_cents']
             || $this->cents(data_get($item, 'invoice.valor_pago')) !== $allocation['amount_cents']
