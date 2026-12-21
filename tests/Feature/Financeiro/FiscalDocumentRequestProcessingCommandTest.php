@@ -225,25 +225,7 @@ final class FiscalDocumentRequestProcessingCommandTest extends TestCase
 
     public function test_credit_approval_is_explicit_idempotent_and_invalidated_by_changed_documents(): void
     {
-        [$invoice, $payment, , $request] = $this->paidPendingChain(amount: 30);
-        $bank = \App\Models\BankStatement::query()->create([
-            'conta' => 'TEST', 'data_movimento' => '2026-06-10', 'descricao' => 'Transferência mensalidade',
-            'valor' => 35, 'conciliado' => true, 'valor_conciliado' => 35,
-            'valor_por_conciliar' => 0, 'conciliacao_status' => 'reconciled',
-        ]);
-        $payment->update(['bank_statement_id' => $bank->id, 'amount' => 35, 'unallocated_amount' => 5]);
-        // The invoice observer may have created the request before the bank link.
-        $this->assertNull($request->bank_statement_id);
-        app(\App\Services\Financeiro\AccountCreditService::class)->createFromPaymentOverpayment($payment);
-        $evidence = \App\Models\PaymentEmailEvidence::query()->create([
-            'mailbox' => 'club@example.test', 'provider_id' => 'credit-approval-test',
-            'subject' => 'Comprovativo', 'received_at' => now(), 'status' => 'reconciled',
-            'settled_payment_id' => $payment->id,
-        ]);
-        $payment->refresh();
-        $payment->update(['metadata' => array_merge((array) $payment->metadata, [
-            'manual_credit_review' => true, 'payment_email_evidence_id' => $evidence->id,
-        ])]);
+        [$invoice, $payment, $request] = $this->creditPendingChain();
         $actor = User::factory()->admin()->create();
         $guard = app(\App\Services\Financeiro\FiscalCreditReviewGuard::class);
         $approval = app(\App\Services\Financeiro\FiscalCreditApprovalService::class);
@@ -282,6 +264,105 @@ final class FiscalDocumentRequestProcessingCommandTest extends TestCase
         $this->assertTrue($guard->requiresManualReview($request->fresh()));
         $this->expectException(\Illuminate\Validation\ValidationException::class);
         $approval->approve($request->fresh(), $actor->id, $preview['token']);
+    }
+
+    public function test_approved_credit_continues_in_background_only_with_idempotent_adapter_and_opt_in(): void
+    {
+        \Illuminate\Support\Facades\Bus::fake();
+        \Illuminate\Support\Facades\Http::preventStrayRequests();
+        \Illuminate\Support\Facades\Mail::fake();
+        [$invoice, , $request] = $this->creditPendingChain();
+        $processor = app(\App\Services\Financeiro\FiscalDocumentRequestProcessingService::class);
+        $adapter = new FakeIdempotentFiscalProviderAdapter([
+            FiscalDocumentProviderResult::failure('temporary', retryable: true),
+            FakeFiscalProviderAdapter::$result,
+        ]);
+        $this->app->instance(FiscalDocumentProviderAdapter::class, $adapter);
+        config(['fiscal.auto_approved_credit_enabled' => true]);
+        $this->assertSame(0, $processor->dispatchApprovedRequests());
+        $processor->continueApprovedRequest($request->id);
+        $this->assertCount(0, $adapter->keys);
+        $approval = app(\App\Services\Financeiro\FiscalCreditApprovalService::class);
+        $preview = $approval->preview($request);
+        $approval->approve($request, User::factory()->admin()->create()->id, $preview['token']);
+
+        config(['fiscal.auto_approved_credit_enabled' => false]);
+        $this->assertSame(0, $processor->dispatchApprovedRequests());
+        $processor->continueApprovedRequest($request->id);
+        config(['fiscal.auto_approved_credit_enabled' => true, 'fiscal.operation_mode' => 'manual_wintouch']);
+        $processor->continueApprovedRequest($request->id);
+        $this->assertSame(0, $processor->dispatchApprovedRequests());
+        config(['fiscal.operation_mode' => 'provider_api']);
+        $this->app->instance(FiscalDocumentProviderAdapter::class, new FakeFiscalProviderAdapter());
+        $this->assertSame(0, $processor->dispatchApprovedRequests());
+        $processor->continueApprovedRequest($request->id);
+        $this->assertSame(FiscalDocumentRequest::STATUS_PENDING, $request->fresh()->status);
+        $this->app->instance(FiscalDocumentProviderAdapter::class, $adapter);
+
+        $this->assertSame(1, $processor->dispatchApprovedRequests());
+        \Illuminate\Support\Facades\Bus::assertDispatched(\App\Jobs\Financeiro\ContinueApprovedFiscalRequest::class,
+            fn ($job) => $job->requestId === $request->id);
+        $job = new \App\Jobs\Financeiro\ContinueApprovedFiscalRequest($request->id);
+        $job->handle($processor);
+        $this->assertSame('retrying', data_get($request->fresh()->metadata, 'automatic_issue.state'));
+        $this->assertSame(FiscalDocumentRequest::STATUS_PENDING, $request->fresh()->status);
+        $job->handle($processor);
+        $this->assertCount(1, $adapter->keys);
+
+        Carbon::setTestNow(now()->addMinutes(6));
+        $job->handle($processor);
+        $job->handle($processor);
+        $this->assertSame(['clubos-fiscal-'.$request->id, 'clubos-fiscal-'.$request->id], $adapter->keys);
+        $this->assertSame(FiscalDocumentRequest::STATUS_ISSUED, $request->fresh()->status);
+        $this->assertSame('WT-REC-1', $invoice->fresh()->numero_recibo);
+        $this->assertSame('completed', data_get($request->fresh()->metadata, 'automatic_issue.state'));
+        \Illuminate\Support\Facades\Mail::assertNothingSent();
+    }
+
+    public function test_automatic_issue_exhaustion_stops_after_three_attempts_and_leaves_existing_fiscal_exception(): void
+    {
+        [, , $request] = $this->creditPendingChain();
+        $approval = app(\App\Services\Financeiro\FiscalCreditApprovalService::class);
+        $approval->approve($request, User::factory()->admin()->create()->id, $approval->preview($request)['token']);
+        config(['fiscal.auto_approved_credit_enabled' => true]);
+        $adapter = new FakeIdempotentFiscalProviderAdapter(array_fill(0, 3,
+            FiscalDocumentProviderResult::failure('temporary', retryable: true)));
+        $this->app->instance(FiscalDocumentProviderAdapter::class, $adapter);
+        $processor = app(\App\Services\Financeiro\FiscalDocumentRequestProcessingService::class);
+        for ($i = 0; $i < 4; $i++) {
+            $processor->continueApprovedRequest($request->id);
+            Carbon::setTestNow(now()->addMinutes(11));
+        }
+        $this->assertCount(3, $adapter->keys);
+        $this->assertCount(1, array_unique($adapter->keys));
+        $this->assertSame(FiscalDocumentRequest::STATUS_API_ERROR, $request->fresh()->status);
+        $this->assertSame('needs_review', data_get($request->fresh()->metadata, 'automatic_issue.state'));
+        $this->assertNull($request->fresh()->external_document_number);
+        $this->assertSame(0, $processor->dispatchApprovedRequests());
+    }
+
+    private function creditPendingChain(): array
+    {
+        [$invoice, $payment, , $request] = $this->paidPendingChain(amount: 30);
+        $bank = \App\Models\BankStatement::query()->create([
+            'conta' => 'TEST', 'data_movimento' => '2026-06-10', 'descricao' => 'Transferência mensalidade',
+            'valor' => 35, 'conciliado' => true, 'valor_conciliado' => 35,
+            'valor_por_conciliar' => 0, 'conciliacao_status' => 'reconciled',
+        ]);
+        $payment->update(['bank_statement_id' => $bank->id, 'amount' => 35, 'unallocated_amount' => 5]);
+        // The invoice observer may have created the request before the bank link.
+        $this->assertNull($request->bank_statement_id);
+        app(\App\Services\Financeiro\AccountCreditService::class)->createFromPaymentOverpayment($payment);
+        $evidence = \App\Models\PaymentEmailEvidence::query()->create([
+            'mailbox' => 'club@example.test', 'provider_id' => 'credit-approval-test',
+            'subject' => 'Comprovativo', 'received_at' => now(), 'status' => 'reconciled',
+            'settled_payment_id' => $payment->id,
+        ]);
+        $payment->refresh();
+        $payment->update(['metadata' => array_merge((array) $payment->metadata, [
+            'manual_credit_review' => true, 'payment_email_evidence_id' => $evidence->id,
+        ])]);
+        return [$invoice, $payment, $request];
     }
 
     public function test_apply_with_fake_provider_success_marks_request_and_invoice_issued(): void
@@ -576,5 +657,30 @@ final class FakeFiscalProviderAdapter implements FiscalDocumentProviderAdapter
     public function issueReceipt(array $payload): FiscalDocumentProviderResult
     {
         return self::$result;
+    }
+}
+
+
+final class FakeIdempotentFiscalProviderAdapter implements \App\Services\Financeiro\FiscalProvider\IdempotentFiscalDocumentProviderAdapter
+{
+    public array $keys = [];
+
+    public function __construct(private array $results) {}
+
+    public function provider(): string
+    {
+        return FiscalDocumentRequest::PROVIDER_WINTOUCH;
+    }
+
+    public function issueReceipt(array $payload): FiscalDocumentProviderResult
+    {
+        throw new \LogicException('Unattended issuance must never use the legacy method.');
+    }
+
+    public function issueReceiptIdempotently(array $payload, string $key): FiscalDocumentProviderResult
+    {
+        $this->keys[] = $key;
+
+        return array_shift($this->results) ?? throw new \LogicException('Unexpected provider call.');
     }
 }
