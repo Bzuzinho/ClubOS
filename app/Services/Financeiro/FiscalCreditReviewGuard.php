@@ -53,7 +53,7 @@ final class FiscalCreditReviewGuard
         if ($lockPayments) {
             $paymentQuery->lockForUpdate();
         }
-        $payments = $paymentQuery->get(['id', 'bank_statement_id', 'unallocated_amount']);
+        $payments = $paymentQuery->get(['id', 'bank_statement_id', 'unallocated_amount', 'metadata']);
         // Original credit amount, not remaining balance: spending a credit does
         // not retroactively authorise an automatic receipt for the original payment.
         $creditPaymentIds = AccountCredit::withTrashed()->whereIn('payment_id', $payments->pluck('id'))
@@ -76,6 +76,14 @@ final class FiscalCreditReviewGuard
             || ($request->financial_entry_id && $blockedEntries->contains($request->financial_entry_id))
             || ($request->bank_statement_id && $blockedBanks->contains($request->bank_statement_id))
             || ($request->mapa_conciliacao_id && $blockedIds->contains($maps->get($request->mapa_conciliacao_id)?->payment_id))
-        )->pluck('id')->values();
+        )->reject(function (FiscalDocumentRequest $request) use ($blockedPayments): bool {
+            if (! $request->bank_statement_id) {
+                return false;
+            }
+            $candidates = $blockedPayments->where('bank_statement_id', $request->bank_statement_id)->values();
+            $payment = $candidates->count() === 1 ? $candidates->first() : null;
+
+            return $payment && app(FiscalCreditApprovalService::class)->isApproved($request, $payment);
+        })->pluck('id')->values();
     }
 }
