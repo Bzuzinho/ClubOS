@@ -472,6 +472,7 @@ final class PaymentEmailEvidenceTest extends TestCase
             ['2026-12', 'PAGADOR BETA', $second],
             ['2027-01', 'ORDENANTE ALFA', $first],
         ] as [$month, $payer, $knownUser]) {
+            $this->travelTo(Carbon::parse($month.'-18 12:00:00', 'Europe/Lisbon'));
             $invoices = [];
             foreach ([$first, $second] as $user) {
                 $invoice = \App\Models\Invoice::query()->create([
