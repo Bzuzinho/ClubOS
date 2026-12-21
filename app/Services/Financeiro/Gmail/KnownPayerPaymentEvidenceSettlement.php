@@ -75,7 +75,9 @@ final class KnownPayerPaymentEvidenceSettlement
             || $bank->data_movimento->toDateString() !== $proof['date']
             || (int) round((float) $bank->valor * 100) !== $cents
             || (int) round($bank->availableForReceipt() * 100) !== $cents
-            || BankStatement::query()->where('conta', $account)->whereDate('data_movimento', $proof['date'])
+            || BankStatement::query()->where('conta', $account)
+                ->whereDate('data_movimento', '>=', $bank->data_movimento->copy()->subDays(3)->toDateString())
+                ->whereDate('data_movimento', '<=', $bank->data_movimento->copy()->addDays(7)->toDateString())
                 ->where('valor', number_format($cents / 100, 2, '.', ''))->whereKeyNot($bank->id)->exists()
             || PaymentEmailEvidence::query()->whereKeyNot($item->id)
                 ->where(fn ($query) => $query->where('candidate_bank_statement_id', $bank->id)
@@ -105,10 +107,12 @@ final class KnownPayerPaymentEvidenceSettlement
         if (! $user || $user->families()->exists()) {
             return false;
         }
-        // Explicit purpose and one outstanding monthly fee, not a payment inferred from amount.
+        // Explicit purpose, not a payment inferred from amount alone.
         $reference = $this->normalizer->normalize($proof['reference']);
         $name = $this->normalizer->normalize($user->name);
-        if (! in_array($reference, ['MENSALIDADE', 'MENSALIDADE '.$name, $name.' MENSALIDADE'], true)) {
+        $single = in_array($reference, ['MENSALIDADE', 'MENSALIDADE '.$name, $name.' MENSALIDADE'], true);
+        $multiple = in_array($reference, ['MENSALIDADES', 'MENSALIDADES '.$name, $name.' MENSALIDADES'], true);
+        if (! $single && ! $multiple) {
             return false;
         }
         $proposalRows = $bank->suggestions()->where('status', BankReconciliationSuggestion::STATUS_SUGGESTED)
@@ -119,26 +123,50 @@ final class KnownPayerPaymentEvidenceSettlement
             || (int) $proposal->score !== 100 || ! in_array('confirmed_alias', $proposal->matched_rules ?? [], true)
             || (int) round((float) $proposal->unallocated_amount * 100) !== 0
             || (int) round((float) $proposal->total_bank_amount * 100) !== $cents
-            || count($allocations) !== 1 || empty($allocations[0]['invoice_id'])
-            || ! empty($allocations[0]['movement_id']) || ! empty($allocations[0]['financial_entry_id'])
-            || (int) round((float) ($allocations[0]['amount'] ?? 0) * 100) !== $cents
+            || ($single ? count($allocations) !== 1 : count($allocations) < 2)
             || data_get($proposal->metadata, 'target_type') === 'legacy_paid_invoice') {
             return false;
         }
+
+        // Accept only a complete, one-to-one allocation of all monthly debt
+        // through the bank month. Do not select a subset or guess the periods.
+        $amounts = [];
+        foreach ($allocations as $allocation) {
+            if (empty($allocation['invoice_id']) || ! is_string($allocation['invoice_id'])
+                || isset($amounts[$allocation['invoice_id']])
+                || ! empty($allocation['movement_id']) || ! empty($allocation['financial_entry_id'])
+                || ! is_numeric($allocation['amount'] ?? null)) {
+                return false;
+            }
+            $amount = (int) round((float) $allocation['amount'] * 100);
+            if ($amount <= 0) {
+                return false;
+            }
+            $amounts[$allocation['invoice_id']] = $amount;
+        }
+        if (array_sum($amounts) !== $cents) {
+            return false;
+        }
+
         $month = $bank->data_movimento->format('Y-m');
         $invoices = Invoice::query()->where('user_id', $user->id)->where('tipo', 'mensalidade')
             ->where('oculta', false)->whereIn('estado_pagamento', ['pendente', 'vencido', 'parcial'])
             ->where(fn ($query) => $query->whereNull('mes')->orWhere('mes', '<=', $month))
-            ->lockForUpdate()->limit(2)->get();
-        $invoice = $invoices->count() === 1 ? $invoices->first() : null;
-        if (! $invoice || $invoice->id !== $allocations[0]['invoice_id'] || ! $invoice->mes
-            || $invoice->estado_pagamento === 'parcial' || (float) ($invoice->valor_pago ?? 0) > 0
-            || (int) round((float) $invoice->valor_total * 100) !== $cents
-            || filled($invoice->numero_recibo) || filled($invoice->recibo_emitido_em)
-            || PaymentAllocation::query()->where('invoice_id', $invoice->id)->exists()
-            || MapaConciliacao::query()->where('fatura_id', $invoice->id)->exists()
-            || FiscalDocumentRequest::withTrashed()->where('invoice_id', $invoice->id)->exists()) {
+            ->orderBy('id')->lockForUpdate()->limit(count($amounts) + 1)->get();
+        if ($invoices->count() !== count($amounts) || $invoices->pluck('mes')->unique()->count() !== $invoices->count()) {
             return false;
+        }
+        foreach ($invoices as $invoice) {
+            if (! isset($amounts[$invoice->id]) || ! $invoice->mes
+                || $invoice->estado_pagamento === 'parcial' || (float) ($invoice->valor_pago ?? 0) > 0
+                || (int) round((float) $invoice->valor_total * 100) !== $amounts[$invoice->id]
+                || filled($invoice->numero_recibo) || filled($invoice->recibo_emitido_em)
+                || filled($invoice->receipt_import_item_id)
+                || PaymentAllocation::query()->where('invoice_id', $invoice->id)->exists()
+                || MapaConciliacao::query()->where('fatura_id', $invoice->id)->exists()
+                || FiscalDocumentRequest::withTrashed()->where('invoice_id', $invoice->id)->exists()) {
+                return false;
+            }
         }
 
         $payment = $this->suggestions->confirmSuggestion($proposal, null, [

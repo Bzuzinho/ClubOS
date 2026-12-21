@@ -1464,3 +1464,10 @@ Prioridade: integrar o agente no fluxo canónico existente, não criar variantes
 | Data | Módulo | Desenvolvimento / análise | Evidência | Percentagem antes | Percentagem depois | Pendências |
 |---|---|---|---|---|---|---|
 | 2026-12-20 | Financeiro / Gabinete Digital | Janela bancária −3/+7 (PR #470, CI verde) e associação idempotente do comprovativo a pagamento existente: referência bancária inequívoca, conta e montante coincidentes, um único pagamento confirmado integralmente alocado, sem crédito/reversão nem reivindicação concorrente. A fila retira o caso concluído; desconciliação mantém vínculo histórico e revisão. Sem criar pagamentos, emitir ou enviar. | PaymentEvidenceBankMatcher; PaymentEmailEvidenceTest; DigitalOfficePanel | Financeiro 91%, Fiscal 90%, Gabinete 60% (históricos) | Mantidos | CI da nova PR; casos de identidade sem referência bancária, crédito, múltiplos pagamentos, política fiscal e validação real. PR #470 não integrada na main porque CI main faz deploy automático; PR #467 permanece separada. |
+
+
+### 2026-12-21 · Agente financeiro — conjunto integral de mensalidades
+
+| Data | Módulo | Desenvolvimento / análise | Evidência | Percentagem antes | Percentagem depois | Pendências |
+|---|---|---|---|---:|---:|---|
+| 2026-12-21 | Financeiro / Gabinete Digital | Após integração das PRs #470/#471 e CI main #1554 com deploy concluído, extensão da confirmação canónica por ordenante aprendido: referência explícita plural, proposta única de score 100, liquidação integral de todas as mensalidades em aberto até ao mês bancário, uma alocação por mensalidade, sem família, crédito, recibo prévio ou ambiguidade. Revalida a unicidade bancária na janela −3/+7 sem alargar a autorização automática a dias diferentes. Mantém opt-in existente. | KnownPayerPaymentEvidenceSettlement; BankReconciliationSuggestionService; PaymentAllocationService; PaymentEmailEvidenceTest | Financeiro 91%, Fiscal 90%, Gabinete 60% (históricos) | Mantidos | CI da branch, validação operacional, famílias, pagamentos mistos, créditos e fluxo fiscal/envio. PR #467 não integrada. |
