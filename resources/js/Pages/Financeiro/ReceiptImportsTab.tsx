@@ -401,6 +401,10 @@ export function ReceiptImportsTab({ canEdit }: ReceiptImportsTabProps) {
     if (linkIds.length && !window.confirm(
       `Associar ${linkIds.length} recibo(s) a operações pagas e registar o documento nos pedidos fiscais elegíveis? Novas liquidações na seleção: ${selectedItems.length - linkIds.length}.`
     )) return;
+    const grouped = selectedItems.filter(item => item.link_paid && item.paid_group);
+    const sendGroupIds = grouped.length && window.confirm(
+      `Autorizar o envio de ${grouped.length} recibo(s) agrupado(s) ao destinatário registado, quando o envio automático estiver ativo? Se cancelar, os originais serão apenas arquivados.`
+    ) ? grouped.map(item => item.id) : [];
     setCommitting(true);
 
     try {
@@ -412,7 +416,7 @@ export function ReceiptImportsTab({ canEdit }: ReceiptImportsTabProps) {
         },
         credentials: 'same-origin',
         body: JSON.stringify({
-          item_ids: selectedItems.map(item => item.id), link_ids: linkIds,
+          item_ids: selectedItems.map(item => item.id), link_ids: linkIds, send_group_ids: sendGroupIds,
           reviews: Object.fromEntries(selectedItems.map(item => [item.id, item.review_hash])),
         }),
       });

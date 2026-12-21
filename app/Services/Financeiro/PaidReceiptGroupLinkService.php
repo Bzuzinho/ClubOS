@@ -120,7 +120,7 @@ final class PaidReceiptGroupLinkService
     }
 
     /** Called only by the authorised receipt commit, after PDF/hash/duplicate checks. */
-    public function link(ReceiptImportItem $item, User $actor): void
+    public function link(ReceiptImportItem $item, User $actor, bool $authorizeDelivery = false): void
     {
         if (! DB::transactionLevel()) {
             $this->invalid();
@@ -135,13 +135,15 @@ final class PaidReceiptGroupLinkService
             'payment_id' => $payment->id, 'receipt_item_id' => $item->id,
             'total_cents' => $preview['total_cents'], 'actor_id' => $actor->id,
             'linked_at' => now()->toIso8601String(),
+            'delivery_request_id' => $authorizeDelivery ? $preview['request_ids'][0] : null,
+            'delivery_authorized_by' => $authorizeDelivery ? $actor->id : null,
         ];
         foreach (FiscalDocumentRequest::query()->whereIn('id', $preview['request_ids'])->orderBy('id')->get() as $request) {
             $this->requests->markIssued($request, [
                 'external_document_number' => $item->numero_recibo, 'issued_at' => $date,
             ], $actor->id);
             $request->refresh()->forceFill(['metadata' => array_merge((array) $request->metadata, [
-                'grouped_receipt' => $link,
+                'grouped_receipt' => $link + ['delivery_requested' => $authorizeDelivery && $request->id === $link['delivery_request_id']],
                 'receipt_archive' => ['state' => 'completed', 'receipt_item_id' => $item->id, 'archived_at' => now()->toIso8601String()],
             ])])->save();
             Invoice::query()->whereKey($request->invoice_id)->update([
