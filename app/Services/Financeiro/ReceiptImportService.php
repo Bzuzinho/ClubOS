@@ -140,6 +140,10 @@ class ReceiptImportService
 
     private function markProviderArchiveComplete(FiscalDocumentRequest $request, ReceiptImportItem $item): void
     {
+        if (data_get($request->metadata, 'receipt_archive.state') === 'completed'
+            && data_get($request->metadata, 'receipt_archive.receipt_item_id') === $item->id) {
+            return;
+        }
         $request->forceFill(['metadata' => array_merge((array) $request->metadata, [
             'receipt_archive' => [
                 'state' => 'completed',
