@@ -356,6 +356,7 @@ final class PaymentEmailEvidenceTest extends TestCase
     {
         $this->travelTo(Carbon::parse('2026-12-18 12:00:00', 'Europe/Lisbon'));
         Http::fake();
+        \Illuminate\Support\Facades\Mail::fake();
         config([
             'payment_evidence.statement_account' => 'TEST_ACCOUNT',
             'payment_evidence.gmail_enabled' => true,
@@ -430,8 +431,11 @@ final class PaymentEmailEvidenceTest extends TestCase
         $this->assertTrue($bank->fresh()->conciliado);
         $this->assertDatabaseCount('payments', 1);
         $this->assertDatabaseCount('payment_allocations', 2);
+        $this->assertDatabaseCount('fiscal_document_requests', 2);
         $this->assertDatabaseMissing('fiscal_document_requests', ['status' => 'issued']);
         Http::assertNothingSent();
+        \Illuminate\Support\Facades\Mail::assertNothingSent();
+        \Illuminate\Support\Facades\Mail::assertNothingQueued();
     }
 
     public function test_manual_settlement_closes_existing_evidence_without_replaying_finance(): void
