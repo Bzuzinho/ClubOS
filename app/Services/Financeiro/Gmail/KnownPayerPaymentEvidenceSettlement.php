@@ -9,6 +9,7 @@ use App\Models\BankReconciliationSuggestion;
 use App\Models\BankStatement;
 use App\Models\Familia;
 use App\Models\FamiliaUser;
+use App\Models\FinancialEntry;
 use App\Models\FiscalDocumentRequest;
 use App\Models\Invoice;
 use App\Models\MapaConciliacao;
@@ -156,6 +157,19 @@ final class KnownPayerPaymentEvidenceSettlement
 
             return $payment ? $this->closeEvidence($item, $payment) : false;
         }
+        // A residual proposal is not enough on its own. Only complete monthly
+        // debt, with no other eligible obligations, may become a credit.
+        if ($bank->suggestions()->where('status', BankReconciliationSuggestion::STATUS_SUGGESTED)
+            ->where('unallocated_amount', '>', 0)->exists()) {
+            $payment = $this->settleMixed(
+                $bank, $memberIds->all(), $userIds->all(), $family, ['mensalidade'], $cents,
+                creditMinimumInvoices: $single ? 1 : 2,
+            );
+            if ($payment) {
+                return $this->closeEvidence($item, $payment);
+            }
+        }
+
         $proposalRows = $bank->suggestions()->where('status', BankReconciliationSuggestion::STATUS_SUGGESTED)
             ->lockForUpdate()->limit(2)->get();
         $proposal = $proposalRows->count() === 1 ? $proposalRows->first() : null;
@@ -220,9 +234,11 @@ final class KnownPayerPaymentEvidenceSettlement
 
     private function closeEvidence(PaymentEmailEvidence $item, Payment $payment): bool
     {
+        $hasCredit = $payment->credits()->exists();
         $payment->forceFill(['metadata' => array_merge((array) $payment->metadata, [
             'payment_email_evidence_id' => $item->id,
             'alias_learning_skipped' => true,
+            'manual_credit_review' => $hasCredit,
         ])])->save();
         $item->fill([
             'settled_payment_id' => $payment->id,
@@ -260,7 +276,15 @@ final class KnownPayerPaymentEvidenceSettlement
      * Use the canonical assisted eligibility list, not the proposal score or
      * an amount-based subset search, and require every explicitly named debt.
      */
-    private function settleMixed(BankStatement $bank, array $memberIds, array $aliasUserIds, ?Familia $family, array $categories, int $cents): ?Payment
+    private function settleMixed(
+        BankStatement $bank,
+        array $memberIds,
+        array $aliasUserIds,
+        ?Familia $family,
+        array $categories,
+        int $cents,
+        ?int $creditMinimumInvoices = null,
+    ): ?Payment
     {
         if ($bank->suggestions()->where('status', BankReconciliationSuggestion::STATUS_REJECTED)->exists()) {
             return null;
@@ -374,25 +398,55 @@ final class KnownPayerPaymentEvidenceSettlement
             $allocations[] = ['movement_id' => $movement->id, 'amount' => $amount / 100];
             $total += $amount;
         }
-        if ($total !== $cents || array_diff($categories, array_keys($covered)) !== []) {
+        if (array_diff($categories, array_keys($covered)) !== []) {
+            return null;
+        }
+        $createCredit = $creditMinimumInvoices !== null;
+        if ($createCredit) {
+            // The residual cannot be money intended for a different open debt.
+            // No future fees are selected by the canonical assisted context.
+            if ($total >= $cents || $invoices->count() < $creditMinimumInvoices
+                || ($creditMinimumInvoices === 1 && $invoices->count() !== 1)
+                || $eligibleInvoices->count() !== $invoices->count() || $eligibleMovements->isNotEmpty()
+                || FinancialEntry::query()->whereIn('user_id', $memberIds)->where('tipo', 'receita')
+                    ->whereNull('fatura_id')->where('valor_em_aberto', '>', 0)
+                    ->where(fn ($query) => $query->whereNull('origem_tipo')->orWhereNotIn('origem_tipo', ['account_credit', 'account_credit_usage']))
+                    ->whereNotIn('estado', ['pago', 'cancelado'])->exists()) {
+                return null;
+            }
+        } elseif ($total !== $cents) {
             return null;
         }
 
         $payment = $this->settlement->settleMixedAllocations($bank, $allocations, [
             'method' => 'transferencia',
             'source' => Payment::SOURCE_RECONCILIATION,
-            'user_id' => $proposal->user_id,
+            // For a family credit the payment has family scope, not the
+            // particular alias user. The canonical credit service inherits it.
+            'user_id' => $createCredit && $family ? null : $proposal->user_id,
             'family_id' => $family?->id,
-            'create_credit' => false,
+            'create_credit' => $createCredit,
             'map_rule' => 'suggestion_assisted_allocation',
             'map_metadata' => [
                 'suggestion_id' => $proposal->id,
                 'automatic_mixed_allocation' => true,
                 'categories' => $categories,
+                'automatic_credit_cents' => $createCredit ? $cents - $total : 0,
             ],
         ]);
+        if ($createCredit) {
+            $credits = $payment->credits()->limit(2)->get();
+            $credit = $credits->count() === 1 ? $credits->first() : null;
+            if (! $credit || (int) round((float) $credit->amount * 100) !== $cents - $total
+                || $credit->family_id !== $family?->id
+                || $credit->user_id !== ($family ? null : $memberIds[0])
+                || (float) $payment->unallocated_amount !== 0.0) {
+                throw ValidationException::withMessages(['credit' => 'O crédito não corresponde ao excedente e ao titular validados.']);
+            }
+        }
         $proposal->update(['metadata' => array_merge((array) $proposal->metadata, [
             'automatic_mixed_allocations' => $allocations,
+            'automatic_credit_cents' => $createCredit ? $cents - $total : 0,
         ])]);
         $this->suggestions->finalizeConfirmedSuggestion($proposal, null, $payment->user_id, $payment->family_id, $bank, false);
 
