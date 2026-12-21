@@ -164,6 +164,25 @@ class FiscalDocumentRequestController extends Controller
 
     public function markInProgress(Request $request, FiscalDocumentRequest $fiscalDocumentRequest): JsonResponse
     {
+        if ($request->has('payment_receipt_preview')) {
+            abort_unless(
+                app(\App\Services\AccessControl\AdministratorAuthority::class)->isAdministrator($request->user())
+                || app(\App\Services\AccessControl\UserTypeAccessControlService::class)
+                    ->canAccessPermission($request->user(), 'financeiro.dashboard', 'edit', requireExplicit: true),
+                403
+            );
+            $request->validate(['payment_receipt_preview' => ['required', 'accepted']]);
+            $plan = app(\App\Services\Financeiro\FiscalDocumentIssuePreflightService::class)
+                ->groupedReceiptPreview($fiscalDocumentRequest);
+            if (! $plan) {
+                throw \Illuminate\Validation\ValidationException::withMessages([
+                    'payment_receipt_preview' => 'Não foi possível identificar um único pagamento completo para este pedido.',
+                ]);
+            }
+
+            return response()->json(['data' => $plan])->header('Cache-Control', 'no-store');
+        }
+
         if ($request->has('credit_review')) {
             abort_unless(
                 app(\App\Services\AccessControl\AdministratorAuthority::class)->isAdministrator($request->user())

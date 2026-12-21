@@ -270,6 +270,22 @@ final class FiscalDocumentRequestProcessingCommandTest extends TestCase
     {
         \Illuminate\Support\Facades\Bus::fake();
         [$invoice, , $request] = $this->creditPendingChain();
+        $endpoint = route('financeiro.fiscal-document-requests.mark-in-progress', $request);
+        $this->actingAs(User::factory()->create())->postJson($endpoint, ['payment_receipt_preview' => true])->assertForbidden();
+        $operator = User::factory()->admin()->create();
+        $preview = $this->actingAs($operator)->postJson($endpoint, ['payment_receipt_preview' => true])
+            ->assertOk()->assertJsonPath('data.total_received_cents', 3500)
+            ->assertJsonPath('data.lines_total_cents', 3500)
+            ->assertJsonPath('data.safe_to_issue', false)->json('data');
+        $creditLine = collect($preview['lines'])->firstWhere('kind', 'credit');
+        $this->assertSame(500, $creditLine['amount_cents']);
+        $this->assertSame('Donativo', $creditLine['requested_article']);
+        $this->assertTrue($creditLine['classification_needs_confirmation']);
+        $credit = \App\Models\AccountCredit::query()->findOrFail($creditLine['credit_id']);
+        $credit->update(['status' => \App\Models\AccountCredit::STATUS_USED, 'remaining_amount' => 0]);
+        $this->assertSame($preview, $this->postJson($endpoint, ['payment_receipt_preview' => true])->assertOk()->json('data'));
+        $this->assertSame('pending', $request->fresh()->status);
+
         $approval = app(\App\Services\Financeiro\FiscalCreditApprovalService::class);
         $approval->approve($request, User::factory()->admin()->create()->id, $approval->preview($request)['token']);
         config(['fiscal.auto_approved_credit_enabled' => true, 'fiscal.auto_exact_bank_receipt_enabled' => true]);
