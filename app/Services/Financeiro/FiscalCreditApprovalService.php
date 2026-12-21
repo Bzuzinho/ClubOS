@@ -76,6 +76,15 @@ final class FiscalCreditApprovalService
         }
     }
 
+    public function hasCurrentApproval(FiscalDocumentRequest $request): bool
+    {
+        try {
+            return $this->isApproved($request, $this->paymentForRequest($request));
+        } catch (ValidationException) {
+            return false;
+        }
+    }
+
     private function paymentForRequest(FiscalDocumentRequest $request): Payment
     {
         $ids = PaymentAllocation::query()->confirmed()->where('invoice_id', $request->invoice_id)
