@@ -37,6 +37,11 @@ type CreditReview = {
 };
 
 type PaymentReceiptPlan = {
+  request_id: string;
+  approval_eligible: boolean;
+  approval_token: string | null;
+  approval_current: boolean;
+  customer: { name: string; tax_number: string } | null;
   total_received_cents: number;
   lines_total_cents: number;
   lines: { description: string; amount_cents: number; requested_article: string | null; classification_needs_confirmation: boolean }[];
@@ -622,9 +627,37 @@ export function FiscalDocumentsTab({ fiscalRequests: allRequests }: FiscalDocume
       });
       const result = await parseJsonResponse(response);
       if (!response.ok) throw new Error(result?.errors?.payment_receipt_preview?.[0] || result?.message || 'Não foi possível preparar o pagamento.');
-      setPaymentPlan(result.data);
+      setPaymentPlan({ ...result.data, request_id: id });
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Não foi possível preparar o pagamento.');
+    } finally {
+      setSubmitting(null);
+    }
+  };
+
+  const approvePaymentPlan = async () => {
+    if (!paymentPlan?.approval_eligible || !paymentPlan.approval_token || submitting) return;
+    if (!window.confirm('Confirma a composição integral e a classificação fiscal dos artigos apresentados? Esta ação não emite nem envia o recibo.')) return;
+    setSubmitting('payment-approve');
+    try {
+      const response = await fetch(route('financeiro.fiscal-document-requests.mark-in-progress', paymentPlan.request_id), {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: {
+          Accept: 'application/json',
+          'Content-Type': 'application/json',
+          'X-CSRF-TOKEN': getCsrfToken(),
+          'X-Requested-With': 'XMLHttpRequest',
+        },
+        body: JSON.stringify({ payment_receipt_preview: true, approve_group: true, token: paymentPlan.approval_token }),
+      });
+      const result = await parseJsonResponse(response);
+      if (!response.ok) throw new Error(result?.errors?.payment_receipt_preview?.[0] || result?.message || 'Não foi possível confirmar a composição.');
+      setPaymentPlan({ ...result.data, request_id: paymentPlan.request_id });
+      toast.success('Composição fiscal confirmada. Nenhum documento foi emitido.');
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Não foi possível confirmar a composição.');
+      setPaymentPlan(null);
     } finally {
       setSubmitting(null);
     }
@@ -708,7 +741,7 @@ export function FiscalDocumentsTab({ fiscalRequests: allRequests }: FiscalDocume
 
   return (
     <div className="space-y-4">
-      <Dialog open={paymentPlan !== null} onOpenChange={(open) => { if (!open) setPaymentPlan(null); }}>
+      <Dialog open={paymentPlan !== null} onOpenChange={(open) => { if (!open && !submitting) setPaymentPlan(null); }}>
         <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-lg">
           <DialogHeader>
             <DialogTitle>Recibo do pagamento completo</DialogTitle>
@@ -717,17 +750,22 @@ export function FiscalDocumentsTab({ fiscalRequests: allRequests }: FiscalDocume
           {paymentPlan && (
             <>
               <div className="flex items-center justify-between gap-2 text-sm"><span>Total recebido</span><strong>{formatCurrency(paymentPlan.total_received_cents / 100)}</strong></div>
+              {paymentPlan.customer && <div className="text-sm">Destinatário: <strong>{paymentPlan.customer.name}</strong> · NIF {paymentPlan.customer.tax_number}</div>}
               <ul className="divide-y rounded-md border">
                 {paymentPlan.lines.map((line, index) => (
                   <li key={index} className="space-y-1 p-3 text-sm">
                     <div className="flex justify-between gap-2"><strong>{line.description}</strong><strong>{formatCurrency(line.amount_cents / 100)}</strong></div>
-                    <div className="text-muted-foreground">{line.requested_article ? 'Artigo proposto: ' + line.requested_article : 'Artigo por determinar'}{line.classification_needs_confirmation ? ' — por confirmar' : ''}</div>
+                    <div className="text-muted-foreground">{line.requested_article ? 'Artigo proposto: ' + line.requested_article : 'Artigo por determinar'}{line.classification_needs_confirmation && !paymentPlan.approval_current ? ' — por confirmar' : ''}</div>
                   </li>
                 ))}
               </ul>
               <div className="flex items-center justify-between gap-2 text-sm"><span>Total das linhas</span><strong>{formatCurrency(paymentPlan.lines_total_cents / 100)}</strong></div>
-              {paymentPlan.issues.length > 0 && <ul className="list-disc space-y-1 pl-5 text-sm text-muted-foreground">{paymentPlan.issues.map((issue) => <li key={issue}>{PAYMENT_PLAN_ISSUES[issue] ?? 'Confirmar os dados do pagamento.'}</li>)}</ul>}
-              <DialogFooter><Button type="button" variant="outline" onClick={() => setPaymentPlan(null)}>Fechar</Button></DialogFooter>
+              {paymentPlan.issues.length > 0 && <ul className="list-disc space-y-1 pl-5 text-sm text-muted-foreground">{paymentPlan.issues.filter(issue => !paymentPlan.approval_current || issue !== 'fiscal_classification_needs_confirmation').map((issue) => <li key={issue}>{PAYMENT_PLAN_ISSUES[issue] ?? 'Confirmar os dados do pagamento.'}</li>)}</ul>}
+              {paymentPlan.approval_current && <p className="text-sm font-medium">Composição confirmada. A emissão agrupada ainda não está automatizada.</p>}
+              <DialogFooter>
+                <Button type="button" variant="outline" disabled={!!submitting} onClick={() => setPaymentPlan(null)}>Fechar</Button>
+                {paymentPlan.approval_eligible && !paymentPlan.approval_current && <Button type="button" disabled={!!submitting} onClick={() => void approvePaymentPlan()}>Confirmar composição</Button>}
+              </DialogFooter>
             </>
           )}
         </DialogContent>

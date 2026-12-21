@@ -413,6 +413,66 @@ class ReceiptImportFlowTest extends TestCase
         $this->assertSame($original, $counts());
     }
 
+    public function test_grouped_receipt_approval_binds_the_full_bank_amount_and_never_issues(): void
+    {
+        \Illuminate\Support\Facades\Http::preventStrayRequests();
+        \Illuminate\Support\Facades\Mail::fake();
+        \Illuminate\Support\Facades\Bus::fake();
+        $actor = User::factory()->admin()->create();
+        [$a, $b, $c] = $this->createInvoicesForUser([30, 20, 10], '123456789');
+        $b->update(['tipo' => 'inscricao']);
+        $c->update(['tipo' => 'material']);
+        $bank = $this->createBankStatement(65, 'Mensalidade, inscrição, material e crédito');
+        $payment = app(\App\Services\Financeiro\FinancialSettlementService::class)->settleInvoices([
+            ['invoice_id' => $a->id, 'amount' => 30],
+            ['invoice_id' => $b->id, 'amount' => 20],
+            ['invoice_id' => $c->id, 'amount' => 10],
+        ], ['bank_statement_id' => $bank->id, 'created_by' => $actor->id, 'create_credit' => true]);
+        $requests = \App\Models\FiscalDocumentRequest::query()->whereIn('invoice_id', [$a->id, $b->id, $c->id])->orderBy('id')->get();
+        $this->assertCount(3, $requests);
+        foreach ($requests as $row) {
+            $row->update(['status' => 'pending', 'customer_tax_number' => '123456789', 'customer_name' => 'Socio Pagamentos']);
+        }
+        $url = fn ($row) => route('financeiro.fiscal-document-requests.mark-in-progress', $row);
+        $preview = ['payment_receipt_preview' => true];
+        $this->actingAs(User::factory()->create())->postJson($url($requests->first()), $preview)->assertForbidden();
+        $this->actingAs($actor);
+        $plan = $this->postJson($url($requests->first()), $preview)->assertOk()
+            ->assertJsonPath('data.total_received_cents', 6500)->assertJsonPath('data.lines_total_cents', 6500)
+            ->assertJsonPath('data.approval_eligible', true)->assertJsonPath('data.approval_current', false)
+            ->assertJsonPath('data.safe_to_issue', false)->json('data');
+        $this->assertSame(1500, collect($plan['lines'])->where('requested_article', 'Donativo')->sum('amount_cents'));
+        $this->assertSame(3000, collect($plan['lines'])->where('requested_article', 'Mensalidade')->sum('amount_cents'));
+        $this->assertSame(2000, collect($plan['lines'])->where('requested_article', 'Inscrição')->sum('amount_cents'));
+        $this->assertNull(data_get($payment->fresh()->metadata, 'grouped_fiscal_approval'));
+        $token = $plan['approval_token'];
+        $this->postJson($url($requests->last()), $preview)->assertOk()->assertJsonPath('data.approval_token', $token);
+        $approve = $preview + ['approve_group' => true, 'token' => $token];
+
+        $changed = $requests->last();
+        $changed->update(['customer_tax_number' => '987654321']);
+        $this->postJson($url($requests->first()), $approve)->assertUnprocessable();
+        $changed->update(['customer_tax_number' => '123456789']);
+        $this->postJson($url($requests->first()), $approve)->assertOk()->assertJsonPath('data.approval_current', true);
+        $stored = data_get($payment->fresh()->metadata, 'grouped_fiscal_approval');
+        $this->assertSame($actor->id, $stored['approved_by']);
+        $this->postJson($url($requests->last()), $approve)->assertOk()->assertJsonPath('data.approval_current', true);
+        $this->assertSame($stored, data_get($payment->fresh()->metadata, 'grouped_fiscal_approval'));
+        $changed->update(['description' => 'Descrição revista']);
+        $this->postJson($url($requests->last()), $preview)->assertOk()->assertJsonPath('data.approval_current', false);
+        $this->postJson($url($requests->first()), $approve)->assertUnprocessable();
+        foreach ($requests as $row) {
+            $this->assertSame('pending', $row->fresh()->status);
+            $this->assertNull($row->fresh()->external_document_number);
+        }
+        $this->assertSame(5.0, (float) $payment->credits()->sole()->amount);
+        $this->assertDatabaseCount('payments', 1);
+        $this->assertDatabaseCount('payment_allocations', 3);
+        $this->assertDatabaseCount('receipt_import_items', 0);
+        \Illuminate\Support\Facades\Http::assertNothingSent();
+        \Illuminate\Support\Facades\Mail::assertNothingSent();
+    }
+
     public function test_grouped_paid_original_links_every_obligation_and_credit_without_new_settlement(): void
     {
         $this->assertGroupedOriginalFlow(false);
