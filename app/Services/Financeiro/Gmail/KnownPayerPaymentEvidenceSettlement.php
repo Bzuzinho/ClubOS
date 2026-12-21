@@ -153,7 +153,9 @@ final class KnownPayerPaymentEvidenceSettlement
             || ($family
                 ? ($proposal->user_id && ! $userIds->contains($proposal->user_id))
                 : $proposal->user_id !== $memberIds->first())
-            || (int) $proposal->score !== 100 || ! in_array('confirmed_alias', $proposal->matched_rules ?? [], true)
+            || (int) $proposal->score !== 100
+            || ! array_intersect(['confirmed_alias', 'repository_match'], $proposal->matched_rules ?? [])
+            || in_array('ambiguous_candidates', $proposal->matched_rules ?? [], true)
             || (int) round((float) $proposal->unallocated_amount * 100) !== 0
             || (int) round((float) $proposal->total_bank_amount * 100) !== $cents
             || ($single ? count($allocations) !== 1 : count($allocations) < 2)
