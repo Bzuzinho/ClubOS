@@ -232,7 +232,8 @@ final class FiscalDocumentRequestProcessingCommandTest extends TestCase
             'valor_por_conciliar' => 0, 'conciliacao_status' => 'reconciled',
         ]);
         $payment->update(['bank_statement_id' => $bank->id, 'amount' => 35, 'unallocated_amount' => 5]);
-        $request->update(['bank_statement_id' => $bank->id]);
+        // The invoice observer may have created the request before the bank link.
+        $this->assertNull($request->bank_statement_id);
         app(\App\Services\Financeiro\AccountCreditService::class)->createFromPaymentOverpayment($payment);
         $evidence = \App\Models\PaymentEmailEvidence::query()->create([
             'mailbox' => 'club@example.test', 'provider_id' => 'credit-approval-test',
@@ -248,7 +249,9 @@ final class FiscalDocumentRequestProcessingCommandTest extends TestCase
         $approval = app(\App\Services\Financeiro\FiscalCreditApprovalService::class);
         $this->assertTrue($guard->requiresManualReview($request));
         $endpoint = route('financeiro.fiscal-document-requests.mark-in-progress', $request);
-        $this->actingAs(User::factory()->create())->postJson($endpoint, ['credit_review' => 'preview'])->assertForbidden();
+        $unconfigured = User::factory()->create();
+        $this->actingAs($unconfigured)->postJson($endpoint, ['credit_review' => 'preview'])->assertForbidden();
+        $this->postJson($endpoint, ['credit_review' => 'approve', 'token' => str_repeat('a', 64)])->assertForbidden();
         $preview = $this->actingAs($actor)->postJson($endpoint, ['credit_review' => 'preview'])
             ->assertOk()->json('data');
         $this->assertSame(3500, $preview['paid_cents']);
@@ -264,6 +267,16 @@ final class FiscalDocumentRequestProcessingCommandTest extends TestCase
         $this->assertSame($saved, data_get($payment->fresh()->metadata, 'fiscal_credit_approval'));
         $this->assertFalse($guard->requiresManualReview($request->fresh()));
         $this->assertSame(FiscalDocumentRequest::STATUS_PENDING, $request->fresh()->status);
+
+        $wrongBank = \App\Models\BankStatement::query()->create([
+            'conta' => 'TEST', 'data_movimento' => '2026-06-11', 'descricao' => 'Outra transferência',
+            'valor' => 35, 'conciliado' => false,
+        ]);
+        $request->update(['bank_statement_id' => $wrongBank->id]);
+        $this->assertTrue($guard->requiresManualReview($request->fresh()));
+        $this->postJson($endpoint, ['credit_review' => 'preview'])->assertUnprocessable();
+        $request->update(['bank_statement_id' => null]);
+        $this->assertFalse($guard->requiresManualReview($request->fresh()));
 
         InvoiceItem::query()->where('fatura_id', $invoice->id)->update(['descricao' => 'Descrição alterada']);
         $this->assertTrue($guard->requiresManualReview($request->fresh()));
