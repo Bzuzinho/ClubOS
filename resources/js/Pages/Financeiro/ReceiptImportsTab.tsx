@@ -347,7 +347,7 @@ export function ReceiptImportsTab({ canEdit }: ReceiptImportsTabProps) {
       family_id: item.family_id ?? '',
       amounts: item.amounts ?? {},
       user_id: item.user_id ?? '',
-      invoice_ids: item.invoice_ids ?? (item.invoice_id ? [item.invoice_id] : []),
+      invoice_ids: item.link_paid ? (item.invoice_id ? [item.invoice_id] : []) : (item.invoice_ids ?? (item.invoice_id ? [item.invoice_id] : [])),
       bank_statement_id: item.bank_statement_id ?? '',
       numero_recibo: item.numero_recibo ?? '',
       recibo_emitido_em: item.recibo_emitido_em ?? '',
@@ -604,6 +604,10 @@ export function ReceiptImportsTab({ canEdit }: ReceiptImportsTabProps) {
                   </TableCell>
                   <TableCell label="Banco">
                     <div>{item.link_paid ? 'Pagamento existente' : item.bank_statement?.descricao || '-'}</div>
+                    {item.paid_group && <div className="space-y-1 text-xs text-muted-foreground">
+                      <div>{item.paid_group.invoice_ids.length} obrigações · {formatCurrency(item.paid_group.total_cents / 100)}</div>
+                      {item.paid_group.lines.map((line, index) => <div key={index}>{line.description}: {formatCurrency(line.amount_cents / 100)}</div>)}
+                    </div>}
                     <div className="text-xs text-muted-foreground">
                       {item.bank_statement ? `${formatCurrency(item.bank_statement.valor)} | pendente ${formatCurrency(item.bank_statement.valor_por_conciliar)}` : '-'}
                     </div>
@@ -694,9 +698,9 @@ export function ReceiptImportsTab({ canEdit }: ReceiptImportsTabProps) {
                   ...current, link_paid: event.target.value === 'paid', invoice_ids: [], amounts: {}, family_id: '', bank_statement_id: '',
                 }))}>
                 <option value="settle">Liquidar operações em aberto</option>
-                <option value="paid">Anexar a uma operação paga</option>
+                <option value="paid">Anexar a um pagamento existente</option>
               </select>
-              {editForm.link_paid && <p className="text-sm">Confirme o número e a data do PDF. O pedido fiscal elegível ficará registado como emitido, sem novo pagamento.</p>}
+              {editForm.link_paid && <p className="text-sm">Confirme o número e a data do PDF. Se a operação pertencer a um pagamento agrupado, todas as obrigações serão propostas automaticamente, sem nova liquidação.</p>}
               <Label>Utilizador</Label>
               <select className="w-full rounded-md border px-3 py-2 text-sm" value={editForm.user_id} onChange={(event) => setEditForm((current) => ({ ...current, user_id: event.target.value, invoice_ids: [], family_id: '', amounts: {} }))}>
                 <option value="">Selecionar...</option>

@@ -48,7 +48,7 @@ class ReceiptCommitService
             }
 
             foreach ($items as $item) {
-                if (($reviews !== null || !empty($item->metadata['amounts']) || !empty($item->metadata['family_id']))
+                if (($reviews !== null || !empty($item->metadata['amounts']) || !empty($item->metadata['family_id']) || !empty($item->metadata['paid_group']))
                     && ($reviews[$item->id] ?? null) !== $item->reviewHash()) {
                     throw ValidationException::withMessages(['items' => 'A distribuição foi alterada. Atualize e reveja os montantes antes de confirmar.']);
                 }

@@ -228,6 +228,7 @@ export interface ReceiptImportItem {
   owners?: Record<string, string>;
   review_hash?: string;
   link_paid?: boolean;
+  paid_group?: { invoice_ids: string[]; total_cents: number; credit_cents: number; lines: { description: string; amount_cents: number }[] } | null;
   notes?: string | null;
   invoice_ids?: string[];
   id: string;

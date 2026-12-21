@@ -313,6 +313,7 @@ class ReceiptImportController extends Controller
             'amounts' => $item->metadata['amounts'] ?? [],
             'review_hash' => $item->reviewHash(),
             'link_paid' => $linkPaid,
+            'paid_group' => $item->metadata['paid_group'] ?? null,
             'notes' => $item->metadata['review_notes'] ?? null,
             'invoice_ids' => $item->metadata['invoice_ids'] ?? array_values(array_filter([$item->invoice_id])),
             'bank_statement_id' => $item->bank_statement_id,

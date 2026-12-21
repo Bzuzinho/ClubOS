@@ -115,6 +115,17 @@ class ReceiptMatchingService
                 $item->invoice_id = $ids[0] ?? null;
                 $item->metadata = array_merge($item->metadata ?? [], ['invoice_ids' => $ids, 'family_id' => $family, 'amounts' => $amounts]);
             }
+            // The operator chooses an anchor, not an arbitrary partial list.
+            // Recompute the paid group every edit; never trust submitted IDs.
+            $metadata = (array) $item->metadata;
+            unset($metadata['paid_group']);
+            $item->metadata = $metadata;
+            if (($metadata['link_paid'] ?? false) && $item->invoice_id) {
+                $group = app(PaidReceiptGroupLinkService::class)->preview($item);
+                if ($group) {
+                    $item->metadata = array_merge($metadata, ['paid_group' => $group, 'invoice_ids' => $group['invoice_ids']]);
+                }
+            }
             $item->status = !$item->user_id ? ReceiptImportItem::STATUS_NEEDS_USER
                 : ($item->invoice_id ? ReceiptImportItem::STATUS_MATCHED : ReceiptImportItem::STATUS_NEEDS_INVOICE);
             $item->save();

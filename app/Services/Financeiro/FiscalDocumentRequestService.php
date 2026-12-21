@@ -313,14 +313,18 @@ class FiscalDocumentRequestService
 
     public function markInProgress(FiscalDocumentRequest $request, ?string $userId = null): FiscalDocumentRequest
     {
-        $request->fill([
-            'status' => FiscalDocumentRequest::STATUS_IN_PROGRESS,
-            'handled_by' => $userId,
-            'handled_at' => now(),
-        ]);
-        $request->save();
+        return DB::transaction(function () use ($request, $userId): FiscalDocumentRequest {
+            $request = FiscalDocumentRequest::query()->lockForUpdate()->findOrFail($request->id);
+            $this->ensureNotGrouped($request);
+            $request->fill([
+                'status' => FiscalDocumentRequest::STATUS_IN_PROGRESS,
+                'handled_by' => $userId,
+                'handled_at' => now(),
+            ]);
+            $request->save();
 
-        return $request->refresh();
+            return $request->refresh();
+        });
     }
 
     public function markIssued(FiscalDocumentRequest $request, array $data, ?string $userId = null): FiscalDocumentRequest
@@ -333,6 +337,7 @@ class FiscalDocumentRequestService
                 ->lockForUpdate()
                 ->firstOrFail();
 
+            $this->ensureNotGrouped($lockedRequest);
             $this->ensureExistingDocumentIdentityMatches($lockedRequest, $data);
 
             $lockedInvoice = null;
@@ -386,21 +391,25 @@ class FiscalDocumentRequestService
 
     public function markCancelled(FiscalDocumentRequest $request, ?string $reason = null, ?string $userId = null): FiscalDocumentRequest
     {
-        if (! $this->requestHasRegisteredDocument($request)) {
-            throw ValidationException::withMessages([
-                'request' => self::CANCEL_WITHOUT_DOCUMENT_MESSAGE,
+        return DB::transaction(function () use ($request, $reason, $userId): FiscalDocumentRequest {
+            $request = FiscalDocumentRequest::query()->lockForUpdate()->findOrFail($request->id);
+            $this->ensureNotGrouped($request);
+            if (! $this->requestHasRegisteredDocument($request)) {
+                throw ValidationException::withMessages([
+                    'request' => self::CANCEL_WITHOUT_DOCUMENT_MESSAGE,
+                ]);
+            }
+
+            $request->fill([
+                'status' => FiscalDocumentRequest::STATUS_CANCELLED,
+                'handled_by' => $userId,
+                'handled_at' => now(),
+                'last_error' => $reason,
             ]);
-        }
+            $request->save();
 
-        $request->fill([
-            'status' => FiscalDocumentRequest::STATUS_CANCELLED,
-            'handled_by' => $userId,
-            'handled_at' => now(),
-            'last_error' => $reason,
-        ]);
-        $request->save();
-
-        return $request->refresh();
+            return $request->refresh();
+        });
     }
 
     public function requestHasRegisteredDocument(FiscalDocumentRequest $request): bool
@@ -410,16 +419,29 @@ class FiscalDocumentRequestService
 
     public function markErrorData(FiscalDocumentRequest $request, string $error, ?string $notes = null, ?string $userId = null): FiscalDocumentRequest
     {
-        $request->fill([
-            'status' => FiscalDocumentRequest::STATUS_ERROR_DATA,
-            'handled_by' => $userId,
-            'handled_at' => now(),
-            'last_error' => $error,
-            'notes' => $notes ?? $request->notes,
-        ]);
-        $request->save();
+        return DB::transaction(function () use ($request, $error, $notes, $userId): FiscalDocumentRequest {
+            $request = FiscalDocumentRequest::query()->lockForUpdate()->findOrFail($request->id);
+            $this->ensureNotGrouped($request);
+            $request->fill([
+                'status' => FiscalDocumentRequest::STATUS_ERROR_DATA,
+                'handled_by' => $userId,
+                'handled_at' => now(),
+                'last_error' => $error,
+                'notes' => $notes ?? $request->notes,
+            ]);
+            $request->save();
 
-        return $request->refresh();
+            return $request->refresh();
+        });
+    }
+
+    private function ensureNotGrouped(FiscalDocumentRequest $request): void
+    {
+        if (data_get($request->metadata, 'grouped_receipt.payment_id')) {
+            throw ValidationException::withMessages([
+                'request' => 'Este recibo abrange várias obrigações. A alteração isolada não é permitida.',
+            ]);
+        }
     }
 
     private function buildInvoicePayload(Invoice $invoice): array
