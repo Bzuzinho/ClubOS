@@ -1,0 +1,162 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Services\Financeiro;
+
+use App\Models\AccountCredit;
+use App\Models\BankStatement;
+use App\Models\FiscalDocumentRequest;
+use App\Models\Invoice;
+use App\Models\Payment;
+use App\Models\PaymentAllocation;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
+
+/** Approve the exact composition of one bank receipt, never issue a document. */
+final class FiscalGroupedReceiptApprovalService
+{
+    public function __construct(private readonly FiscalDocumentIssuePreflightService $preflight) {}
+
+    public function preview(FiscalDocumentRequest $request): ?array
+    {
+        $plan = $this->preflight->groupedReceiptPreview($request);
+        if (! $plan) {
+            return null;
+        }
+        $payment = Payment::query()->confirmed()->find($plan['payment_id']);
+        $facts = $payment ? $this->facts($request, $payment, $plan) : null;
+        $token = $facts ? hash('sha256', json_encode($facts, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE)) : null;
+        $approval = data_get($payment?->metadata, 'grouped_fiscal_approval');
+
+        return $plan + [
+            'approval_eligible' => $token !== null,
+            'approval_token' => $token,
+            'approval_current' => $token !== null && $token === data_get($approval, 'token')
+                && filled(data_get($approval, 'approved_by')) && filled(data_get($approval, 'approved_at')),
+            'customer' => $facts['customer'] ?? null,
+        ];
+    }
+
+    public function approve(FiscalDocumentRequest $request, string $actorId, string $token): array
+    {
+        return DB::transaction(function () use ($request, $actorId, $token): array {
+            $initial = $this->preflight->groupedReceiptPreview($request->fresh());
+            $payment = Payment::query()->confirmed()->find($initial['payment_id'] ?? null);
+            if (! $payment || ! $payment->bank_statement_id) {
+                $this->invalid();
+            }
+            // Same order as attaching a paid grouped original; re-read under locks.
+            BankStatement::query()->whereKey($payment->bank_statement_id)->lockForUpdate()->first();
+            $payment = Payment::query()->confirmed()->lockForUpdate()->findOrFail($payment->id);
+            $allocations = PaymentAllocation::withTrashed()->where('payment_id', $payment->id)->orderBy('id')->lockForUpdate()->get();
+            AccountCredit::withTrashed()->where('payment_id', $payment->id)->orderBy('id')->lockForUpdate()->get();
+            $invoiceIds = $allocations->pluck('invoice_id')->filter()->unique();
+            Invoice::query()->whereIn('id', $invoiceIds)->orderBy('id')->lockForUpdate()->get();
+            FiscalDocumentRequest::withTrashed()->whereIn('invoice_id', $invoiceIds)->orderBy('id')->lockForUpdate()->get();
+
+            $preview = $this->preview($request->fresh());
+            if (! $preview || $preview['payment_id'] !== $payment->id || ! $preview['approval_eligible']
+                || ! hash_equals($preview['approval_token'], $token)) {
+                $this->invalid();
+            }
+            if (! $preview['approval_current']) {
+                $payment->forceFill(['metadata' => array_merge((array) $payment->metadata, [
+                    'grouped_fiscal_approval' => [
+                        'token' => $token,
+                        'approved_by' => $actorId,
+                        'approved_at' => now()->toIso8601String(),
+                    ],
+                ])])->save();
+            }
+
+            return $this->preview($request->fresh());
+        }, 3);
+    }
+
+    private function facts(FiscalDocumentRequest $request, Payment $payment, array $plan): ?array
+    {
+        if (array_diff($plan['issues'], ['fiscal_classification_needs_confirmation'])
+            || ! $payment->bank_statement_id || ! $payment->payment_date
+            || filled(data_get($payment->metadata, 'receipt_import_item_id'))
+            || filled(data_get($payment->metadata, 'grouped_fiscal_receipt.receipt_item_id'))) {
+            return null;
+        }
+        // Initially only fully paid invoices of one holder; never approve an
+        // unsupported partial, multi-holder or direct-entry distribution.
+        $allocations = PaymentAllocation::withTrashed()->where('payment_id', $payment->id)->orderBy('id')->get();
+        $credits = AccountCredit::withTrashed()->where('payment_id', $payment->id)->orderBy('id')->get();
+        if ($allocations->isEmpty() || $allocations->count() > 100
+            || ($allocations->count() === 1 && $credits->isEmpty())
+            || $allocations->pluck('invoice_id')->unique()->count() !== $allocations->count()
+            || $allocations->contains(fn ($row) => $row->trashed() || $row->status !== PaymentAllocation::STATUS_CONFIRMED
+                || ! $row->invoice_id || $row->financial_entry_id || $this->cents($row->amount) <= 0)
+            || $credits->contains(fn ($row) => $row->trashed() || $row->status === AccountCredit::STATUS_CANCELLED
+                || $row->source !== AccountCredit::SOURCE_PAYMENT_OVERALLOCATION
+                || $row->user_id !== $payment->user_id || $row->family_id !== $payment->family_id
+                || $this->cents($row->amount) <= 0)) {
+            return null;
+        }
+        $bank = BankStatement::query()->find($payment->bank_statement_id);
+        $invoices = Invoice::query()->whereIn('id', $allocations->pluck('invoice_id'))->get()->keyBy('id');
+        $requests = FiscalDocumentRequest::withTrashed()->whereIn('invoice_id', $invoices->keys())
+            ->whereIn('document_type', ['receipt', 'invoice_receipt'])->orderBy('id')->get();
+        if (! $bank || ! $bank->data_movimento || $invoices->count() !== $allocations->count()
+            || $requests->count() !== $allocations->count() || $requests->pluck('invoice_id')->unique()->count() !== $requests->count()
+            || ! $requests->contains('id', $request->id)) {
+            return null;
+        }
+        $identity = null;
+        $requestFacts = [];
+        foreach ($allocations as $row) {
+            $invoice = $invoices->get($row->invoice_id);
+            $fiscal = $requests->firstWhere('invoice_id', $row->invoice_id);
+            $amount = $this->cents($row->amount);
+            if (! $invoice || ! $fiscal || $invoice->user_id !== $payment->user_id || $fiscal->user_id !== $payment->user_id
+                || $invoice->estado_pagamento !== 'pago' || $this->cents($invoice->valor_total) !== $amount
+                || $this->cents($invoice->valor_pago) !== $amount || $this->cents($invoice->valor_em_aberto) !== 0
+                || $invoice->receipt_import_item_id || filled($invoice->numero_recibo) || filled($invoice->recibo_pdf_path) || $invoice->recibo_emitido_em
+                || $fiscal->trashed() || $fiscal->status !== FiscalDocumentRequest::STATUS_PENDING || $fiscal->handled_at
+                || $fiscal->provider !== 'wintouch' || $this->cents($fiscal->amount) !== $amount
+                || ($fiscal->bank_statement_id && $fiscal->bank_statement_id !== $bank->id)
+                || (int) data_get($fiscal->metadata, 'automatic_issue.attempts', 0) > 0
+                || PaymentAllocation::query()->confirmed()->where('invoice_id', $invoice->id)->whereKeyNot($row->id)->exists()) {
+                return null;
+            }
+            $customer = $this->preflight->creditReviewSnapshot($fiscal)['provider_payload_preview']['customer'];
+            if (blank($fiscal->customer_name) || blank($fiscal->customer_tax_number)
+                || blank($customer['name']) || blank($customer['tax_number'])
+                || ($identity !== null && $identity !== $customer)) {
+                return null;
+            }
+            $identity = $customer;
+            $requestFacts[] = [
+                'request_id' => $fiscal->id, 'invoice_id' => $invoice->id,
+                'document_type' => $fiscal->document_type, 'amount_cents' => $amount,
+            ];
+        }
+
+        return [
+            'plan' => $plan,
+            'customer' => $identity,
+            'payment_id' => $payment->id, 'bank_id' => $bank->id,
+            'bank_date' => $bank->data_movimento->toDateString(),
+            'bank_account' => $bank->conta, 'bank_reference' => $bank->referencia,
+            'payment_date' => $payment->payment_date->toDateString(),
+            'user_id' => $payment->user_id, 'family_id' => $payment->family_id,
+            'requests' => $requestFacts,
+        ];
+    }
+
+    private function cents(mixed $value): int
+    {
+        return (int) round((float) $value * 100);
+    }
+
+    private function invalid(): never
+    {
+        throw ValidationException::withMessages([
+            'payment_receipt_preview' => 'A composição ou os dados fiscais mudaram, ou o pagamento ainda não é elegível. Reveja a proposta.',
+        ]);
+    }
+}

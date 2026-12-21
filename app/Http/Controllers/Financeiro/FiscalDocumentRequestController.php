@@ -171,9 +171,18 @@ class FiscalDocumentRequestController extends Controller
                     ->canAccessPermission($request->user(), 'financeiro.dashboard', 'edit', requireExplicit: true),
                 403
             );
-            $request->validate(['payment_receipt_preview' => ['required', 'accepted']]);
-            $plan = app(\App\Services\Financeiro\FiscalDocumentIssuePreflightService::class)
-                ->groupedReceiptPreview($fiscalDocumentRequest);
+            $validated = $request->validate([
+                'payment_receipt_preview' => ['required', 'accepted'],
+                'approve_group' => ['sometimes', 'accepted'],
+                'token' => ['required_with:approve_group', 'string', 'size:64'],
+            ]);
+            $approval = app(\App\Services\Financeiro\FiscalGroupedReceiptApprovalService::class);
+            $plan = isset($validated['approve_group'])
+                ? $approval->approve($fiscalDocumentRequest, $request->user()->id, $validated['token'])
+                : $approval->preview($fiscalDocumentRequest);
+            if (isset($validated['approve_group'])) {
+                $this->invalidateFinanceiroCaches();
+            }
             if (! $plan) {
                 throw \Illuminate\Validation\ValidationException::withMessages([
                     'payment_receipt_preview' => 'Não foi possível identificar um único pagamento completo para este pedido.',
