@@ -74,6 +74,8 @@ class ReceiptImportService
                     && hash_equals($existing->file_hash, $hash)
                     && $disk->exists($existing->storage_path)
                     && hash_equals($hash, hash('sha256', $disk->get($existing->storage_path)))) {
+                    $this->markProviderArchiveComplete($request, $existing);
+
                     return $existing;
                 }
                 $invalid();
@@ -130,8 +132,22 @@ class ReceiptImportService
                 'recibo_pdf_path' => $path,
             ])->save();
 
+            $this->markProviderArchiveComplete($request, $item);
+
             return $item;
         });
+    }
+
+    private function markProviderArchiveComplete(FiscalDocumentRequest $request, ReceiptImportItem $item): void
+    {
+        $request->forceFill(['metadata' => array_merge((array) $request->metadata, [
+            'receipt_archive' => [
+                'state' => 'completed',
+                'receipt_item_id' => $item->id,
+                'archived_at' => now()->toIso8601String(),
+                'attempts' => (int) data_get($request->metadata, 'receipt_archive.attempts', 0) + 1,
+            ],
+        ])])->save();
     }
 
     public function createBatchFromZip(UploadedFile $zipFile, User $actor, array $options = []): ReceiptImportBatch
