@@ -535,6 +535,7 @@ export type FiscalDocumentRequestPriority = 'low' | 'normal' | 'high' | 'urgent'
 
 export interface FiscalDocumentRequestInvoice {
   id: string;
+  tipo?: string | null;
   user_id?: string | null;
   valor_total?: number | string | null;
   estado_pagamento?: string | null;

@@ -22,7 +22,9 @@ final class FiscalPaymentReceiptCoverage
 
     public function inspect(FiscalDocumentRequest $request, Collection $payments): array
     {
-        $result = ['payment_total_cents' => null, 'bank_total_cents' => null,
+        $result = ['payment_id' => null, 'payment_total_cents' => null, 'bank_total_cents' => null,
+            'bank_verified' => false, 'proof_verified' => false, 'balance_verified' => false,
+            'payment_reversed' => false, 'credits' => [],
             'request_cents' => $this->cents($request->amount), 'proof_total_cents' => null, 'allocations' => [],
             'credit_cents' => 0, 'unallocated_cents' => 0, 'difference_cents' => null,
             'requires_review' => false, 'exact_bank_receipt' => false];
@@ -54,13 +56,31 @@ final class FiscalPaymentReceiptCoverage
         $bankMatches = (! $payment->bank_statement_id && ! $request->bank_statement_id) || ($bank && $bankTotal === $total
             && (! $request->bank_statement_id || $request->bank_statement_id === $bank->id));
         $only = $allocations->count() === 1 ? $allocations->first() : null;
+        $bankVerified = $bankMatches && $bank && $bank->conciliado && $bank->conciliacao_status === 'reconciled'
+            && $this->cents($bank->valor_conciliado) === $total
+            && $bank->valor_por_conciliar !== null && $this->cents($bank->valor_por_conciliar) === 0
+            && ! Payment::query()->confirmed()->where('bank_statement_id', $bank->id)->whereKeyNot($payment->id)->exists();
+        $reversed = $payment->reversals()->exists();
         $result = array_merge($result, [
+            'payment_id' => $payment->id,
             'payment_total_cents' => $total,
+            'bank_verified' => $bankVerified,
+            'proof_verified' => $proofMatches,
+            'balance_verified' => $total > 0 && $allocated + $credit + $unallocated === $total
+                && $allocated === $this->cents($payment->allocated_amount) && $unallocated >= 0,
+            'payment_reversed' => $reversed,
             'bank_total_cents' => $bankTotal,
             'allocations' => $allocations->map(fn (PaymentAllocation $row) => [
+                'allocation_id' => $row->id,
                 'invoice_id' => $row->invoice_id, 'financial_entry_id' => $row->financial_entry_id,
-                'type' => $row->invoice?->tipo ?? $row->financialEntry?->tipo ?? 'unknown',
+                'type' => $row->invoice?->tipo ?? $row->financialEntry?->categoria ?? 'unknown',
+                'description' => $row->invoice?->observacoes ?: ($row->financialEntry?->descricao ?: ($row->invoice?->tipo ?? 'Obrigação')),
+                'existing_document' => $row->invoice && (filled($row->invoice->numero_recibo)
+                    || filled($row->invoice->recibo_pdf_path) || $row->invoice->receipt_import_item_id || $row->invoice->recibo_emitido_em),
                 'amount_cents' => $this->cents($row->amount),
+            ])->all(),
+            'credits' => $credits->sortBy('id')->values()->map(fn ($row) => [
+                'id' => $row->id, 'amount_cents' => $this->cents($row->amount),
             ])->all(),
             'credit_cents' => $credit,
             'unallocated_cents' => $unallocated,
@@ -74,10 +94,7 @@ final class FiscalPaymentReceiptCoverage
         // The narrow automatic path is only for a fully settled, unique bank
         // movement and one currently paid monthly fee. All other cases need
         // a grouped document and an explicit fiscal classification.
-        $result['exact_bank_receipt'] = ! $result['requires_review'] && $bank
-            && $bank->conciliado && $bank->conciliacao_status === 'reconciled'
-            && $this->cents($bank->valor_conciliado) === $total
-            && $bank->valor_por_conciliar !== null && $this->cents($bank->valor_por_conciliar) === 0
+        $result['exact_bank_receipt'] = ! $result['requires_review'] && $bankVerified
             && $this->cents($payment->allocated_amount) === $total
             && $only?->invoice?->tipo === 'mensalidade'
             && $only->invoice->user_id === $request->user_id
@@ -85,8 +102,7 @@ final class FiscalPaymentReceiptCoverage
             && $this->cents($only->invoice->valor_total) === $total
             && $this->cents($only->invoice->valor_pago) === $total
             && $this->cents($only->invoice->valor_em_aberto) === 0
-            && ! $payment->reversals()->exists()
-            && ! Payment::query()->confirmed()->where('bank_statement_id', $bank->id)->whereKeyNot($payment->id)->exists()
+            && ! $reversed
             && ! PaymentAllocation::query()->confirmed()->where('invoice_id', $request->invoice_id)->whereKeyNot($only->id)->exists()
             && ! FiscalDocumentRequest::query()->where('invoice_id', $request->invoice_id)
                 ->whereIn('document_type', ['receipt', 'invoice_receipt'])->whereKeyNot($request->id)

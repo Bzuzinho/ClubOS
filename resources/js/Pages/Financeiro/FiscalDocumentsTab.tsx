@@ -36,6 +36,25 @@ type CreditReview = {
   token: string;
 };
 
+type PaymentReceiptPlan = {
+  total_received_cents: number;
+  lines_total_cents: number;
+  lines: { description: string; amount_cents: number; requested_article: string | null; classification_needs_confirmation: boolean }[];
+  issues: string[];
+};
+
+const PAYMENT_PLAN_ISSUES: Record<string, string> = {
+  payment_distribution_mismatch: 'A distribuição não corresponde ao valor recebido.',
+  payment_evidence_needs_review: 'Confirmar o extrato ou comprovativo.',
+  payment_reversed: 'O pagamento tem uma reversão.',
+  undistributed_amount: 'Existe valor por distribuir.',
+  already_documented_obligation: 'Uma obrigação já tem documento fiscal.',
+  fiscal_request_missing_or_ambiguous: 'Existem obrigações sem pedido fiscal inequívoco.',
+  obligation_allocation_needs_review: 'Conferir valor e associação da obrigação.',
+  fiscal_classification_needs_confirmation: 'Confirmar a classificação contabilística dos artigos assinalados.',
+  fiscal_recipient_or_document_needs_review: 'Confirmar destinatário fiscal e tipo de documento.',
+};
+
 type Filters = {
   status: string;
   documentType: string;
@@ -359,6 +378,7 @@ export function FiscalDocumentsTab({ fiscalRequests: allRequests }: FiscalDocume
   const [pagination, setPagination] = useState<PaginationMeta>(DEFAULT_PAGINATION);
   const [loading, setLoading] = useState(false);
   const [submitting, setSubmitting] = useState<string | null>(null);
+  const [paymentPlan, setPaymentPlan] = useState<PaymentReceiptPlan | null>(null);
   const [creditReview, setCreditReview] = useState<{ id: string; preview: CreditReview } | null>(null);
   const [selectedRequest, setSelectedRequest] = useState<FiscalDocumentRequest | null>(null);
   const [detailsOpen, setDetailsOpen] = useState(false);
@@ -586,6 +606,30 @@ export function FiscalDocumentsTab({ fiscalRequests: allRequests }: FiscalDocume
     );
   };
 
+  const openPaymentPlan = async (id: string) => {
+    setSubmitting('payment-preview');
+    try {
+      const response = await fetch(route('financeiro.fiscal-document-requests.mark-in-progress', id), {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: {
+          Accept: 'application/json',
+          'Content-Type': 'application/json',
+          'X-CSRF-TOKEN': getCsrfToken(),
+          'X-Requested-With': 'XMLHttpRequest',
+        },
+        body: JSON.stringify({ payment_receipt_preview: true }),
+      });
+      const result = await parseJsonResponse(response);
+      if (!response.ok) throw new Error(result?.errors?.payment_receipt_preview?.[0] || result?.message || 'Não foi possível preparar o pagamento.');
+      setPaymentPlan(result.data);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Não foi possível preparar o pagamento.');
+    } finally {
+      setSubmitting(null);
+    }
+  };
+
   const openCreditReview = async (id: string) => {
     setSubmitting('credit-preview');
     try {
@@ -618,7 +662,12 @@ export function FiscalDocumentsTab({ fiscalRequests: allRequests }: FiscalDocume
 
     return (
       <div className={`flex flex-wrap gap-2 ${align === 'end' ? 'justify-end' : ''}`}>
-        {request.manual_credit_review && request.status === 'pending' && !hasExternalDocument && (
+        {(request.payment_total_review || request.invoice?.tipo === 'material') && request.status !== 'issued' && !hasExternalDocument && (
+          <Button type="button" size="sm" disabled={submitting !== null} onClick={() => void openPaymentPlan(request.id)}>
+            Ver pagamento completo
+          </Button>
+        )}
+        {request.manual_credit_review && !request.payment_total_review && request.status === 'pending' && !hasExternalDocument && (
           <Button type="button" size="sm" disabled={submitting !== null} onClick={() => void openCreditReview(request.id)}>
             Validar excedente
           </Button>
@@ -659,6 +708,30 @@ export function FiscalDocumentsTab({ fiscalRequests: allRequests }: FiscalDocume
 
   return (
     <div className="space-y-4">
+      <Dialog open={paymentPlan !== null} onOpenChange={(open) => { if (!open) setPaymentPlan(null); }}>
+        <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle>Recibo do pagamento completo</DialogTitle>
+            <DialogDescription>Proposta de linhas para um único documento; ainda sem emissão.</DialogDescription>
+          </DialogHeader>
+          {paymentPlan && (
+            <>
+              <div className="flex items-center justify-between gap-2 text-sm"><span>Total recebido</span><strong>{formatCurrency(paymentPlan.total_received_cents / 100)}</strong></div>
+              <ul className="divide-y rounded-md border">
+                {paymentPlan.lines.map((line, index) => (
+                  <li key={index} className="space-y-1 p-3 text-sm">
+                    <div className="flex justify-between gap-2"><strong>{line.description}</strong><strong>{formatCurrency(line.amount_cents / 100)}</strong></div>
+                    <div className="text-muted-foreground">{line.requested_article ? 'Artigo proposto: ' + line.requested_article : 'Artigo por determinar'}{line.classification_needs_confirmation ? ' — por confirmar' : ''}</div>
+                  </li>
+                ))}
+              </ul>
+              <div className="flex items-center justify-between gap-2 text-sm"><span>Total das linhas</span><strong>{formatCurrency(paymentPlan.lines_total_cents / 100)}</strong></div>
+              {paymentPlan.issues.length > 0 && <ul className="list-disc space-y-1 pl-5 text-sm text-muted-foreground">{paymentPlan.issues.map((issue) => <li key={issue}>{PAYMENT_PLAN_ISSUES[issue] ?? 'Confirmar os dados do pagamento.'}</li>)}</ul>}
+              <DialogFooter><Button type="button" variant="outline" onClick={() => setPaymentPlan(null)}>Fechar</Button></DialogFooter>
+            </>
+          )}
+        </DialogContent>
+      </Dialog>
       <Dialog open={creditReview !== null} onOpenChange={(open) => { if (!open && !submitting) setCreditReview(null); }}>
         <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-lg">
           <DialogHeader>

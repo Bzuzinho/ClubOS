@@ -150,8 +150,8 @@ final class FiscalDocumentIssuePreflightCommandTest extends TestCase
             'status' => PaymentAllocation::STATUS_CONFIRMED,
             'allocated_at' => '2026-06-10 12:00:00',
         ]);
-        $this->pendingRequest($invoiceA, amount: 20);
-        $this->pendingRequest($invoiceB, amount: 30);
+        $requestA = $this->pendingRequest($invoiceA, amount: 20);
+        $requestB = $this->pendingRequest($invoiceB, amount: 30);
 
         $payload = $this->jsonPayload(['--payment' => $payment->id]);
 
@@ -172,6 +172,24 @@ final class FiscalDocumentIssuePreflightCommandTest extends TestCase
         $this->assertSame(0, $mixed['summary']['ready_count']);
         $this->assertSame(5000, $mixed['items'][0]['payment_receipt_coverage']['payment_total_cents']);
         $this->assertEqualsCanonicalizing(['mensalidade', 'material'], array_column($mixed['items'][0]['payment_receipt_coverage']['allocations'], 'type'));
+        $this->assertCount(1, $mixed['payment_receipt_plans']);
+        $plan = $mixed['payment_receipt_plans'][0];
+        $this->assertSame(5000, $plan['total_received_cents']);
+        $this->assertSame(5000, $plan['lines_total_cents']);
+        $this->assertFalse($plan['safe_to_issue']);
+        $this->assertContains('fiscal_classification_needs_confirmation', $plan['issues']);
+        $material = collect($plan['lines'])->firstWhere('kind', 'material');
+        $this->assertSame('Donativo', $material['requested_article']);
+        $this->assertTrue($material['classification_needs_confirmation']);
+        $this->assertSame(3000, $material['amount_cents']);
+        foreach ([$requestA, $requestB] as $request) {
+            $filtered = $this->jsonPayload(['--fiscal-request' => $request->id]);
+            $this->assertSame([$plan], $filtered['payment_receipt_plans']);
+        }
+
+        $requestB->update(['customer_tax_number' => '987654321']);
+        $changed = $this->jsonPayload(['--payment' => $payment->id]);
+        $this->assertContains('fiscal_recipient_or_document_needs_review', $changed['payment_receipt_plans'][0]['issues']);
     }
 
     public function test_only_ready_filters_blocked_items(): void

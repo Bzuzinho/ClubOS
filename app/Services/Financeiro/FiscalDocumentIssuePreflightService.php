@@ -47,6 +47,13 @@ final class FiscalDocumentIssuePreflightService
 
         $groups = $this->groups($items);
         $items = $this->hydrateItemGrouping($items, $groups);
+        // Full payment facts are independent of request filters. One draft
+        // per payment, even if requests belong to multiple provider groups.
+        $paymentPlans = collect($items)->pluck('payment_receipt_coverage')
+            ->filter(fn ($coverage) => $coverage['payment_id'] && ($coverage['requires_review']
+                || collect($coverage['allocations'])->contains(fn ($row) => $row['type'] === 'material')))
+            ->unique('payment_id')->map(fn ($coverage) => app(FiscalGroupedReceiptPlan::class)->build($coverage))
+            ->values()->all();
 
         return [
             'version' => self::VERSION,
@@ -54,6 +61,7 @@ final class FiscalDocumentIssuePreflightService
             'filters' => $filters,
             'summary' => $this->summary($items, $groups),
             'groups' => $groups,
+            'payment_receipt_plans' => $paymentPlans,
             'items' => $items,
             'read_only' => true,
         ];
@@ -116,19 +124,16 @@ final class FiscalDocumentIssuePreflightService
         }
 
         if ($filters['payment']) {
-            $invoiceIds = PaymentAllocation::withTrashed()
-                ->where('payment_id', $filters['payment'])
-                ->pluck('invoice_id')
-                ->filter()
-                ->unique()
-                ->values()
-                ->all();
+            $allocations = PaymentAllocation::withTrashed()->where('payment_id', $filters['payment'])
+                ->get(['invoice_id', 'financial_entry_id']);
+            $invoiceIds = $allocations->pluck('invoice_id')->filter()->unique()->values();
+            $entryIds = $allocations->pluck('financial_entry_id')->filter()->unique()->values();
 
-            if ($invoiceIds === []) {
+            if ($invoiceIds->isEmpty() && $entryIds->isEmpty()) {
                 return collect();
             }
 
-            $query->whereIn('invoice_id', $invoiceIds);
+            $query->where(fn ($scope) => $scope->whereIn('invoice_id', $invoiceIds)->orWhereIn('financial_entry_id', $entryIds));
         }
 
         return $query->get();
@@ -144,12 +149,24 @@ final class FiscalDocumentIssuePreflightService
         return $this->buildItem($request, checkCreditReview: false);
     }
 
+    public function groupedReceiptPreview(FiscalDocumentRequest $request): ?array
+    {
+        if (! in_array($request->status, [FiscalDocumentRequest::STATUS_PENDING, FiscalDocumentRequest::STATUS_IN_PROGRESS, FiscalDocumentRequest::STATUS_ERROR_DATA, FiscalDocumentRequest::STATUS_API_ERROR], true)
+            || ! in_array($request->document_type, ['receipt', 'invoice_receipt'], true)
+            || filled($request->external_document_number) || filled($request->external_document_id) || $request->issued_at) {
+            return null;
+        }
+        $coverage = $this->buildItem($request)['payment_receipt_coverage'];
+
+        return $coverage['payment_id'] ? app(FiscalGroupedReceiptPlan::class)->build($coverage) : null;
+    }
+
     private function buildItem(FiscalDocumentRequest $request, bool $checkCreditReview = true): array
     {
         $invoice = $request->invoice_id ? Invoice::query()->find($request->invoice_id) : null;
         $user = $this->resolveUser($request, $invoice);
         $items = $this->invoiceItems($invoice);
-        $allocations = $this->allocations($invoice);
+        $allocations = $this->allocations($invoice, $request);
         $payments = $this->payments($request, $allocations);
         $activeAllocations = $allocations->filter(fn (PaymentAllocation $allocation): bool => $this->activeAllocation($allocation))->values();
         $activePayments = $payments->filter(fn (Payment $payment): bool => $this->activePayment($payment))->values();
@@ -209,14 +226,15 @@ final class FiscalDocumentIssuePreflightService
     /**
      * @return Collection<int,PaymentAllocation>
      */
-    private function allocations(?Invoice $invoice): Collection
+    private function allocations(?Invoice $invoice, FiscalDocumentRequest $request): Collection
     {
-        if (! $invoice instanceof Invoice || ! Schema::hasTable('payment_allocations')) {
+        if ((! $invoice instanceof Invoice && ! $request->financial_entry_id) || ! Schema::hasTable('payment_allocations')) {
             return collect();
         }
 
         return PaymentAllocation::withTrashed()
-            ->where('invoice_id', $invoice->id)
+            ->where(fn ($query) => $query->when($invoice, fn ($q) => $q->orWhere('invoice_id', $invoice->id))
+                ->when($request->financial_entry_id, fn ($q) => $q->orWhere('financial_entry_id', $request->financial_entry_id)))
             ->orderBy('created_at')
             ->orderBy('id')
             ->get();
