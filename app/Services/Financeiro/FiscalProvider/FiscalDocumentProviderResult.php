@@ -18,6 +18,7 @@ final class FiscalDocumentProviderResult
         public readonly ?string $issuedAt = null,
         public readonly ?string $error = null,
         public readonly array $rawResponse = [],
+        public readonly bool $retryable = false,
     ) {
     }
 
@@ -46,12 +47,13 @@ final class FiscalDocumentProviderResult
     /**
      * @param array<string,mixed> $rawResponse
      */
-    public static function failure(string $error, array $rawResponse = []): self
+    public static function failure(string $error, array $rawResponse = [], bool $retryable = false): self
     {
         return new self(
             success: false,
             error: $error,
             rawResponse: $rawResponse,
+            retryable: $retryable,
         );
     }
 }
