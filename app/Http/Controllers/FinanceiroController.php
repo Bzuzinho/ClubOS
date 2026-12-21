@@ -521,11 +521,21 @@ class FinanceiroController extends Controller
 
         $blockedIds = app(\App\Services\Financeiro\FiscalCreditReviewGuard::class)->blockedRequestIds($requests);
 
+        $paymentTotals = \App\Models\PaymentAllocation::query()
+            ->join('payments', 'payments.id', '=', 'payment_allocations.payment_id')
+            ->where('payment_allocations.status', 'confirmed')->where('payments.status', 'confirmed')
+            ->whereNull('payments.deleted_at')
+            ->whereIn('payment_allocations.invoice_id', $requests->pluck('invoice_id')->filter())
+            ->get(['payment_allocations.invoice_id', 'payments.id as payment_id', 'payments.amount'])
+            ->groupBy('invoice_id');
+
         $failedDeliveries = \App\Models\CommunicationCampaign::query()->where('source_type', 'fiscal_receipt')
             ->whereIn('status', ['falhada', 'cancelada'])->whereIn('source_id', $requests->pluck('id'))->pluck('source_id')->flip();
 
         return $requests->each(fn ($request) => $request
             ->setAttribute('manual_credit_review', $blockedIds->contains($request->id))
+            ->setAttribute('payment_total_review', $request->status !== 'issued' && ($paymentTotals->get($request->invoice_id, collect())->unique('payment_id')->count() > 1
+                || $paymentTotals->get($request->invoice_id, collect())->contains(fn ($payment) => (int) round((float) $payment->amount * 100) !== (int) round((float) $request->amount * 100))))
             ->setAttribute('receipt_delivery_failed', $failedDeliveries->has($request->id)));
     }
 

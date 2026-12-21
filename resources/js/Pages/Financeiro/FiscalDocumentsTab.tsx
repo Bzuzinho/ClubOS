@@ -175,6 +175,7 @@ function getRequestAlert(request: FiscalDocumentRequest) {
   if (request.status === 'pending' && automaticIssueState(request) === 'retrying' && !request.manual_credit_review) {
     return null;
   }
+  if (request.payment_total_review) return 'Conferir recibo pelo total do pagamento; não emitir parcelas isoladas';
   if (request.manual_credit_review && ['pending', 'in_progress', 'error_data', 'api_error'].includes(request.status)) {
     return 'Crédito ou excedente — validação manual obrigatória';
   }
@@ -662,7 +663,7 @@ export function FiscalDocumentsTab({ fiscalRequests: allRequests }: FiscalDocume
         <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-lg">
           <DialogHeader>
             <DialogTitle>Validar pagamento com excedente</DialogTitle>
-            <DialogDescription>Confirme a distribuição e os documentos abrangidos. O crédito não será incluído nos recibos.</DialogDescription>
+            <DialogDescription>Confirme a distribuição e o crédito. A validação não autoriza emitir um recibo parcial nem classificar o crédito como donativo.</DialogDescription>
           </DialogHeader>
           {creditReview && (
             <>
@@ -680,7 +681,7 @@ export function FiscalDocumentsTab({ fiscalRequests: allRequests }: FiscalDocume
                   </li>
                 ))}
               </ul>
-              <p className="text-sm text-muted-foreground">A aprovação retira apenas o bloqueio por crédito. O modo de emissão configurado continua a aplicar-se.</p>
+              <p className="text-sm text-muted-foreground">A aprovação valida a distribuição. A emissão fica bloqueada enquanto o documento fiscal não representar o pagamento total.</p>
               <DialogFooter>
                 <Button type="button" variant="outline" disabled={submitting !== null} onClick={() => setCreditReview(null)}>Cancelar</Button>
                 <Button type="button" disabled={submitting !== null} onClick={() => void handleAction(
@@ -689,7 +690,7 @@ export function FiscalDocumentsTab({ fiscalRequests: allRequests }: FiscalDocume
                   { credit_review: 'approve', token: creditReview.preview.token },
                   'Validação fiscal registada.',
                   () => setCreditReview(null),
-                )}>Aprovar distribuição fiscal</Button>
+                )}>Confirmar distribuição</Button>
               </DialogFooter>
             </>
           )}

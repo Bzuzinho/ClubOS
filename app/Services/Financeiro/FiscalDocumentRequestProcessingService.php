@@ -39,7 +39,7 @@ final class FiscalDocumentRequestProcessingService
 
     public function automaticApprovedIssuanceEnabled(): bool
     {
-        return $this->automatedProviderIssuanceEnabled() && (bool) config('fiscal.auto_approved_credit_enabled', false);
+        return $this->automatedProviderIssuanceEnabled() && (bool) config('fiscal.auto_exact_bank_receipt_enabled', false);
     }
 
     public function dispatchApprovedRequests(int $limit = 25): int
@@ -52,9 +52,9 @@ final class FiscalDocumentRequestProcessingService
         if ($providers === []) {
             return 0;
         }
-        $approvedPaymentIds = Payment::query()->confirmed()
-            ->whereNotNull('metadata->fiscal_credit_approval')->select('id');
-        $invoiceIds = PaymentAllocation::query()->confirmed()->whereIn('payment_id', $approvedPaymentIds)
+        $bankPaymentIds = Payment::query()->confirmed()
+            ->whereNotNull('bank_statement_id')->select('id');
+        $invoiceIds = PaymentAllocation::query()->confirmed()->whereIn('payment_id', $bankPaymentIds)
             ->whereNotNull('invoice_id')->select('invoice_id');
 
         $count = 0;
@@ -74,8 +74,8 @@ final class FiscalDocumentRequestProcessingService
         return $count;
     }
 
-    // A queued job always rechecks the flag, provider contract and current
-    // approval. Never fall back to the legacy non-idempotent provider method.
+    // A queued job always rechecks the flag, provider contract and exact
+    // payment coverage. Never fall back to the legacy non-idempotent provider method.
     public function continueApprovedRequest(string $id): void
     {
         if (! $this->automaticApprovedIssuanceEnabled()) {
@@ -107,7 +107,18 @@ final class FiscalDocumentRequestProcessingService
             && ! $request->handled_at
             && (int) data_get($attempt, 'attempts', 0) < 3
             && (! $next || Carbon::parse($next)->lte(now()))
-            && app(FiscalCreditApprovalService::class)->hasCurrentApproval($request);
+            && $this->exactBankReceiptEligible($request);
+    }
+
+    private function exactBankReceiptEligible(FiscalDocumentRequest $request): bool
+    {
+        $item = $this->preflightService->creditReviewSnapshot($request);
+
+        return data_get($item, 'readiness.ready') === true
+            && data_get($item, 'payment_receipt_coverage.exact_bank_receipt') === true
+            && ! app(FiscalCreditReviewGuard::class)->requiresManualReview($request)
+            && (int) round(collect(data_get($item, 'provider_payload_preview.line_items', []))->sum('total') * 100)
+                === (int) round((float) $request->amount * 100);
     }
 
     /**
@@ -238,6 +249,7 @@ final class FiscalDocumentRequestProcessingService
                 'external_document_id' => null,
                 'error' => null,
                 'provider_payload_preview' => data_get($item, 'provider_payload_preview'),
+                'payment_receipt_coverage' => data_get($item, 'payment_receipt_coverage'),
             ])
             ->values()
             ->all();
@@ -390,6 +402,13 @@ final class FiscalDocumentRequestProcessingService
                 if ($request->invoice_id) {
                     Invoice::query()->whereKey($request->invoice_id)->lockForUpdate()->first();
                 }
+                $bankIds = Payment::query()->confirmed()->whereIn('id', PaymentAllocation::query()->confirmed()
+                    ->where('invoice_id', $request->invoice_id)->select('payment_id'))
+                    ->whereNotNull('bank_statement_id')->pluck('bank_statement_id');
+                if ($request->bank_statement_id) {
+                    $bankIds->push($request->bank_statement_id);
+                }
+                \App\Models\BankStatement::query()->whereIn('id', $bankIds->unique())->orderBy('id')->lockForUpdate()->get();
                 if (app(FiscalCreditReviewGuard::class)->requiresManualReview($request, lockPayments: true)) {
                     $item['ready'] = false;
                     $item['blocked_reasons'] = array_values(array_unique(array_merge($item['blocked_reasons'] ?? [], [FiscalCreditReviewGuard::REASON])));
@@ -409,6 +428,14 @@ final class FiscalDocumentRequestProcessingService
                 }
 
                 $current = $this->preflightService->creditReviewSnapshot($request);
+                if (data_get($current, 'payment_receipt_coverage.requires_review') === true) {
+                    $item['ready'] = false;
+                    $item['blocked_reasons'] = array_values(array_unique(array_merge($item['blocked_reasons'] ?? [], [FiscalPaymentReceiptCoverage::REASON])));
+                    $item['action'] = 'blocked_payment_total_review';
+                    $item['processed'] = false;
+
+                    return $item;
+                }
                 if (! data_get($current, 'readiness.ready')
                     || $current['provider_payload_preview'] !== ($item['provider_payload_preview'] ?? null)) {
                     $item['ready'] = false;
