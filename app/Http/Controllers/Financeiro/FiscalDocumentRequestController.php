@@ -165,6 +165,12 @@ class FiscalDocumentRequestController extends Controller
     public function markInProgress(Request $request, FiscalDocumentRequest $fiscalDocumentRequest): JsonResponse
     {
         if ($request->has('credit_review')) {
+            abort_unless(
+                app(\App\Services\AccessControl\AdministratorAuthority::class)->isAdministrator($request->user())
+                || app(\App\Services\AccessControl\UserTypeAccessControlService::class)
+                    ->canAccessPermission($request->user(), 'financeiro.dashboard', 'edit', requireExplicit: true),
+                403
+            );
             $validated = $request->validate([
                 'credit_review' => ['required', 'in:preview,approve'],
                 'token' => ['required_if:credit_review,approve', 'string', 'size:64'],
