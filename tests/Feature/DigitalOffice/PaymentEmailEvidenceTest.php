@@ -438,6 +438,122 @@ final class PaymentEmailEvidenceTest extends TestCase
         \Illuminate\Support\Facades\Mail::assertNothingQueued();
     }
 
+    public function test_known_family_settles_two_members_from_either_learned_payer(): void
+    {
+        $this->travelTo(Carbon::parse('2026-12-18 12:00:00', 'Europe/Lisbon'));
+        Http::fake();
+        \Illuminate\Support\Facades\Mail::fake();
+        config([
+            'payment_evidence.statement_account' => 'TEST_ACCOUNT',
+            'payment_evidence.gmail_enabled' => true,
+            'payment_evidence.auto_reconcile_enabled' => true,
+            'payment_evidence.auto_known_payer_enabled' => true,
+        ]);
+        $first = \App\Models\User::factory()->create(['name' => 'Atleta Um']);
+        $second = \App\Models\User::factory()->create(['name' => 'Atleta Dois']);
+        $actor = \App\Models\User::factory()->create();
+        $family = \App\Models\Familia::query()->create([
+            'nome' => 'Familia Teste', 'responsavel_user_id' => $first->id, 'ativo' => true,
+        ]);
+        $family->members()->attach($first->id, ['papel_na_familia' => 'responsavel']);
+        $family->members()->attach($second->id, ['papel_na_familia' => 'educando']);
+        $other = \App\Models\User::factory()->create();
+        $otherFamily = \App\Models\Familia::query()->create([
+            'nome' => 'Outra Familia', 'responsavel_user_id' => $other->id, 'ativo' => true,
+        ]);
+        $otherFamily->members()->attach($other->id, ['papel_na_familia' => 'responsavel']);
+        $center = \App\Models\CostCenter::query()->create(['codigo' => 'CC-FAMILY', 'nome' => 'Teste', 'tipo' => 'departamento', 'ativo' => true]);
+        $aliases = app(\App\Services\Financeiro\ReconciliationAliasService::class);
+        $service = app(\App\Services\Financeiro\Gmail\KnownPayerPaymentEvidenceSettlement::class);
+
+        $firstAlias = null;
+        foreach ([
+            ['2026-11', 'ORDENANTE ALFA', $first],
+            ['2026-12', 'PAGADOR BETA', $second],
+            ['2027-01', 'ORDENANTE ALFA', $first],
+        ] as [$month, $payer, $knownUser]) {
+            $this->travelTo(Carbon::parse($month.'-18 12:00:00', 'Europe/Lisbon'));
+            $invoices = [];
+            foreach ([$first, $second] as $user) {
+                $invoice = \App\Models\Invoice::query()->create([
+                    'user_id' => $user->id, 'data_fatura' => $month.'-01', 'data_emissao' => $month.'-01',
+                    'data_vencimento' => $month.'-16', 'mes' => $month, 'valor_total' => 35,
+                    'estado_pagamento' => 'pendente', 'centro_custo_id' => $center->id, 'tipo' => 'mensalidade', 'oculta' => false,
+                ]);
+                \App\Models\InvoiceItem::query()->create([
+                    'fatura_id' => $invoice->id, 'descricao' => 'Mensalidade', 'quantidade' => 1,
+                    'valor_unitario' => 35, 'imposto_percentual' => 0, 'total_linha' => 35, 'centro_custo_id' => $center->id,
+                ]);
+                $invoices[] = $invoice;
+            }
+            $bank = BankStatement::query()->create([
+                'conta' => 'TEST_ACCOUNT', 'data_movimento' => $month.'-16',
+                'descricao' => 'TRF CR INTRAB 14 DE '.$payer, 'valor' => 70, 'valor_por_conciliar' => 70,
+                'valor_conciliado' => 0, 'conciliado' => false,
+            ]);
+            $proof = ['date' => $month.'-16', 'reference' => 'MENSALIDADES', 'amount_cents' => 7000];
+            $evidence = PaymentEmailEvidence::query()->create([
+                'mailbox' => 'club@example.test', 'provider_id' => 'family-'.$month, 'received_at' => now(),
+                'proof' => $proof, 'proof_fingerprint' => hash('sha256', json_encode($proof)),
+                'status' => 'waiting_statement',
+            ]);
+            $alias = $month === '2027-01'
+                ? $firstAlias
+                : $aliases->learnFromConfirmedReconciliation($bank, $knownUser->id, $family->id, $actor->id)[0];
+            if ($month === '2026-11') {
+                $firstAlias = $alias;
+            }
+            app(PaymentEvidenceBankMatcher::class)->recheck();
+            app(\App\Services\Financeiro\Gmail\PaymentEvidenceSuggestionBridge::class)->prepare();
+            $proposal = $bank->suggestions()->where('status', 'suggested')->sole();
+            $this->assertSame($family->id, $proposal->family_id);
+            $this->assertCount(2, $proposal->suggested_allocations);
+            if ($month === '2027-01') {
+                $this->assertContains('repository_match', $proposal->matched_rules);
+            }
+
+            $family->update(['ativo' => false]);
+            $this->assertSame(0, $service->reconcile());
+            $family->update(['ativo' => true]);
+            $otherFamily->members()->attach($second->id, ['papel_na_familia' => 'educando']);
+            $this->assertSame(0, $service->reconcile());
+            $otherFamily->members()->detach($second->id);
+            $conflict = $aliases->learnFromConfirmedReconciliation($bank, $other->id, $otherFamily->id, $actor->id)[0];
+            $this->assertSame(0, $service->reconcile());
+            $aliases->deactivateAlias($conflict);
+
+            // The same calendar month is valid for different athletes, never for duplicate invoices.
+            $original = $proposal->suggested_allocations;
+            $proposal->update(['suggested_allocations' => [$original[0], $original[0]]]);
+            $this->assertSame(0, $service->reconcile());
+            $proposal->update(['suggested_allocations' => $original]);
+            $this->assertSame('review_bank', $evidence->fresh()->status);
+
+            $this->assertSame(1, $service->reconcile());
+            $this->assertSame(0, $service->reconcile());
+            foreach ($invoices as $invoice) {
+                $this->assertSame('pago', $invoice->fresh()->estado_pagamento);
+                $this->assertDatabaseHas('payment_allocations', [
+                    'invoice_id' => $invoice->id, 'payment_id' => $evidence->fresh()->settled_payment_id, 'amount' => 35,
+                ]);
+            }
+            $this->assertDatabaseHas('payments', [
+                'id' => $evidence->fresh()->settled_payment_id, 'family_id' => $family->id, 'bank_statement_id' => $bank->id,
+            ]);
+            $this->assertSame('reconciled', $evidence->fresh()->status);
+            $this->assertSame('confirmed', $proposal->fresh()->status);
+            $this->assertSame(1, $alias->fresh()->match_count);
+        }
+
+        $this->assertDatabaseCount('payments', 3);
+        $this->assertDatabaseCount('payment_allocations', 6);
+        $this->assertDatabaseCount('fiscal_document_requests', 6);
+        $this->assertDatabaseMissing('fiscal_document_requests', ['status' => 'issued']);
+        Http::assertNothingSent();
+        \Illuminate\Support\Facades\Mail::assertNothingSent();
+        \Illuminate\Support\Facades\Mail::assertNothingQueued();
+    }
+
     public function test_manual_settlement_closes_existing_evidence_without_replaying_finance(): void
     {
         config([

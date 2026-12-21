@@ -7,6 +7,8 @@ namespace App\Services\Financeiro\Gmail;
 use App\Models\BankReconciliationAlias;
 use App\Models\BankReconciliationSuggestion;
 use App\Models\BankStatement;
+use App\Models\Familia;
+use App\Models\FamiliaUser;
 use App\Models\FiscalDocumentRequest;
 use App\Models\Invoice;
 use App\Models\MapaConciliacao;
@@ -99,19 +101,47 @@ final class KnownPayerPaymentEvidenceSettlement
             ->where(fn ($query) => $query->where('normalized_value', $normalized)->orWhere('normalized_alias', $normalizedAlias))
             ->lockForUpdate()->get();
         $userIds = $aliases->pluck('user_id')->filter()->unique()->values();
-        if ($aliases->isEmpty() || $userIds->count() !== 1 || $aliases->contains(fn ($alias) => $alias->family_id || ! $alias->user_id)
+        if ($aliases->isEmpty()
             || ! $aliases->contains(fn ($alias) => $alias->source === 'learned_from_reconciliation' && filled($alias->created_by))) {
             return false;
         }
-        $user = User::query()->find($userIds->first());
-        if (! $user || $user->families()->exists()) {
-            return false;
-        }
-        // Explicit purpose, not a payment inferred from amount alone.
+
+        $familyIds = $aliases->pluck('family_id')->filter()->unique()->values();
+        $family = null;
         $reference = $this->normalizer->normalize($proof['reference']);
-        $name = $this->normalizer->normalize($user->name);
-        $single = in_array($reference, ['MENSALIDADE', 'MENSALIDADE '.$name, $name.' MENSALIDADE'], true);
-        $multiple = in_array($reference, ['MENSALIDADES', 'MENSALIDADES '.$name, $name.' MENSALIDADES'], true);
+        if ($familyIds->isNotEmpty()) {
+            // Every exact alias must point to the same explicitly stored family.
+            // A user-only alias or an overlapping membership makes the scope uncertain.
+            if ($familyIds->count() !== 1 || $aliases->contains(fn ($alias) => ! $alias->family_id)) {
+                return false;
+            }
+            $family = Familia::query()->lockForUpdate()->find($familyIds->first());
+            if (! $family || ! $family->ativo) {
+                return false;
+            }
+            $memberIds = FamiliaUser::query()->where('familia_id', $family->id)
+                ->orderBy('id')->lockForUpdate()->pluck('user_id')->unique()->values();
+            if ($memberIds->isEmpty() || $userIds->diff($memberIds)->isNotEmpty()
+                || FamiliaUser::query()->whereIn('user_id', $memberIds)->where('familia_id', '!=', $family->id)->exists()) {
+                return false;
+            }
+            $name = $this->normalizer->normalize($family->nome);
+            // No member-specific or singular purpose may authorise family-wide settlement.
+            $single = false;
+            $multiple = in_array($reference, ['MENSALIDADES', 'MENSALIDADES '.$name, $name.' MENSALIDADES'], true);
+        } else {
+            if ($userIds->count() !== 1 || $aliases->contains(fn ($alias) => ! $alias->user_id)) {
+                return false;
+            }
+            $user = User::query()->find($userIds->first());
+            if (! $user || $user->families()->exists()) {
+                return false;
+            }
+            $memberIds = $userIds;
+            $name = $this->normalizer->normalize($user->name);
+            $single = in_array($reference, ['MENSALIDADE', 'MENSALIDADE '.$name, $name.' MENSALIDADE'], true);
+            $multiple = in_array($reference, ['MENSALIDADES', 'MENSALIDADES '.$name, $name.' MENSALIDADES'], true);
+        }
         if (! $single && ! $multiple) {
             return false;
         }
@@ -119,8 +149,13 @@ final class KnownPayerPaymentEvidenceSettlement
             ->lockForUpdate()->limit(2)->get();
         $proposal = $proposalRows->count() === 1 ? $proposalRows->first() : null;
         $allocations = $proposal?->suggested_allocations ?? [];
-        if (! $proposal || $proposal->user_id !== $user->id || $proposal->family_id
-            || (int) $proposal->score !== 100 || ! in_array('confirmed_alias', $proposal->matched_rules ?? [], true)
+        if (! $proposal || $proposal->family_id !== $family?->id
+            || ($family
+                ? ($proposal->user_id && ! $userIds->contains($proposal->user_id))
+                : $proposal->user_id !== $memberIds->first())
+            || (int) $proposal->score !== 100
+            || ! array_intersect(['confirmed_alias', 'repository_match'], $proposal->matched_rules ?? [])
+            || in_array('ambiguous_candidates', $proposal->matched_rules ?? [], true)
             || (int) round((float) $proposal->unallocated_amount * 100) !== 0
             || (int) round((float) $proposal->total_bank_amount * 100) !== $cents
             || ($single ? count($allocations) !== 1 : count($allocations) < 2)
@@ -149,11 +184,12 @@ final class KnownPayerPaymentEvidenceSettlement
         }
 
         $month = $bank->data_movimento->format('Y-m');
-        $invoices = Invoice::query()->where('user_id', $user->id)->where('tipo', 'mensalidade')
+        $invoices = Invoice::query()->whereIn('user_id', $memberIds)->where('tipo', 'mensalidade')
             ->where('oculta', false)->whereIn('estado_pagamento', ['pendente', 'vencido', 'parcial'])
             ->where(fn ($query) => $query->whereNull('mes')->orWhere('mes', '<=', $month))
             ->orderBy('id')->lockForUpdate()->limit(count($amounts) + 1)->get();
-        if ($invoices->count() !== count($amounts) || $invoices->pluck('mes')->unique()->count() !== $invoices->count()) {
+        if ($invoices->count() !== count($amounts)
+            || $invoices->unique(fn (Invoice $invoice) => $invoice->user_id.'|'.$invoice->mes)->count() !== $invoices->count()) {
             return false;
         }
         foreach ($invoices as $invoice) {
