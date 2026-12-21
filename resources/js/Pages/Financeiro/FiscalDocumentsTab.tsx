@@ -28,6 +28,14 @@ import type {
   FiscalDocumentRequestStatus,
 } from './types';
 
+type CreditReview = {
+  paid_cents: number;
+  allocated_cents: number;
+  credit_cents: number;
+  documents: { customer: string; nif: string; amount_cents: number; description: string }[];
+  token: string;
+};
+
 type Filters = {
   status: string;
   documentType: string;
@@ -320,6 +328,7 @@ export function FiscalDocumentsTab({ fiscalRequests: allRequests }: FiscalDocume
   const [pagination, setPagination] = useState<PaginationMeta>(DEFAULT_PAGINATION);
   const [loading, setLoading] = useState(false);
   const [submitting, setSubmitting] = useState<string | null>(null);
+  const [creditReview, setCreditReview] = useState<{ id: string; preview: CreditReview } | null>(null);
   const [selectedRequest, setSelectedRequest] = useState<FiscalDocumentRequest | null>(null);
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [issuedOpen, setIssuedOpen] = useState(false);
@@ -546,12 +555,43 @@ export function FiscalDocumentsTab({ fiscalRequests: allRequests }: FiscalDocume
     );
   };
 
+  const openCreditReview = async (id: string) => {
+    setSubmitting('credit-preview');
+    try {
+      const response = await fetch(route('financeiro.fiscal-document-requests.mark-in-progress', id), {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: {
+          Accept: 'application/json',
+          'Content-Type': 'application/json',
+          'X-CSRF-TOKEN': getCsrfToken(),
+          'X-Requested-With': 'XMLHttpRequest',
+        },
+        body: JSON.stringify({ credit_review: 'preview' }),
+      });
+      const result = await parseJsonResponse(response);
+      if (!response.ok) {
+        throw new Error(result?.errors?.credit_review?.[0] || result?.message || 'Não foi possível validar o pagamento.');
+      }
+      setCreditReview({ id, preview: result.data });
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Não foi possível validar o pagamento.');
+    } finally {
+      setSubmitting(null);
+    }
+  };
+
   const renderRequestActions = (request: FiscalDocumentRequest, align: 'start' | 'end' = 'start') => {
     const hasExternalDocument = Boolean(request.external_document_number?.trim());
     const actionPrefix = `request:${request.id}`;
 
     return (
       <div className={`flex flex-wrap gap-2 ${align === 'end' ? 'justify-end' : ''}`}>
+        {request.manual_credit_review && request.status === 'pending' && !hasExternalDocument && (
+          <Button type="button" size="sm" disabled={submitting !== null} onClick={() => void openCreditReview(request.id)}>
+            Validar excedente
+          </Button>
+        )}
         {!hasExternalDocument ? (
           <Button type="button" size="sm" variant="outline" onClick={() => openIssuedModal(request)}>
             <CheckCircle size={16} className="mr-1.5" />
@@ -588,6 +628,43 @@ export function FiscalDocumentsTab({ fiscalRequests: allRequests }: FiscalDocume
 
   return (
     <div className="space-y-4">
+      <Dialog open={creditReview !== null} onOpenChange={(open) => { if (!open && !submitting) setCreditReview(null); }}>
+        <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle>Validar pagamento com excedente</DialogTitle>
+            <DialogDescription>Confirme a distribuição e os documentos abrangidos. O crédito não será incluído nos recibos.</DialogDescription>
+          </DialogHeader>
+          {creditReview && (
+            <>
+              <div className="grid gap-2 text-sm sm:grid-cols-3">
+                <div>Pago <strong className="block">{formatCurrency(creditReview.preview.paid_cents / 100)}</strong></div>
+                <div>Distribuído <strong className="block">{formatCurrency(creditReview.preview.allocated_cents / 100)}</strong></div>
+                <div>Crédito <strong className="block">{formatCurrency(creditReview.preview.credit_cents / 100)}</strong></div>
+              </div>
+              <ul className="divide-y rounded-md border">
+                {creditReview.preview.documents.map((doc, index) => (
+                  <li key={index} className="space-y-1 p-3 text-sm">
+                    <div className="flex flex-wrap justify-between gap-2"><strong>{doc.customer}</strong><strong>{formatCurrency(doc.amount_cents / 100)}</strong></div>
+                    <div>NIF: {doc.nif}</div>
+                    <div className="text-muted-foreground">{doc.description}</div>
+                  </li>
+                ))}
+              </ul>
+              <p className="text-sm text-muted-foreground">A aprovação retira apenas o bloqueio por crédito. O modo de emissão configurado continua a aplicar-se.</p>
+              <DialogFooter>
+                <Button type="button" variant="outline" disabled={submitting !== null} onClick={() => setCreditReview(null)}>Cancelar</Button>
+                <Button type="button" disabled={submitting !== null} onClick={() => void handleAction(
+                  'credit-approve',
+                  route('financeiro.fiscal-document-requests.mark-in-progress', creditReview.id),
+                  { credit_review: 'approve', token: creditReview.preview.token },
+                  'Validação fiscal registada.',
+                  () => setCreditReview(null),
+                )}>Aprovar distribuição fiscal</Button>
+              </DialogFooter>
+            </>
+          )}
+        </DialogContent>
+      </Dialog>
       <Card className="p-4 sm:p-5">
         <div className="flex flex-col gap-3">
           <div>
