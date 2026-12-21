@@ -654,6 +654,113 @@ final class PaymentEmailEvidenceTest extends TestCase
         \Illuminate\Support\Facades\Mail::assertNothingQueued();
     }
 
+    public function test_monthly_overpayments_create_one_scoped_credit_and_keep_fiscal_review(): void
+    {
+        $this->travelTo(Carbon::parse('2026-12-18 12:00:00', 'Europe/Lisbon'));
+        Http::fake();
+        \Illuminate\Support\Facades\Mail::fake();
+        config([
+            'payment_evidence.statement_account' => 'TEST_ACCOUNT',
+            'payment_evidence.gmail_enabled' => true,
+            'payment_evidence.auto_reconcile_enabled' => true,
+            'payment_evidence.auto_known_payer_enabled' => true,
+        ]);
+        $actor = \App\Models\User::factory()->create();
+        $center = \App\Models\CostCenter::query()->create(['codigo' => 'CC-CREDIT', 'nome' => 'Teste', 'tipo' => 'departamento', 'ativo' => true]);
+        $service = app(\App\Services\Financeiro\Gmail\KnownPayerPaymentEvidenceSettlement::class);
+        $guard = app(\App\Services\Financeiro\FiscalCreditReviewGuard::class);
+        $creditService = app(\App\Services\Financeiro\AccountCreditService::class);
+
+        foreach ([false, true] as $familyPayment) {
+            $first = \App\Models\User::factory()->create(['name' => 'Atleta Primeiro']);
+            $second = $familyPayment ? \App\Models\User::factory()->create(['name' => 'Atleta Segundo']) : null;
+            $family = null;
+            if ($familyPayment) {
+                $family = \App\Models\Familia::query()->create([
+                    'nome' => 'Familia Teste', 'responsavel_user_id' => $first->id, 'ativo' => true,
+                ]);
+                $family->members()->attach($first->id, ['papel_na_familia' => 'responsavel']);
+                $family->members()->attach($second->id, ['papel_na_familia' => 'educando']);
+            }
+            $invoices = [];
+            foreach (array_filter([$first, $second]) as $user) {
+                $invoice = \App\Models\Invoice::query()->create([
+                    'user_id' => $user->id, 'data_fatura' => '2026-12-01', 'data_emissao' => '2026-12-01',
+                    'data_vencimento' => '2026-12-16', 'mes' => '2026-12', 'valor_total' => 35,
+                    'estado_pagamento' => 'pendente', 'centro_custo_id' => $center->id, 'tipo' => 'mensalidade', 'oculta' => false,
+                ]);
+                \App\Models\InvoiceItem::query()->create([
+                    'fatura_id' => $invoice->id, 'descricao' => 'Mensalidade', 'quantidade' => 1,
+                    'valor_unitario' => 35, 'imposto_percentual' => 0, 'total_linha' => 35, 'centro_custo_id' => $center->id,
+                ]);
+                $invoices[] = $invoice;
+            }
+            $amount = $familyPayment ? 75 : 40;
+            $bank = BankStatement::query()->create([
+                'conta' => 'TEST_ACCOUNT', 'data_movimento' => '2026-12-16',
+                'descricao' => $familyPayment ? 'TRF CR INTRAB 14 DE ORDENANTE FAMILIAR' : 'TRF CR INTRAB 14 DE PAGADOR INDIVIDUAL',
+                'valor' => $amount, 'valor_por_conciliar' => $amount,
+                'valor_conciliado' => 0, 'conciliado' => false,
+            ]);
+            $proof = ['date' => '2026-12-16', 'reference' => $familyPayment ? 'MENSALIDADES' : 'MENSALIDADE', 'amount_cents' => $amount * 100];
+            $evidence = PaymentEmailEvidence::query()->create([
+                'mailbox' => 'club@example.test', 'provider_id' => 'credit-'.$amount, 'received_at' => now(),
+                'proof' => $proof, 'proof_fingerprint' => hash('sha256', json_encode($proof)),
+                'status' => 'waiting_statement',
+            ]);
+            app(\App\Services\Financeiro\ReconciliationAliasService::class)
+                ->learnFromConfirmedReconciliation($bank, $first->id, $family?->id, $actor->id);
+            app(PaymentEvidenceBankMatcher::class)->recheck();
+            app(\App\Services\Financeiro\Gmail\PaymentEvidenceSuggestionBridge::class)->prepare();
+            $this->assertTrue($bank->suggestions()->where('status', 'suggested')->where('unallocated_amount', '>', 0)->exists());
+
+            $otherObligation = \App\Models\Invoice::query()->create([
+                'user_id' => $first->id, 'data_fatura' => '2026-12-01', 'data_emissao' => '2026-12-01',
+                'data_vencimento' => '2026-12-16', 'valor_total' => 5, 'estado_pagamento' => 'pendente',
+                'centro_custo_id' => $center->id, 'tipo' => 'inscricao', 'oculta' => false,
+            ]);
+            $this->assertSame(0, $service->reconcile()); // the residual might belong to another obligation
+            $otherObligation->update(['oculta' => true]);
+
+            $this->assertSame(1, $service->reconcile());
+            $this->assertSame(0, $service->reconcile());
+            $paymentId = $evidence->fresh()->settled_payment_id;
+            $payment = \App\Models\Payment::query()->findOrFail($paymentId);
+            $credit = $payment->credits()->sole();
+            $this->assertSame(5.0, (float) $credit->amount);
+            $this->assertSame(5.0, (float) $credit->remaining_amount);
+            $this->assertSame($familyPayment ? null : $first->id, $credit->user_id);
+            $this->assertSame($family?->id, $credit->family_id);
+            $this->assertSame(\App\Models\AccountCredit::STATUS_AVAILABLE, $credit->status);
+            $this->assertSame(0.0, (float) $payment->unallocated_amount);
+            $this->assertSame('reconciled', $evidence->fresh()->status);
+            $this->assertTrue($bank->fresh()->conciliado);
+            foreach ($invoices as $invoice) {
+                $this->assertSame('pago', $invoice->fresh()->estado_pagamento);
+                $request = $invoice->fiscalDocumentRequests()->sole();
+                $this->assertTrue($guard->requiresManualReview($request));
+            }
+
+            // Credit belongs to the whole family, so it can be used by the
+            // other athlete on a future fee without releasing the original receipt.
+            $nextInvoice = \App\Models\Invoice::query()->create([
+                'user_id' => ($second ?? $first)->id, 'data_fatura' => '2027-01-01', 'data_emissao' => '2027-01-01',
+                'data_vencimento' => '2027-01-16', 'mes' => '2027-01', 'valor_total' => 35,
+                'valor_pago' => 0, 'valor_em_aberto' => 35, 'estado_pagamento' => 'pendente',
+                'centro_custo_id' => $center->id, 'tipo' => 'mensalidade', 'oculta' => false,
+            ]);
+            $creditService->applyToInvoice($credit, $nextInvoice, 5);
+            $this->assertSame(0.0, (float) $credit->fresh()->remaining_amount);
+            $this->assertTrue($guard->requiresManualReview($invoices[0]->fiscalDocumentRequests()->sole()));
+        }
+        $this->assertDatabaseCount('payments', 2);
+        $this->assertDatabaseCount('account_credits', 2);
+        $this->assertDatabaseMissing('fiscal_document_requests', ['status' => 'issued']);
+        Http::assertNothingSent();
+        \Illuminate\Support\Facades\Mail::assertNothingSent();
+        \Illuminate\Support\Facades\Mail::assertNothingQueued();
+    }
+
     public function test_manual_settlement_closes_existing_evidence_without_replaying_finance(): void
     {
         config([
