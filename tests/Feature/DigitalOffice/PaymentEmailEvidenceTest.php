@@ -466,9 +466,11 @@ final class PaymentEmailEvidenceTest extends TestCase
         $aliases = app(\App\Services\Financeiro\ReconciliationAliasService::class);
         $service = app(\App\Services\Financeiro\Gmail\KnownPayerPaymentEvidenceSettlement::class);
 
+        $firstAlias = null;
         foreach ([
             ['2026-11', 'ORDENANTE ALFA', $first],
             ['2026-12', 'PAGADOR BETA', $second],
+            ['2027-01', 'ORDENANTE ALFA', $first],
         ] as [$month, $payer, $knownUser]) {
             $invoices = [];
             foreach ([$first, $second] as $user) {
@@ -494,12 +496,20 @@ final class PaymentEmailEvidenceTest extends TestCase
                 'proof' => $proof, 'proof_fingerprint' => hash('sha256', json_encode($proof)),
                 'status' => 'waiting_statement',
             ]);
-            $alias = $aliases->learnFromConfirmedReconciliation($bank, $knownUser->id, $family->id, $actor->id)[0];
+            $alias = $month === '2027-01'
+                ? $firstAlias
+                : $aliases->learnFromConfirmedReconciliation($bank, $knownUser->id, $family->id, $actor->id)[0];
+            if ($month === '2026-11') {
+                $firstAlias = $alias;
+            }
             app(PaymentEvidenceBankMatcher::class)->recheck();
             app(\App\Services\Financeiro\Gmail\PaymentEvidenceSuggestionBridge::class)->prepare();
             $proposal = $bank->suggestions()->where('status', 'suggested')->sole();
             $this->assertSame($family->id, $proposal->family_id);
             $this->assertCount(2, $proposal->suggested_allocations);
+            if ($month === '2027-01') {
+                $this->assertContains('repository_match', $proposal->matched_rules);
+            }
 
             $family->update(['ativo' => false]);
             $this->assertSame(0, $service->reconcile());
@@ -534,9 +544,9 @@ final class PaymentEmailEvidenceTest extends TestCase
             $this->assertSame(1, $alias->fresh()->match_count);
         }
 
-        $this->assertDatabaseCount('payments', 2);
-        $this->assertDatabaseCount('payment_allocations', 4);
-        $this->assertDatabaseCount('fiscal_document_requests', 4);
+        $this->assertDatabaseCount('payments', 3);
+        $this->assertDatabaseCount('payment_allocations', 6);
+        $this->assertDatabaseCount('fiscal_document_requests', 6);
         $this->assertDatabaseMissing('fiscal_document_requests', ['status' => 'issued']);
         Http::assertNothingSent();
         \Illuminate\Support\Facades\Mail::assertNothingSent();
