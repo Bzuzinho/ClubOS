@@ -35,6 +35,10 @@ final class FiscalGroupedReceiptApprovalService
             'approval_current' => $token !== null && $token === data_get($approval, 'token')
                 && filled(data_get($approval, 'approved_by')) && filled(data_get($approval, 'approved_at')),
             'customer' => $facts['customer'] ?? null,
+            'issue_state' => data_get($payment?->metadata, 'grouped_fiscal_issue.state'),
+            'issue_enabled' => config('fiscal.operation_mode') === 'provider_api'
+                && (bool) config('fiscal.auto_grouped_receipt_enabled', false)
+                && app()->bound(\App\Services\Financeiro\FiscalProvider\GroupedFiscalReceiptProvider::class),
         ];
     }
 
@@ -51,6 +55,10 @@ final class FiscalGroupedReceiptApprovalService
             $preview = $this->preview($request->fresh());
             if (! $preview || $preview['payment_id'] !== $payment->id || ! $preview['approval_eligible']
                 || ! hash_equals($preview['approval_token'], $token)) {
+                $this->invalid();
+            }
+            if (filled(data_get($payment->metadata, 'grouped_fiscal_issue.token'))
+                && data_get($payment->metadata, 'grouped_fiscal_issue.token') !== $token) {
                 $this->invalid();
             }
             if (! $preview['approval_current']) {

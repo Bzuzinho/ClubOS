@@ -473,6 +473,96 @@ class ReceiptImportFlowTest extends TestCase
         \Illuminate\Support\Facades\Mail::assertNothingSent();
     }
 
+    public function test_grouped_provider_continuation_reuses_the_reserved_key_after_lost_reply(): void
+    {
+        \Illuminate\Support\Facades\Storage::fake('local');
+        \Illuminate\Support\Facades\Http::preventStrayRequests();
+        \Illuminate\Support\Facades\Mail::fake();
+        \Illuminate\Support\Facades\Bus::fake();
+        $actor = User::factory()->admin()->create();
+        [$a, $b, $c] = $this->createInvoicesForUser([30, 20, 10], '123456789');
+        $b->update(['tipo' => 'inscricao']);
+        $c->update(['tipo' => 'material']);
+        $bank = $this->createBankStatement(65, 'Pagamento agrupado');
+        $payment = app(\App\Services\Financeiro\FinancialSettlementService::class)->settleInvoices([
+            ['invoice_id' => $a->id, 'amount' => 30],
+            ['invoice_id' => $b->id, 'amount' => 20],
+            ['invoice_id' => $c->id, 'amount' => 10],
+        ], ['bank_statement_id' => $bank->id, 'created_by' => $actor->id, 'create_credit' => true]);
+        $requests = \App\Models\FiscalDocumentRequest::query()->whereIn('invoice_id', [$a->id, $b->id, $c->id])->orderBy('id')->get();
+        $this->assertCount(3, $requests);
+        foreach ($requests as $row) {
+            $row->update(['status' => 'pending', 'customer_tax_number' => '123456789', 'customer_name' => 'Socio Pagamentos']);
+        }
+        $approval = app(\App\Services\Financeiro\FiscalGroupedReceiptApprovalService::class);
+        $token = $approval->preview($requests->first())['approval_token'];
+        $this->assertNotNull($token);
+        $approval->approve($requests->first(), $actor->id, $token);
+        $pdf = app(\App\Services\Financeiro\Wintouch\ReceiptTrial::class)->sample(65);
+        $provider = new class($pdf) implements \App\Services\Financeiro\FiscalProvider\GroupedFiscalReceiptProvider {
+            public array $calls = [];
+            public array $documents = [];
+
+            public function __construct(private string $pdf) {}
+
+            public function issueGroupedReceiptIdempotently(array $payload, string $key): \App\Services\Financeiro\FiscalProvider\FiscalReceiptArtifact
+            {
+                $this->calls[] = [$key, $payload];
+                if (! isset($this->documents[$key])) {
+                    $this->documents[$key] = new \App\Services\Financeiro\FiscalProvider\FiscalReceiptArtifact(
+                        'fake-grouped-65', 'RC-GROUP-65', '2026-07-05', 6500, '123456789', $this->pdf
+                    );
+                    throw new \RuntimeException('Simulated lost reply after issuance');
+                }
+
+                return $this->documents[$key];
+            }
+        };
+        $continuation = app(\App\Services\Financeiro\FiscalGroupedReceiptContinuation::class);
+        config(['fiscal.operation_mode' => 'provider_api', 'fiscal.auto_grouped_receipt_enabled' => true]);
+        $this->assertSame(0, $continuation->dispatch());
+        $this->app->instance(\App\Services\Financeiro\FiscalProvider\GroupedFiscalReceiptProvider::class, $provider);
+        config(['fiscal.auto_grouped_receipt_enabled' => false]);
+        $continuation->continuePayment($payment->id);
+        $this->assertCount(0, $provider->calls);
+        config(['fiscal.auto_grouped_receipt_enabled' => true]);
+        $this->assertSame(1, $continuation->dispatch());
+        \Illuminate\Support\Facades\Bus::assertDispatched(\App\Jobs\Financeiro\ContinueGroupedFiscalReceipt::class);
+        $continuation->continuePayment($payment->id);
+        $state = data_get($payment->fresh()->metadata, 'grouped_fiscal_issue');
+        $this->assertSame('retrying', $state['state']);
+        $this->assertSame(1, $state['attempts']);
+        $this->assertSame($token, $state['token']);
+        $this->assertSame('clubos-grouped-fiscal-'.$payment->id, $state['key']);
+        $this->assertDatabaseCount('receipt_import_items', 0);
+        $this->actingAs($actor)->postJson(route('financeiro.fiscal-document-requests.mark-issued', $requests->first()), [
+            'external_document_number' => 'NO-SECOND-DOCUMENT',
+        ])->assertUnprocessable();
+        $continuation->continuePayment($payment->id);
+        $this->assertCount(1, $provider->calls);
+        $this->travel(6)->minutes();
+        $continuation->continuePayment($payment->id);
+        $continuation->continuePayment($payment->id);
+        $this->travelBack();
+        $this->assertCount(2, $provider->calls);
+        $this->assertSame($provider->calls[0], $provider->calls[1]);
+        $this->assertCount(1, $provider->documents);
+        $payload = $provider->calls[0][1];
+        $this->assertSame(6500, $payload['amount_cents']);
+        $this->assertSame(1500, collect($payload['lines'])->where('article', 'Donativo')->sum('amount_cents'));
+        $this->assertSame('completed', data_get($payment->fresh()->metadata, 'grouped_fiscal_issue.state'));
+        $this->assertDatabaseCount('receipt_import_items', 1);
+        $this->assertDatabaseCount('payments', 1);
+        $this->assertDatabaseCount('payment_allocations', 3);
+        $this->assertSame(5.0, (float) $payment->credits()->sole()->amount);
+        foreach ($requests as $row) {
+            $this->assertSame('issued', $row->fresh()->status);
+            $this->assertSame('fake-grouped-65', $row->fresh()->external_document_id);
+        }
+        \Illuminate\Support\Facades\Http::assertNothingSent();
+        \Illuminate\Support\Facades\Mail::assertNothingSent();
+    }
+
     public function test_provider_grouped_original_closes_all_requests_once_without_new_money(): void
     {
         \Illuminate\Support\Facades\Storage::fake('local');

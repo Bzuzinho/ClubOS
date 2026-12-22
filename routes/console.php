@@ -47,6 +47,12 @@ if (config('fiscal.auto_exact_bank_receipt_enabled', false) && config('fiscal.op
         ->name('finance:continue-exact-bank-fiscal')->everyFiveMinutes()->withoutOverlapping(10);
 }
 
+// Grouped issuance is independent and requires an explicitly registered idempotent adapter.
+if (config('fiscal.auto_grouped_receipt_enabled', false) && config('fiscal.operation_mode') === 'provider_api') {
+    Schedule::call(fn () => app(\App\Services\Financeiro\FiscalGroupedReceiptContinuation::class)->dispatch())
+        ->name('finance:continue-grouped-fiscal')->everyFiveMinutes()->withoutOverlapping(10);
+}
+
 // Fetch already issued originals independently of the issuing scheduler.
 if (config('fiscal.auto_archive_enabled', false) && config('fiscal.operation_mode') === 'provider_api') {
     Schedule::call(fn () => app(\App\Services\Financeiro\FiscalReceiptArchiveContinuation::class)->dispatch())
