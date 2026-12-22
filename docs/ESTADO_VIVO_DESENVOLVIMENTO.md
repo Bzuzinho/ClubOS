@@ -171,6 +171,9 @@ Implementado e validado em produção:
 
 Baseline Composer registado durante H0.1: 34 advisories em 12 packages, sem `critical`. H1.1 reduziu-o para 3 advisories residuais em `laravel/framework` 11; H1.14 concluiu o upgrade para Laravel 13 e reduziu o baseline Composer para 0 advisories.
 
+**2026-12-22 — Remediação Composer:** CI #1589 (main) e #1590 (PR #486) bloqueados por `PKSA-pfdn-kcbw-n4m7` / `GHSA-3jp3-hwvj-8g9p` em `league/commonmark` 2.10.12. Atualização pontual do lock para 2.11.1 (release oficial, commit `8e4f42619bc20a38add5d6b901420d5fea19b98d`), versão corrigida indicada pelo Packagist; requisitos compatíveis com Laravel e dependências existentes. Ratchet de zero advisories preservado; CI e deploy ainda por validar. Sem mudança nos módulos operacionais.
+
+
 ### H0.1a.2 — Access Control — concluída
 
 A primeira auditoria produtiva revelou 92 findings críticos, todos `mutating_admin_route_without_module_guard`:
