@@ -473,6 +473,84 @@ class ReceiptImportFlowTest extends TestCase
         \Illuminate\Support\Facades\Mail::assertNothingSent();
     }
 
+    public function test_provider_grouped_original_closes_all_requests_once_without_new_money(): void
+    {
+        \Illuminate\Support\Facades\Storage::fake('local');
+        \Illuminate\Support\Facades\Http::preventStrayRequests();
+        \Illuminate\Support\Facades\Mail::fake();
+        \Illuminate\Support\Facades\Bus::fake();
+        $actor = User::factory()->admin()->create();
+        [$a, $b] = $this->createInvoicesForUser([30, 20], '123456789');
+        $bank = $this->createBankStatement(55, 'Pagamento agrupado');
+        $payment = app(\App\Services\Financeiro\FinancialSettlementService::class)->settleInvoices([
+            ['invoice_id' => $a->id, 'amount' => 30],
+            ['invoice_id' => $b->id, 'amount' => 20],
+        ], ['bank_statement_id' => $bank->id, 'created_by' => $actor->id, 'create_credit' => true]);
+        $requests = \App\Models\FiscalDocumentRequest::query()->whereIn('invoice_id', [$a->id, $b->id])->orderBy('id')->get();
+        $this->assertCount(2, $requests);
+        foreach ($requests as $row) {
+            $row->update(['status' => 'pending', 'customer_tax_number' => '123456789', 'customer_name' => 'Socio Pagamentos']);
+        }
+        $approval = app(\App\Services\Financeiro\FiscalGroupedReceiptApprovalService::class);
+        $token = $approval->preview($requests->first())['approval_token'];
+        $this->assertNotNull($token);
+        $pdf = app(\App\Services\Financeiro\Wintouch\ReceiptTrial::class)->sample(55);
+        $artifact = fn ($amount = 5500, $nif = '123456789', $number = 'RC-GROUP-01', $id = 'fake-group-1', $date = '2026-06-05') =>
+            new \App\Services\Financeiro\FiscalProvider\FiscalReceiptArtifact($id, $number, $date, $amount, $nif, $pdf);
+        $archive = app(ReceiptImportService::class);
+        $reject = function ($original, $key) use ($archive, $payment): void {
+            try {
+                $archive->archiveApprovedGroupedReceipt($payment->id, $key, $original);
+                $this->fail('A conflicting original must not be archived.');
+            } catch (ValidationException) {
+                $this->assertDatabaseCount('receipt_import_items', 0);
+            }
+        };
+        $reject($artifact(), $token);
+        $approval->approve($requests->first(), $actor->id, $token);
+        $reject($artifact(3000), $token);
+        $reject($artifact(nif: '987654321'), $token);
+        $reject($artifact(date: '2026-05-01'), $token);
+        $reject($artifact(), str_repeat('0', 64));
+        $changed = $requests->last();
+        $changed->update(['customer_tax_number' => '987654321']);
+        $reject($artifact(), $token);
+        $changed->update(['customer_tax_number' => '123456789']);
+
+        $counts = fn () => collect(['payments', 'payment_allocations', 'account_credits', 'bank_transaction_allocations', 'fiscal_document_requests', 'financial_entries', 'mapa_conciliacao'])
+            ->mapWithKeys(fn ($table) => [$table => \Illuminate\Support\Facades\DB::table($table)->count()])->all();
+        $before = $counts();
+        $creditBefore = $payment->credits()->sole()->getAttributes();
+        $bankBefore = $bank->fresh()->getAttributes();
+        $item = $archive->archiveApprovedGroupedReceipt($payment->id, $token, $artifact());
+        $this->assertSame($item->id, $archive->archiveApprovedGroupedReceipt($payment->id, $token, $artifact())->id);
+        $this->assertDatabaseCount('receipt_import_items', 1);
+        $this->assertDatabaseCount('receipt_import_batches', 1);
+        $this->assertSame('imported', $item->status);
+        $this->assertSame(55.0, (float) $item->valor);
+        $this->assertSame($pdf, \Illuminate\Support\Facades\Storage::disk('local')->get($item->storage_path));
+        foreach ($requests as $row) {
+            $row = $row->fresh();
+            $this->assertSame('issued', $row->status);
+            $this->assertSame('fake-group-1', $row->external_document_id);
+            $this->assertSame('RC-GROUP-01', $row->external_document_number);
+            $this->assertSame($item->id, $row->invoice->receipt_import_item_id);
+            $this->assertSame('completed', data_get($row->metadata, 'receipt_archive.state'));
+            $this->assertFalse(data_get($row->metadata, 'grouped_receipt.delivery_requested'));
+        }
+        $this->assertSame($before, $counts());
+        $this->assertSame($creditBefore, $payment->credits()->sole()->getAttributes());
+        $this->assertSame($bankBefore, $bank->fresh()->getAttributes());
+        try {
+            $archive->archiveApprovedGroupedReceipt($payment->id, $token, $artifact(id: 'fake-group-2'));
+            $this->fail('A second provider identity cannot replace the original.');
+        } catch (ValidationException) {
+            $this->assertDatabaseCount('receipt_import_items', 1);
+        }
+        \Illuminate\Support\Facades\Http::assertNothingSent();
+        \Illuminate\Support\Facades\Mail::assertNothingSent();
+    }
+
     public function test_grouped_paid_original_links_every_obligation_and_credit_without_new_settlement(): void
     {
         $this->assertGroupedOriginalFlow(false);

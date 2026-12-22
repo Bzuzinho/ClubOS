@@ -3,6 +3,7 @@
 namespace App\Services\Financeiro;
 
 use App\Models\Invoice;
+use App\Models\Payment;
 use App\Models\FiscalDocumentRequest;
 use App\Services\Financeiro\FiscalProvider\FiscalReceiptArtifact;
 use Illuminate\Validation\ValidationException;
@@ -135,6 +136,137 @@ class ReceiptImportService
             $this->markProviderArchiveComplete($request, $item);
 
             return $item;
+        });
+    }
+
+    /**
+     * Record the verified original returned by a grouped provider operation.
+     * The approval token refers to the entire payment, never a partial invoice.
+     * No provider communication, settlement, or mail occurs here.
+     */
+    public function archiveApprovedGroupedReceipt(string $paymentId, string $token, FiscalReceiptArtifact $artifact): ReceiptImportItem
+    {
+        return DB::transaction(function () use ($paymentId, $token, $artifact): ReceiptImportItem {
+            $invalid = static function (): never {
+                throw ValidationException::withMessages(['receipt' => 'O original não corresponde inequivocamente à composição fiscal aprovada.']);
+            };
+            $payment = Payment::query()->confirmed()->find($paymentId);
+            if (! $payment || ! $payment->bank_statement_id || ! preg_match('/^[a-f0-9]{64}$/D', $token)
+                || blank($artifact->externalId) || mb_strlen($artifact->externalId) > 255
+                || blank($artifact->number) || mb_strlen($artifact->number) > 100
+                || blank($artifact->taxNumber) || $artifact->amountCents <= 0
+                || ! preg_match('/^\d{4}-\d{2}-\d{2}$/D', $artifact->issuedDate)
+                || strlen($artifact->pdf) > 10 * 1024 * 1024
+                || ! str_starts_with($artifact->pdf, '%PDF-') || ! str_ends_with(trim($artifact->pdf), '%%EOF')) {
+                $invalid();
+            }
+            [$year, $month, $day] = array_map('intval', explode('-', $artifact->issuedDate));
+            if (! checkdate($month, $day, $year)) {
+                $invalid();
+            }
+            $date = Carbon::parse($artifact->issuedDate);
+            if ($date->toDateString() !== $artifact->issuedDate || $date->isFuture()) {
+                $invalid();
+            }
+
+            $hash = hash('sha256', $artifact->pdf);
+            // Match the duplicate-lock protocol used by manual receipt imports;
+            // two different payments cannot reuse one provider document or PDF.
+            if (DB::getDriverName() === 'pgsql') {
+                foreach (['number:'.$artifact->number, 'hash:'.$hash, 'external:'.$artifact->externalId] as $key) {
+                    DB::select('select pg_advisory_xact_lock(hashtextextended(?, 0))', ['receipt:'.$key]);
+                }
+            }
+            $approval = app(FiscalGroupedReceiptApprovalService::class);
+            $payment = $approval->lockPayment($payment);
+            $disk = Storage::disk('local');
+            $path = self::BATCH_DIRECTORY.'/grouped-'.$payment->id.'/original.pdf';
+            $group = data_get($payment->metadata, 'grouped_fiscal_receipt', []);
+            if (filled(data_get($payment->metadata, 'receipt_import_item_id'))) {
+                $existing = ReceiptImportItem::query()->find(data_get($payment->metadata, 'receipt_import_item_id'));
+                $ids = $group['request_ids'] ?? [];
+                $requests = FiscalDocumentRequest::query()->whereIn('id', $ids)->with('invoice')->get();
+                if ($existing && $existing->status === ReceiptImportItem::STATUS_IMPORTED
+                    && data_get($existing->metadata, 'approval_token') === $token
+                    && data_get($existing->metadata, 'external_document_id') === $artifact->externalId
+                    && $existing->id === ($group['receipt_item_id'] ?? null)
+                    && data_get($existing->metadata, 'payment_ids') === [$payment->id]
+                    && $existing->numero_recibo === $artifact->number && $existing->extracted_nif === $artifact->taxNumber
+                    && $existing->recibo_emitido_em?->toDateString() === $artifact->issuedDate
+                    && (int) round((float) $existing->valor * 100) === $artifact->amountCents
+                    && $existing->storage_path === $path && hash_equals($existing->file_hash, $hash)
+                    && $disk->exists($path) && hash_equals($hash, hash('sha256', $disk->get($path)))
+                    && $ids !== [] && $requests->count() === count($ids)
+                    && ! $requests->contains(fn ($row) => $row->status !== FiscalDocumentRequest::STATUS_ISSUED
+                        || $row->external_document_id !== $artifact->externalId || $row->external_document_number !== $artifact->number
+                        || $row->invoice?->receipt_import_item_id !== $existing->id
+                        || $row->invoice?->recibo_pdf_path !== $path)) {
+                    return $existing;
+                }
+                $invalid();
+            }
+
+            $invoiceIds = $payment->allocations()->confirmed()->pluck('invoice_id')->filter()->unique();
+            $request = FiscalDocumentRequest::query()->whereIn('invoice_id', $invoiceIds)
+                ->whereIn('document_type', ['receipt', 'invoice_receipt'])->orderBy('id')->first();
+            $preview = $request ? $approval->preview($request) : null;
+            $actor = User::query()->find(data_get($payment->metadata, 'grouped_fiscal_approval.approved_by'));
+            if (! $preview || ! $preview['approval_current'] || ! $actor
+                || $preview['payment_id'] !== $payment->id || ! hash_equals($preview['approval_token'], $token)
+                || $preview['total_received_cents'] !== $artifact->amountCents
+                || $preview['customer']['tax_number'] !== $artifact->taxNumber) {
+                $invalid();
+            }
+
+            if (ReceiptImportItem::query()->where(fn ($query) => $query->where('numero_recibo', $artifact->number)
+                    ->orWhere('file_hash', $hash))->exists()
+                || FiscalDocumentRequest::withTrashed()->where(fn ($query) => $query->where('external_document_id', $artifact->externalId)
+                    ->orWhere('external_document_number', $artifact->number))->exists()
+                || Invoice::query()->where('numero_recibo', $artifact->number)->exists()) {
+                $invalid();
+            }
+            $links = app(PaidReceiptGroupLinkService::class);
+            $candidate = new ReceiptImportItem([
+                'invoice_id' => $request->invoice_id, 'user_id' => $payment->user_id,
+                'numero_recibo' => $artifact->number, 'recibo_emitido_em' => $artifact->issuedDate,
+                'valor' => $artifact->amountCents / 100, 'extracted_nif' => $artifact->taxNumber,
+            ]);
+            $groupPreview = $links->preview($candidate, lock: true);
+            if (! $groupPreview || $groupPreview['payment_id'] !== $payment->id) {
+                $invalid();
+            }
+            // Stable path: a failed transaction may leave bytes behind, but a
+            // retry may only reuse the identical PDF, never replace an original.
+            if ($disk->exists($path)) {
+                if (! hash_equals($hash, hash('sha256', $disk->get($path)))) {
+                    $invalid();
+                }
+            } elseif (! $disk->put($path, $artifact->pdf, 'private')) {
+                throw new RuntimeException('Não foi possível guardar o original agrupado.');
+            }
+            if (! hash_equals($hash, hash('sha256', $disk->get($path)))) {
+                throw new RuntimeException('Não foi possível verificar o original agrupado.');
+            }
+
+            $batch = ReceiptImportBatch::query()->create([
+                'source_type' => 'provider_archive', 'source_name' => 'wintouch',
+                'status' => ReceiptImportBatch::STATUS_COMMITTED,
+                'items_count' => 1, 'processed_count' => 1, 'imported_count' => 1,
+                'committed_at' => now(), 'committed_by' => $actor->id,
+                'metadata' => ['payment_id' => $payment->id, 'automatic' => true],
+            ]);
+            $item = $batch->items()->create([
+                'status' => ReceiptImportItem::STATUS_MATCHED,
+                'file_name' => 'original.pdf', 'storage_path' => $path, 'file_hash' => $hash,
+                'invoice_id' => $request->invoice_id, 'user_id' => $payment->user_id,
+                'numero_recibo' => $artifact->number, 'recibo_emitido_em' => $artifact->issuedDate,
+                'valor' => $artifact->amountCents / 100, 'extracted_nif' => $artifact->taxNumber,
+                'metadata' => ['approval_token' => $token, 'external_document_id' => $artifact->externalId, 'automatic' => true],
+            ]);
+            $item->forceFill(['metadata' => array_merge($item->metadata, ['paid_group' => $groupPreview])])->save();
+            $links->link($item, $actor, externalDocumentId: $artifact->externalId);
+
+            return $item->fresh();
         });
     }
 
