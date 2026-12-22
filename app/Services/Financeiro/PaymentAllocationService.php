@@ -893,7 +893,8 @@ class PaymentAllocationService
     public function reverseInvoicePayments(Invoice $invoice, array $options = []): Invoice
     {
         return DB::transaction(function () use ($invoice, $options) {
-            $invoice = $invoice->fresh();
+            $invoice = Invoice::query()->whereKey($invoice->id)->lockForUpdate()->firstOrFail();
+            $this->fiscalDocumentRequestService->assertNoGroupedIssueForInvoice($invoice->id);
             $allocations = PaymentAllocation::query()
                 ->confirmed()
                 ->where('invoice_id', $invoice->id)
@@ -1010,6 +1011,7 @@ class PaymentAllocationService
 
         return DB::transaction(function () use ($invoice, $options, $sourceType, $sourceId, $reason): Invoice {
             $invoice = Invoice::query()->whereKey($invoice->id)->lockForUpdate()->firstOrFail();
+            $this->fiscalDocumentRequestService->assertNoGroupedIssueForInvoice($invoice->id);
             $allocations = PaymentAllocation::query()
                 ->confirmed()
                 ->where('invoice_id', $invoice->id)

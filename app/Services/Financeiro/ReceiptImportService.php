@@ -182,6 +182,10 @@ class ReceiptImportService
             $disk = Storage::disk('local');
             $path = self::BATCH_DIRECTORY.'/grouped-'.$payment->id.'/original.pdf';
             $group = data_get($payment->metadata, 'grouped_fiscal_receipt', []);
+            $attempt = data_get($payment->metadata, 'grouped_fiscal_issue', []);
+            if ($attempt !== [] && ($attempt['token'] ?? null) !== $token) {
+                $invalid();
+            }
             if (filled(data_get($payment->metadata, 'receipt_import_item_id'))) {
                 $existing = ReceiptImportItem::query()->find(data_get($payment->metadata, 'receipt_import_item_id'));
                 $ids = $group['request_ids'] ?? [];
@@ -265,6 +269,14 @@ class ReceiptImportService
             ]);
             $item->forceFill(['metadata' => array_merge($item->metadata, ['paid_group' => $groupPreview])])->save();
             $links->link($item, $actor, externalDocumentId: $artifact->externalId);
+            if ($attempt !== []) {
+                $payment->refresh()->forceFill(['metadata' => array_merge((array) $payment->metadata, [
+                    'grouped_fiscal_issue' => array_merge($attempt, [
+                        'state' => 'completed', 'next_attempt_at' => null, 'reason' => null,
+                        'completed_at' => now()->toIso8601String(),
+                    ]),
+                ])])->save();
+            }
 
             return $item->fresh();
         });

@@ -142,7 +142,7 @@ final class PaidReceiptGroupLinkService
             $this->requests->markIssued($request, [
                 'external_document_number' => $item->numero_recibo, 'issued_at' => $date,
                 'external_document_id' => $externalDocumentId,
-            ], $actor->id);
+            ], $actor->id, $externalDocumentId ? data_get($item->metadata, 'approval_token') : null);
             $request->refresh()->forceFill(['metadata' => array_merge((array) $request->metadata, [
                 'grouped_receipt' => $link + ['delivery_requested' => $authorizeDelivery && $request->id === $link['delivery_request_id']],
                 'receipt_archive' => ['state' => 'completed', 'receipt_item_id' => $item->id, 'archived_at' => now()->toIso8601String()],

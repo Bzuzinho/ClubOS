@@ -132,6 +132,7 @@ class FiscalDocumentRequestService
     public function deletePendingForInvoice($invoice): int
     {
         $invoiceId = $invoice instanceof Invoice ? $invoice->id : $invoice;
+        $this->assertNoGroupedIssueForInvoice($invoiceId);
 
         return FiscalDocumentRequest::query()
             ->where('invoice_id', $invoiceId)
@@ -165,6 +166,7 @@ class FiscalDocumentRequestService
             ->get();
 
         foreach ($requests as $request) {
+            $this->ensureNotGrouped($request);
             $request->forceFill([
                 'status' => FiscalDocumentRequest::STATUS_CANCELLED,
                 'handled_by' => $userId,
@@ -206,13 +208,16 @@ class FiscalDocumentRequestService
 
     public function deleteRequest(FiscalDocumentRequest $request): void
     {
-        if ($this->requestHasRegisteredDocument($request)) {
-            throw ValidationException::withMessages([
-                'request' => self::DELETE_WITH_DOCUMENT_MESSAGE,
-            ]);
-        }
-
-        $request->delete();
+        DB::transaction(function () use ($request): void {
+            $request = FiscalDocumentRequest::query()->lockForUpdate()->findOrFail($request->id);
+            $this->ensureNotGrouped($request);
+            if ($this->requestHasRegisteredDocument($request)) {
+                throw ValidationException::withMessages([
+                    'request' => self::DELETE_WITH_DOCUMENT_MESSAGE,
+                ]);
+            }
+            $request->delete();
+        });
     }
 
     public function createFromReconciliation($reconciliation, array $options = []): ?FiscalDocumentRequest
@@ -258,6 +263,7 @@ class FiscalDocumentRequestService
         if ($existingRequest) {
             return $existingRequest;
         }
+        $this->assertNoGroupedIssueForInvoice($resolvedInvoice->id);
 
         if ($documentType !== FiscalDocumentRequest::DOCUMENT_TYPE_CREDIT_NOTE
             && (filled($resolvedInvoice->numero_recibo) || $resolvedInvoice->recibo_emitido_em)) {
@@ -327,17 +333,17 @@ class FiscalDocumentRequestService
         });
     }
 
-    public function markIssued(FiscalDocumentRequest $request, array $data, ?string $userId = null): FiscalDocumentRequest
+    public function markIssued(FiscalDocumentRequest $request, array $data, ?string $userId = null, ?string $groupIssueToken = null): FiscalDocumentRequest
     {
         $issuedAt = !empty($data['issued_at']) ? Carbon::parse($data['issued_at']) : now();
 
-        return DB::transaction(function () use ($request, $data, $userId, $issuedAt): FiscalDocumentRequest {
+        return DB::transaction(function () use ($request, $data, $userId, $issuedAt, $groupIssueToken): FiscalDocumentRequest {
             $lockedRequest = FiscalDocumentRequest::query()
                 ->whereKey($request->id)
                 ->lockForUpdate()
                 ->firstOrFail();
 
-            $this->ensureNotGrouped($lockedRequest);
+            $this->ensureNotGrouped($lockedRequest, $groupIssueToken);
             $this->ensureExistingDocumentIdentityMatches($lockedRequest, $data);
 
             $lockedInvoice = null;
@@ -435,9 +441,19 @@ class FiscalDocumentRequestService
         });
     }
 
-    private function ensureNotGrouped(FiscalDocumentRequest $request): void
+    public function assertNoGroupedIssueForInvoice(string $invoiceId): void
     {
-        if (data_get($request->metadata, 'grouped_receipt.payment_id')) {
+        if (FiscalDocumentRequest::query()->where('invoice_id', $invoiceId)
+            ->whereNotNull('metadata->grouped_issue->token')->whereNull('metadata->grouped_receipt->payment_id')->exists()) {
+            throw ValidationException::withMessages(['invoice' => 'Existe uma emissão agrupada por confirmar. Verifique o documento antes de alterar o pagamento.']);
+        }
+    }
+
+    private function ensureNotGrouped(FiscalDocumentRequest $request, ?string $groupIssueToken = null): void
+    {
+        $reserved = data_get($request->metadata, 'grouped_issue.token');
+        if (data_get($request->metadata, 'grouped_receipt.payment_id')
+            || (filled($reserved) && $reserved !== $groupIssueToken)) {
             throw ValidationException::withMessages([
                 'request' => 'Este recibo abrange várias obrigações. A alteração isolada não é permitida.',
             ]);
