@@ -37,13 +37,22 @@ class GroupedFiscalReviewDashboardTest extends TestCase
                 'amount' => $amount, 'status' => PaymentAllocation::STATUS_CONFIRMED,
             ]);
 
-            return FiscalDocumentRequest::query()->create([
-                'invoice_id' => $invoice->id, 'user_id' => $athlete->id,
+            // The invoice observer already synchronizes its fiscal request.
+            // Reuse it instead of inserting a second request for the same obligation.
+            $request = FiscalDocumentRequest::query()
+                ->where('invoice_id', $invoice->id)
+                ->where('provider', FiscalDocumentRequest::PROVIDER_WINTOUCH)
+                ->where('document_type', FiscalDocumentRequest::DOCUMENT_TYPE_RECEIPT)
+                ->sole();
+            $request->update([
                 'bank_statement_id' => $payment->bank_statement_id,
-                'provider' => 'wintouch', 'document_type' => 'receipt',
-                'status' => 'pending', 'amount' => $amount, 'paid_at' => '2026-05-05',
+                'status' => FiscalDocumentRequest::STATUS_PENDING,
+                'paid_at' => '2026-05-05',
             ]);
+
+            return $request;
         });
+        $this->assertSame(2, FiscalDocumentRequest::query()->whereIn('invoice_id', $requests->pluck('invoice_id'))->count());
         $first = $requests->sortBy('id')->first();
         $url = route('financeiro.index', ['tab' => 'emissao-fiscal', 'fiscal_request' => $first->id]);
         $this->inertiaGetAs($admin, '/dashboard?mode=admin')
