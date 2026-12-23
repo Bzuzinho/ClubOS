@@ -29,8 +29,9 @@ interface Props {
         activeAthletes: number;
         guardians: number;
         upcomingEvents: number;
-        monthlyRevenue: number;
+        monthlyRevenue: number | null;
     };
+    fiscalReviews?: { total: number; previous_url: string | null; next_url: string | null; items: Array<{ payment_id: string; title: string; entity: string; amount_cents: number; date: string | null; reason: string; action: string; priority: 'normal' | 'urgent'; url: string }> } | null;
     digitalOfficeUrl?: string | null;
     recentEvents: Event[];
     recentActivity: FinancialEntry[];
@@ -64,7 +65,7 @@ interface PageProps {
     };
 }
 
-export default function Dashboard({ stats, recentEvents = [], recentActivity = [], minorsWithoutGuardian, digitalOfficeUrl }: Props) {
+export default function Dashboard({ stats, recentEvents = [], recentActivity = [], minorsWithoutGuardian, digitalOfficeUrl, fiscalReviews }: Props) {
     const { communicationAlerts } = usePage<PageProps & Record<string, unknown>>().props;
     // Validação de dados
     const toNumber = (value: unknown, fallback = 0) => {
@@ -75,6 +76,7 @@ export default function Dashboard({ stats, recentEvents = [], recentActivity = [
         }
         return fallback;
     };
+    const canViewFinance = stats?.monthlyRevenue !== null && stats?.monthlyRevenue !== undefined;
     const safeStats = {
         totalMembers: stats?.totalMembers ?? 0,
         activeAthletes: stats?.activeAthletes ?? 0,
@@ -134,7 +136,7 @@ export default function Dashboard({ stats, recentEvents = [], recentActivity = [
             bgColor: 'bg-purple-50',
             view: 'financial'
         }
-    ];
+    ].filter(stat => canViewFinance || stat.view !== 'financial');
 
     return (
         <AuthenticatedLayout
@@ -150,6 +152,40 @@ export default function Dashboard({ stats, recentEvents = [], recentActivity = [
 
             <div className={moduleViewportClass}>
                 <div className={`${moduleScrollableContentClass} space-y-2 sm:space-y-3`}>
+                {fiscalReviews && (
+                    <Card className="p-3 sm:p-4">
+                        <div className="flex items-center justify-between gap-2">
+                            <h2 className="text-sm sm:text-base font-semibold">Precisa de atenção · Recibos agrupados</h2>
+                            <span className="text-sm font-semibold tabular-nums">{fiscalReviews.total}</span>
+                        </div>
+                        {fiscalReviews.total === 0 ? (
+                            <p className="mt-2 text-sm text-muted-foreground">Não existem recibos agrupados a aguardar decisão.</p>
+                        ) : (
+                            <div className="mt-2 divide-y">
+                                {fiscalReviews.items.map(item => (
+                                    <div key={item.payment_id} className="flex flex-col gap-2 py-3 sm:flex-row sm:items-start sm:justify-between">
+                                        <div className="min-w-0 space-y-1">
+                                            <div className="flex flex-wrap items-center gap-2">
+                                                <h3 className="text-sm font-semibold">{item.title}</h3>
+                                                {item.priority === 'urgent' && <span className="rounded border border-amber-500/60 px-1.5 py-0.5 text-xs font-medium">Prioritário</span>}
+                                            </div>
+                                            <p className="text-xs text-muted-foreground">{item.entity} · {new Intl.NumberFormat('pt-PT', { style: 'currency', currency: 'EUR' }).format(item.amount_cents / 100)}{item.date ? ' · ' + item.date.split('-').reverse().join('/') : ''}</p>
+                                            <p className="text-sm">{item.reason}</p>
+                                            <p className="text-xs text-muted-foreground">{item.action}</p>
+                                        </div>
+                                        <Button size="sm" variant="outline" className="shrink-0" onClick={() => router.visit(item.url)}>Analisar</Button>
+                                    </div>
+                                ))}
+                            </div>
+                        )}
+                        {(fiscalReviews.previous_url || fiscalReviews.next_url) && (
+                            <div className="flex justify-end gap-2">
+                                {fiscalReviews.previous_url && <Button size="sm" variant="outline" onClick={() => router.visit(fiscalReviews.previous_url!)}>Anteriores</Button>}
+                                {fiscalReviews.next_url && <Button size="sm" variant="outline" onClick={() => router.visit(fiscalReviews.next_url!)}>Seguintes</Button>}
+                            </div>
+                        )}
+                    </Card>
+                )}
                 {digitalOfficeUrl && (
                     <Card className="flex flex-col gap-3 p-3 sm:flex-row sm:items-center sm:justify-between">
                         <div>
@@ -291,9 +327,9 @@ export default function Dashboard({ stats, recentEvents = [], recentActivity = [
                         ) : (
                             <p className="text-muted-foreground text-center py-3 text-xs">Nenhuma transação registada</p>
                         )}
-                        <Button variant="outline" className="w-full mt-2 h-7 text-xs" onClick={() => handleNavigate('financial')}>
+                        {canViewFinance && <Button variant="outline" className="w-full mt-2 h-7 text-xs" onClick={() => handleNavigate('financial')}>
                             Ver Financeiro
-                        </Button>
+                        </Button>}
                     </Card>
                 </div>
 
@@ -318,10 +354,10 @@ export default function Dashboard({ stats, recentEvents = [], recentActivity = [
                             <CalendarBlank size={18} />
                             <span className="text-xs">Eventos</span>
                         </Button>
-                        <Button variant="outline" className="h-auto py-2 sm:py-2.5 flex-col gap-1" onClick={() => handleNavigate('financial')}>
+                        {canViewFinance && <Button variant="outline" className="h-auto py-2 sm:py-2.5 flex-col gap-1" onClick={() => handleNavigate('financial')}>
                             <CurrencyCircleDollar size={18} />
                             <span className="text-xs">Financeiro</span>
-                        </Button>
+                        </Button>}
                     </div>
                 </Card>
                 </div>

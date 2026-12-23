@@ -1945,7 +1945,7 @@ export function BancoTab({
             setAccount(''); setDirection('all'); setExtratoSearchTerm(''); setConciliadoFilter('all'); setEvidenceBankId('');
           }}>Limpar filtros bancários</Button>
           {evidenceBankId && <div className="flex flex-wrap items-center gap-2">
-            <Badge variant="outline">Movimento selecionado pelo Gabinete Digital</Badge>
+            <Badge variant="outline">Movimento bancário selecionado</Badge>
             <Button type="button" size="sm" variant="ghost" onClick={() => setEvidenceBankId('')}>Mostrar todos</Button>
             {!loadingPeriod && filteredExtratos.length === 0 && <span>Não encontrado no período atual. Ajuste o período financeiro.</span>}
           </div>}
