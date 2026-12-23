@@ -1583,3 +1583,10 @@ PR #478: CI #1574 verde, integrada; deploy em acompanhamento. A fila canónica d
 | Data | Módulo | Desenvolvimento / análise | Evidência | Percentagem antes | Percentagem depois | Pendências |
 |---|---|---|---|---:|---:|---|
 | 2026-12-22 | Financeiro / Fiscal | Reutiliza a leitura Wintouch para confirmar a correspondência única dos artigos Mensalidade, Inscrição e Donativo, o tipo de fatura-recibo conhecido e a referência explícita da série. Percorre páginas completas, recusa duplicados e catálogos incompletos; não adivinha artigos, tipo ou série. Diagnóstico técnico exclusivamente GET, sem mudanças no trabalho diário da Direção. | GroupedReceiptCatalog; WintouchCheckCommand; WintouchGroupedReceiptCatalogTest | Financeiro 91%, Fiscal 90%, Gabinete 60% (históricos) | Mantidos | Confirmar dados reais autorizados em modo leitura, regras fiscais e disponibilidade da série, contrato de deduplicação remota para resposta perdida, integração do adaptador agrupado; não registar provider real nem ativar flags. Sem emissão, envio ou alterações à PR #467. |
+
+
+### 2026-12-23 · Segurança — dependências Node do CI/deploy
+
+| Data | Módulo | Desenvolvimento / análise | Evidência | Percentagem antes | Percentagem depois | Pendências |
+|---|---|---|---|---:|---:|---|
+| 2026-12-23 | Infraestrutura / Segurança | O CI de main após PR #488 bloqueou o deploy por novos avisos GHSA-6746-99mh-37fc (axios), GHSA-mc5p-3gj7-h877 (es-toolkit) e GHSA-67xj-gfww-g738 (postcss-selector-parser). Atualização restrita das três dependências e lockfile regenerado pelo npm. Auditoria npm local: zero vulnerabilidades. Não alterar a política de segurança do CI. | package.json; package-lock.json; CI #1599 (run 51289795445) | Mantidas | Mantidas | Validar CI completo e deploy automático após integração autorizada; #489 permanece dependente desta correção. Sem emissão, emails ou alteração de dados. |
