@@ -528,6 +528,33 @@ class ReceiptImportFlowTest extends TestCase
         config(['fiscal.auto_grouped_receipt_enabled' => true]);
         $this->assertSame(1, $continuation->dispatch());
         \Illuminate\Support\Facades\Bus::assertDispatched(\App\Jobs\Financeiro\ContinueGroupedFiscalReceipt::class);
+
+        // A stale approval before the first reservation is not an uncertain emission.
+        $requests->last()->update(['description' => 'Descrição revista antes da emissão']);
+        $continuation->continuePayment($payment->id);
+        $review = data_get($payment->fresh()->metadata, 'grouped_fiscal_issue');
+        $this->assertSame('needs_review', $review['state']);
+        $this->assertSame('approval_changed_before_submission', $review['reason']);
+        $this->assertSame(0, $review['attempts']);
+        $this->assertCount(0, $provider->calls);
+        $this->assertSame(0, $continuation->dispatch());
+        $continuation->continuePayment($payment->id);
+        $this->assertSame($review, data_get($payment->fresh()->metadata, 'grouped_fiscal_issue'));
+
+        // Use the existing authorized resolution endpoint, then the scheduler resumes.
+        $url = route('financeiro.fiscal-document-requests.mark-in-progress', $requests->first());
+        $this->actingAs($actor);
+        $plan = $this->postJson($url, ['payment_receipt_preview' => true])->assertOk()
+            ->assertJsonPath('data.issue_reapproval_required', true)->assertJsonPath('data.approval_current', false)->json('data');
+        $this->postJson($url, ['payment_receipt_preview' => true, 'approve_group' => true, 'token' => $token])->assertUnprocessable();
+        $newToken = $plan['approval_token'];
+        $this->assertNotSame($token, $newToken);
+        $this->postJson($url, ['payment_receipt_preview' => true, 'approve_group' => true, 'token' => $newToken])
+            ->assertOk()->assertJsonPath('data.approval_current', true)->assertJsonPath('data.issue_reapproval_required', false);
+        $this->assertNull(data_get($payment->fresh()->metadata, 'grouped_fiscal_issue'));
+        $this->assertSame($token, data_get($payment->fresh()->metadata, 'grouped_fiscal_approval.reapproved_after.previous_token'));
+        $token = $newToken;
+        $this->assertSame(1, $continuation->dispatch());
         $continuation->continuePayment($payment->id);
         $state = data_get($payment->fresh()->metadata, 'grouped_fiscal_issue');
         $this->assertSame('retrying', $state['state']);
@@ -559,6 +586,55 @@ class ReceiptImportFlowTest extends TestCase
             $this->assertSame('issued', $row->fresh()->status);
             $this->assertSame('fake-grouped-65', $row->fresh()->external_document_id);
         }
+        \Illuminate\Support\Facades\Http::assertNothingSent();
+        \Illuminate\Support\Facades\Mail::assertNothingSent();
+    }
+
+    public function test_grouped_issue_after_provider_attempt_cannot_be_reset_by_new_approval(): void
+    {
+        \Illuminate\Support\Facades\Http::preventStrayRequests();
+        \Illuminate\Support\Facades\Mail::fake();
+        \Illuminate\Support\Facades\Bus::fake();
+        $actor = User::factory()->admin()->create();
+        [$a, $b] = $this->createInvoicesForUser([30, 20], '123456789');
+        $b->update(['tipo' => 'inscricao']);
+        $bank = $this->createBankStatement(55, 'Pagamento agrupado');
+        $payment = app(\App\Services\Financeiro\FinancialSettlementService::class)->settleInvoices([
+            ['invoice_id' => $a->id, 'amount' => 30],
+            ['invoice_id' => $b->id, 'amount' => 20],
+        ], ['bank_statement_id' => $bank->id, 'created_by' => $actor->id, 'create_credit' => true]);
+        $requests = \App\Models\FiscalDocumentRequest::query()->whereIn('invoice_id', [$a->id, $b->id])->orderBy('id')->get();
+        foreach ($requests as $row) {
+            $row->update(['status' => 'pending', 'customer_tax_number' => '123456789', 'customer_name' => 'Socio Pagamentos']);
+        }
+        $approval = app(\App\Services\Financeiro\FiscalGroupedReceiptApprovalService::class);
+        $token = $approval->preview($requests->first())['approval_token'];
+        $approval->approve($requests->first(), $actor->id, $token);
+        $this->mock(\App\Services\Financeiro\FiscalProvider\GroupedFiscalReceiptProvider::class, function ($mock) {
+            $mock->shouldReceive('issueGroupedReceiptIdempotently')->once()->andThrow(new \RuntimeException('Simulated uncertain result'));
+        });
+        config(['fiscal.operation_mode' => 'provider_api', 'fiscal.auto_grouped_receipt_enabled' => true]);
+        $continuation = app(\App\Services\Financeiro\FiscalGroupedReceiptContinuation::class);
+        $continuation->continuePayment($payment->id);
+        $this->assertSame(1, data_get($payment->fresh()->metadata, 'grouped_fiscal_issue.attempts'));
+        $requests->last()->update(['description' => 'Descrição alterada após tentativa']);
+        $this->travel(6)->minutes();
+        $continuation->continuePayment($payment->id);
+        $this->travelBack();
+        $state = data_get($payment->fresh()->metadata, 'grouped_fiscal_issue');
+        $this->assertSame('needs_review', $state['state']);
+        $this->assertSame('approval_changed', $state['reason']);
+        $this->assertSame($token, $state['token']);
+        $this->assertSame(1, $state['attempts']);
+        $url = route('financeiro.fiscal-document-requests.mark-in-progress', $requests->first());
+        $plan = $this->actingAs($actor)->postJson($url, ['payment_receipt_preview' => true])->assertOk()
+            ->assertJsonPath('data.issue_reapproval_required', false)->json('data');
+        $this->assertNotNull($plan['approval_token']);
+        $this->postJson($url, ['payment_receipt_preview' => true, 'approve_group' => true, 'token' => $plan['approval_token']])->assertUnprocessable();
+        $this->assertSame(0, $continuation->dispatch());
+        $continuation->continuePayment($payment->id);
+        $this->assertSame($state, data_get($payment->fresh()->metadata, 'grouped_fiscal_issue'));
+        $this->assertDatabaseCount('receipt_import_items', 0);
         \Illuminate\Support\Facades\Http::assertNothingSent();
         \Illuminate\Support\Facades\Mail::assertNothingSent();
     }

@@ -85,7 +85,8 @@ final class FiscalGroupedReceiptContinuation
             }
             $payment = $this->approval->lockPayment($payment);
             $previous = data_get($payment->metadata, 'grouped_fiscal_issue', []);
-            if (! $this->enabled() || filled(data_get($payment->metadata, 'receipt_import_item_id'))
+            if (! $this->enabled() || blank(data_get($payment->metadata, 'grouped_fiscal_approval.token'))
+                || filled(data_get($payment->metadata, 'receipt_import_item_id'))
                 || ! $this->due($previous)) {
                 return null;
             }
@@ -95,9 +96,10 @@ final class FiscalGroupedReceiptContinuation
             $preview = $request ? $this->approval->preview($request) : null;
             if (! $preview || ! $preview['approval_current'] || $preview['payment_id'] !== $payment->id
                 || (isset($previous['token']) && $previous['token'] !== $preview['approval_token'])) {
-                if ($previous !== []) {
-                    $this->state($payment, array_merge($previous, ['state' => 'needs_review', 'reason' => 'approval_changed', 'next_attempt_at' => null]));
-                }
+                $this->state($payment, $previous === [] ? [
+                    'state' => 'needs_review', 'reason' => 'approval_changed_before_submission',
+                    'attempts' => 0, 'next_attempt_at' => null, 'review_requested_at' => now()->toIso8601String(),
+                ] : array_merge($previous, ['state' => 'needs_review', 'reason' => 'approval_changed', 'next_attempt_at' => null]));
 
                 return null;
             }
@@ -126,6 +128,10 @@ final class FiscalGroupedReceiptContinuation
             if ($requests->count() !== count($requestIds) || $requestIds === []
                 || $requests->contains(fn ($row) => filled(data_get($row->metadata, 'grouped_issue.token'))
                     && data_get($row->metadata, 'grouped_issue.token') !== $token)) {
+                $this->state($payment, array_merge($previous, [
+                    'state' => 'needs_review', 'reason' => 'reservation_conflict', 'next_attempt_at' => null,
+                ]));
+
                 return null;
             }
             foreach ($requests as $row) {

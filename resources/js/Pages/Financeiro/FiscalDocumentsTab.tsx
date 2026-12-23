@@ -42,6 +42,7 @@ type PaymentReceiptPlan = {
   approval_token: string | null;
   approval_current: boolean;
   issue_enabled: boolean;
+  issue_reapproval_required: boolean;
   issue_state: 'running' | 'retrying' | 'needs_review' | 'completed' | null;
   customer: { name: string; tax_number: string } | null;
   total_received_cents: number;
@@ -763,10 +764,10 @@ export function FiscalDocumentsTab({ fiscalRequests: allRequests }: FiscalDocume
               </ul>
               <div className="flex items-center justify-between gap-2 text-sm"><span>Total das linhas</span><strong>{formatCurrency(paymentPlan.lines_total_cents / 100)}</strong></div>
               {paymentPlan.issues.length > 0 && <ul className="list-disc space-y-1 pl-5 text-sm text-muted-foreground">{paymentPlan.issues.filter(issue => !paymentPlan.approval_current || issue !== 'fiscal_classification_needs_confirmation').map((issue) => <li key={issue}>{PAYMENT_PLAN_ISSUES[issue] ?? 'Confirmar os dados do pagamento.'}</li>)}</ul>}
-              {paymentPlan.issue_state === 'needs_review' ? <p className="text-sm font-medium text-destructive">Emissão por confirmar. Verifique se o recibo já existe na Wintouch antes de qualquer nova emissão.</p> : (paymentPlan.issue_state === 'running' || paymentPlan.issue_state === 'retrying') ? <p className="text-sm font-medium">Emissão em processamento. Não é necessária intervenção.</p> : paymentPlan.approval_current && <p className="text-sm font-medium">{paymentPlan.issue_enabled ? 'Composição confirmada. Aguarda emissão do documento único.' : 'Composição confirmada. A emissão automática ainda não está ativa.'}</p>}
+              {paymentPlan.issue_reapproval_required ? <p className="text-sm font-medium text-destructive">Os dados mudaram antes da emissão. Nenhum recibo foi pedido à Wintouch. Reveja e confirme a composição para o sistema continuar automaticamente.</p> : paymentPlan.issue_state === 'needs_review' ? <p className="text-sm font-medium text-destructive">Emissão por confirmar. Verifique se o recibo já existe na Wintouch antes de qualquer nova emissão.</p> : (paymentPlan.issue_state === 'running' || paymentPlan.issue_state === 'retrying') ? <p className="text-sm font-medium">Emissão em processamento. Não é necessária intervenção.</p> : paymentPlan.approval_current && <p className="text-sm font-medium">{paymentPlan.issue_enabled ? 'Composição confirmada. Aguarda emissão do documento único.' : 'Composição confirmada. A emissão automática ainda não está ativa.'}</p>}
               <DialogFooter>
                 <Button type="button" variant="outline" disabled={!!submitting} onClick={() => setPaymentPlan(null)}>Fechar</Button>
-                {paymentPlan.approval_eligible && !paymentPlan.approval_current && !paymentPlan.issue_state && <Button type="button" disabled={!!submitting} onClick={() => void approvePaymentPlan()}>Confirmar composição</Button>}
+                {paymentPlan.approval_eligible && !paymentPlan.approval_current && (!paymentPlan.issue_state || paymentPlan.issue_reapproval_required) && <Button type="button" disabled={!!submitting} onClick={() => void approvePaymentPlan()}>Confirmar composição</Button>}
               </DialogFooter>
             </>
           )}

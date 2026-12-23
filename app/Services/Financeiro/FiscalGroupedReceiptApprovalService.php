@@ -28,14 +28,17 @@ final class FiscalGroupedReceiptApprovalService
         $facts = $payment ? $this->facts($request, $payment, $plan) : null;
         $token = $facts ? hash('sha256', json_encode($facts, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE)) : null;
         $approval = data_get($payment?->metadata, 'grouped_fiscal_approval');
+        $issue = data_get($payment?->metadata, 'grouped_fiscal_issue', []);
+        $reapproval = self::requiresReapproval($issue);
 
         return $plan + [
             'approval_eligible' => $token !== null,
             'approval_token' => $token,
-            'approval_current' => $token !== null && $token === data_get($approval, 'token')
+            'approval_current' => ! $reapproval && $token !== null && $token === data_get($approval, 'token')
                 && filled(data_get($approval, 'approved_by')) && filled(data_get($approval, 'approved_at')),
             'customer' => $facts['customer'] ?? null,
-            'issue_state' => data_get($payment?->metadata, 'grouped_fiscal_issue.state'),
+            'issue_state' => $issue['state'] ?? null,
+            'issue_reapproval_required' => $reapproval,
             'issue_enabled' => config('fiscal.operation_mode') === 'provider_api'
                 && (bool) config('fiscal.auto_grouped_receipt_enabled', false)
                 && app()->bound(\App\Services\Financeiro\FiscalProvider\GroupedFiscalReceiptProvider::class),
@@ -57,22 +60,43 @@ final class FiscalGroupedReceiptApprovalService
                 || ! hash_equals($preview['approval_token'], $token)) {
                 $this->invalid();
             }
-            if (filled(data_get($payment->metadata, 'grouped_fiscal_issue.token'))
-                && data_get($payment->metadata, 'grouped_fiscal_issue.token') !== $token) {
+            $issue = data_get($payment->metadata, 'grouped_fiscal_issue', []);
+            $reapproval = self::requiresReapproval($issue);
+            if ((($issue['state'] ?? null) === 'needs_review' && ! $reapproval)
+                || (filled($issue['token'] ?? null) && $issue['token'] !== $token)) {
                 $this->invalid();
             }
             if (! $preview['approval_current']) {
-                $payment->forceFill(['metadata' => array_merge((array) $payment->metadata, [
-                    'grouped_fiscal_approval' => [
-                        'token' => $token,
-                        'approved_by' => $actorId,
-                        'approved_at' => now()->toIso8601String(),
-                    ],
-                ])])->save();
+                $metadata = (array) $payment->metadata;
+                $newApproval = [
+                    'token' => $token,
+                    'approved_by' => $actorId,
+                    'approved_at' => now()->toIso8601String(),
+                ];
+                if ($reapproval) {
+                    $newApproval['reapproved_after'] = [
+                        'previous_token' => data_get($metadata, 'grouped_fiscal_approval.token'),
+                        'previous_approved_by' => data_get($metadata, 'grouped_fiscal_approval.approved_by'),
+                        'previous_approved_at' => data_get($metadata, 'grouped_fiscal_approval.approved_at'),
+                        'review_requested_at' => $issue['review_requested_at'] ?? null,
+                    ];
+                    unset($metadata['grouped_fiscal_issue']);
+                }
+                $metadata['grouped_fiscal_approval'] = $newApproval;
+                $payment->forceFill(['metadata' => $metadata])->save();
             }
 
             return $this->preview($request->fresh());
         }, 3);
+    }
+
+    /** Only a pre-submission interruption can be cleared by a new approval. */
+    private static function requiresReapproval(array $issue): bool
+    {
+        return ($issue['state'] ?? null) === 'needs_review'
+            && ($issue['reason'] ?? null) === 'approval_changed_before_submission'
+            && ($issue['attempts'] ?? null) === 0
+            && blank($issue['key'] ?? null) && blank($issue['token'] ?? null) && blank($issue['fingerprint'] ?? null);
     }
 
     /** Shared lock order for approving and recording the provider original. */
