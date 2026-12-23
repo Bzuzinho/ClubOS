@@ -183,7 +183,8 @@ class ReceiptImportService
             $path = self::BATCH_DIRECTORY.'/grouped-'.$payment->id.'/original.pdf';
             $group = data_get($payment->metadata, 'grouped_fiscal_receipt', []);
             $attempt = data_get($payment->metadata, 'grouped_fiscal_issue', []);
-            if ($attempt !== [] && ($attempt['token'] ?? null) !== $token) {
+            if (($attempt !== [] && ($attempt['token'] ?? null) !== $token)
+                || (filled($attempt['artifact_fingerprint'] ?? null) && ! hash_equals($attempt['artifact_fingerprint'], $artifact->fingerprint()))) {
                 $invalid();
             }
             if (filled(data_get($payment->metadata, 'receipt_import_item_id'))) {

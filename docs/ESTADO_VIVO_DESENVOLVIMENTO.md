@@ -1597,3 +1597,10 @@ PR #478: CI #1574 verde, integrada; deploy em acompanhamento. A fila canónica d
 | Data | Módulo | Desenvolvimento / análise | Evidência | Percentagem antes | Percentagem depois | Pendências |
 |---|---|---|---|---:|---:|---|
 | 2026-12-23 | Infraestrutura / Segurança | O CI de main após PR #488 bloqueou o deploy por novos avisos GHSA-6746-99mh-37fc (axios), GHSA-mc5p-3gj7-h877 (es-toolkit) e GHSA-67xj-gfww-g738 (postcss-selector-parser). Atualização restrita das três dependências e lockfile regenerado pelo npm. Auditoria npm local: zero vulnerabilidades. Não alterar a política de segurança do CI. | package.json; package-lock.json; CI #1599 (run 51289795445) | Mantidas | Mantidas | Validar CI completo e deploy automático após integração autorizada; #489 permanece dependente desta correção. Sem emissão, emails ou alteração de dados. |
+
+
+### 2026-12-23 · Agente financeiro — recuperação do original agrupado conhecido
+
+| Data | Módulo | Desenvolvimento / análise | Evidência | Percentagem antes | Percentagem depois | Pendências |
+|---|---|---|---|---:|---:|---|
+| 2026-12-23 | Financeiro / Fiscal | Depois da resposta do fornecedor, persiste a identidade do documento e impressão digital do original antes do arquivo. Falha de arquivo não volta à fila de emissão. Reutiliza o adaptador de leitura de documentos existentes e a configuração de arquivo, com fila independente, tentativas limitadas, validação do original e ligação canónica a todas as obrigações. Repetição não emite nem envia; divergências vão para revisão. | FiscalGroupedReceiptContinuation; FiscalReceiptArtifact; RecoverGroupedFiscalReceipt; ReceiptImportService; FiscalDocumentsTab; ReceiptImportFlowTest; routes/console.php | Financeiro 91%, Fiscal 90%, Gabinete 60% (históricos) | Mantidos | CI; sem adaptador real ativo; resposta perdida sem ID ainda depende de contrato de deduplicação/consulta remota comprovado; PDF divergente (incluindo bytes diferentes) exige validação; Dashboard operacional e entrega. PR #467 permanece separada. |
