@@ -95,10 +95,18 @@ final class PaymentEvidenceBankMatcher
 
                                 return;
                             }
-                            // Keep the existing autonomous gate restricted to same-day matches.
                             $sameDay = $bank->data_movimento->toDateString() === $proof['date'];
-                            $this->state($item, $sameDay ? 'bank_candidate' : 'review_bank',
-                                $sameDay ? 'exact_bank_candidate' : 'window_amount_review', $bank->id);
+                            // A cross-date candidate requires an independently enabled exact
+                            // reference, not a normalized name or a match on amount alone.
+                            $exactWindow = ! $sameDay && config('payment_evidence.auto_exact_window_enabled')
+                                && config('payment_evidence.gmail_enabled') && config('payment_evidence.auto_reconcile_enabled')
+                                && $rows->count() === 1 && is_string($proof['reference'])
+                                && preg_match('/^[A-Za-z0-9][A-Za-z0-9_-]{7,79}$/D', $proof['reference']) === 1
+                                && in_array($proof['reference'], [$bank->referencia, $bank->descricao], true)
+                                && (($proof['source'] ?? null) !== 'attachment'
+                                    || (config('payment_evidence.documents_enabled') && config('payment_evidence.auto_document_reconcile_enabled')));
+                            $this->state($item, $sameDay || $exactWindow ? 'bank_candidate' : 'review_bank',
+                                $sameDay ? 'exact_bank_candidate' : ($exactWindow ? 'exact_window_bank_candidate' : 'window_amount_review'), $bank->id);
 
                             return;
                         }

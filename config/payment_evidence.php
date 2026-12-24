@@ -5,6 +5,8 @@ declare(strict_types=1);
 return [
     // Explicit opt-in; the ChatGPT Gmail connection is not a ClubOS credential.
     'auto_reconcile_enabled' => env('FINANCE_GMAIL_AUTO_RECONCILE', false),
+    // Independently authorise exact invoice references posted on another date within -3/+7.
+    'auto_exact_window_enabled' => env('FINANCE_GMAIL_AUTO_EXACT_WINDOW', false),
     // Independent opt-in for the learned-payer path; not enabled by exact references alone.
     'auto_known_payer_enabled' => env('FINANCE_GMAIL_AUTO_KNOWN_PAYER', false),
     'gmail_enabled' => env('FINANCE_GMAIL_ENABLED', false),

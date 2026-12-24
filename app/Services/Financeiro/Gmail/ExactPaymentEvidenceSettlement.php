@@ -60,8 +60,11 @@ final class ExactPaymentEvidenceSettlement
         $reference = $proof['reference'] ?? '';
         $cents = $proof['amount_cents'] ?? 0;
         $account = (string) config('payment_evidence.statement_account');
+        $proofDate = $proof['date'] ?? null;
         if (! is_string($reference) || ! preg_match('/^[A-Za-z0-9][A-Za-z0-9_-]{7,79}$/D', $reference)
-            || ! is_int($cents) || $cents <= 0 || ! filled($account) || ! $item->candidate_bank_statement_id) {
+            || ! is_int($cents) || $cents <= 0 || ! filled($account) || ! $item->candidate_bank_statement_id
+            || ! is_string($proofDate) || ! preg_match('/^\d{4}-\d{2}-\d{2}$/D', $proofDate)
+            || ! checkdate((int) substr($proofDate, 5, 2), (int) substr($proofDate, 8, 2), (int) substr($proofDate, 0, 4))) {
             return $this->review($item, 'explicit_invoice_reference_required');
         }
         if (PaymentEmailEvidence::query()->where('mailbox', $item->mailbox)
@@ -70,11 +73,23 @@ final class ExactPaymentEvidenceSettlement
         }
         $bank = BankStatement::query()->lockForUpdate()->find($item->candidate_bank_statement_id);
         $amount = $cents / 100;
-        if (! $bank || $bank->conta !== $account || $bank->data_movimento->toDateString() !== $proof['date']
+        $date = Carbon::createFromFormat('!Y-m-d', $proofDate, 'Europe/Lisbon');
+        $start = $date->copy()->subDays(3)->toDateString();
+        $end = $date->copy()->addDays(7)->toDateString();
+        $bankDate = $bank?->data_movimento?->toDateString();
+        $crossDate = $bankDate !== null && $bankDate !== $proofDate;
+        if ($crossDate && ! config('payment_evidence.auto_exact_window_enabled')) {
+            $item->fill(['status' => 'review_bank', 'reason' => 'window_amount_review'])->save();
+
+            return false;
+        }
+        if (! $bank || $bank->conta !== $account || ! $bankDate || $bankDate < $start || $bankDate > $end
+            || ($crossDate && ($proofDate > Carbon::today('Europe/Lisbon')->toDateString()
+                || $bankDate > Carbon::today('Europe/Lisbon')->toDateString()))
             || (int) round((float) $bank->valor * 100) !== $cents || (int) round($bank->availableForReceipt() * 100) !== $cents
             || ! in_array($reference, [$bank->referencia, $bank->descricao], true)
             || BankStatement::query()->where('conta', $account)->where('valor', $amount)
-                ->whereDate('data_movimento', $proof['date'])->whereKeyNot($bank->id)
+                ->whereDate('data_movimento', $bankDate)->whereKeyNot($bank->id)
                 ->where(fn ($query) => $query->where('referencia', $reference)->orWhere('descricao', $reference))->exists()
             || Payment::query()->where('bank_statement_id', $bank->id)->exists()
             || MapaConciliacao::query()->where('extrato_id', $bank->id)->exists()) {
@@ -82,14 +97,14 @@ final class ExactPaymentEvidenceSettlement
         }
 
         // Recheck the whole matching window under the existing bank lock.
-        // For attachments, another equal-valued line is enough to require review.
-        if ($document && (BankStatement::query()->where('conta', $account)->where('valor', $amount)
-            ->whereDate('data_movimento', '>=', $bank->data_movimento->copy()->subDays(3)->toDateString())
-            ->whereDate('data_movimento', '<=', $bank->data_movimento->copy()->addDays(7)->toDateString())
+        // For attachments or a cross-date match, another equal-valued line requires review.
+        if (($document || $crossDate) && (BankStatement::query()->where('conta', $account)->where('valor', $amount)
+            ->whereDate('data_movimento', '>=', $start)
+            ->whereDate('data_movimento', '<=', $end)
             ->whereKeyNot($bank->id)->exists()
             || PaymentEmailEvidence::query()->whereKeyNot($item->id)
                 ->where('candidate_bank_statement_id', $bank->id)->exists())) {
-            return $this->review($item, 'document_bank_match_ambiguous');
+            return $this->review($item, $crossDate ? 'window_bank_match_ambiguous' : 'document_bank_match_ambiguous');
         }
 
         $invoices = Invoice::query()->where('referencia_pagamento', $reference)->lockForUpdate()->limit(2)->get();
@@ -105,10 +120,11 @@ final class ExactPaymentEvidenceSettlement
             || FiscalDocumentRequest::withTrashed()->where('invoice_id', $invoice->id)->exists()) {
             return $this->review($item, 'invoice_not_unique_or_not_open');
         }
-        if ($document && (! $invoice->data_emissao || ! $invoice->data_fatura
-            || $invoice->data_emissao->toDateString() > $proof['date']
-            || $invoice->data_fatura->toDateString() > $proof['date'])) {
-            return $this->review($item, 'document_invoice_date_requires_review');
+        $earliestDate = min($proofDate, $bankDate);
+        if (($document || $crossDate) && (! $invoice->data_emissao || ! $invoice->data_fatura
+            || $invoice->data_emissao->toDateString() > $earliestDate
+            || $invoice->data_fatura->toDateString() > $earliestDate)) {
+            return $this->review($item, $crossDate ? 'window_invoice_date_requires_review' : 'document_invoice_date_requires_review');
         }
         $payment = $this->settlement->settleInvoices([
             ['invoice_id' => $invoice->id, 'amount' => $amount],
@@ -118,7 +134,7 @@ final class ExactPaymentEvidenceSettlement
             'source' => Payment::SOURCE_RECONCILIATION,
             'user_id' => $invoice->user_id,
             'create_credit' => false,
-            'metadata' => ['payment_email_evidence_id' => $item->id],
+            'metadata' => ['payment_email_evidence_id' => $item->id, ...($crossDate ? ['evidence_transfer_date' => $proofDate, 'evidence_bank_date' => $bankDate] : [])],
             'map_rule' => $document ? 'gmail_document_exact_invoice_reference' : 'gmail_exact_invoice_reference',
         ]);
         $item->fill([

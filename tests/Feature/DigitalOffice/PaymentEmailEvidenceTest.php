@@ -200,15 +200,16 @@ final class PaymentEmailEvidenceTest extends TestCase
     }
 
     #[\PHPUnit\Framework\Attributes\DataProvider('documentReconciliationCases')]
-    public function test_document_reconciliation_requires_current_destination_and_unique_bank_and_invoice(string $case, ?string $reason): void
+    public function test_exact_reconciliation_requires_current_destination_and_unique_bank_and_invoice(string $case, ?string $reason, string $bankDate = '2026-12-16', bool $document = true, string $candidateState = 'bank_candidate'): void
     {
-        $this->travelTo(Carbon::parse('2026-12-18 12:00:00', 'Europe/Lisbon'));
+        $this->travelTo(Carbon::parse('2026-12-24 12:00:00', 'Europe/Lisbon'));
         $iban = 'PT50'.str_repeat('1', 21);
         config([
             'payment_evidence.gmail_enabled' => true,
             'payment_evidence.documents_enabled' => true,
             'payment_evidence.auto_reconcile_enabled' => true,
             'payment_evidence.auto_document_reconcile_enabled' => $case !== 'disabled',
+            'payment_evidence.auto_exact_window_enabled' => str_starts_with($case, 'window_') && $case !== 'window_disabled',
             'payment_evidence.beneficiary_iban' => $iban,
             'payment_evidence.statement_account' => 'TEST_ACCOUNT',
         ]);
@@ -218,7 +219,7 @@ final class PaymentEmailEvidenceTest extends TestCase
         $center = \App\Models\CostCenter::query()->create(['codigo' => 'CC-DOCUMENT', 'nome' => 'Teste', 'tipo' => 'departamento', 'ativo' => true]);
         $invoice = \App\Models\Invoice::query()->create([
             'user_id' => $user->id, 'data_fatura' => '2026-12-01',
-            'data_emissao' => $case === 'future_invoice' ? '2026-12-17' : '2026-12-01',
+            'data_emissao' => match ($case) { 'future_invoice' => '2026-12-17', 'window_future_invoice' => '2026-12-14', default => '2026-12-01' },
             'data_vencimento' => '2026-12-20', 'valor_total' => 35, 'estado_pagamento' => 'pendente',
             'referencia_pagamento' => $reference, 'centro_custo_id' => $center->id, 'tipo' => 'mensalidade', 'oculta' => false,
         ]);
@@ -227,8 +228,8 @@ final class PaymentEmailEvidenceTest extends TestCase
             'valor_unitario' => 35, 'imposto_percentual' => 0, 'total_linha' => 35, 'centro_custo_id' => $center->id,
         ]);
         $fields = ['date' => '2026-12-16', 'amount_cents' => 3500, 'reference' => $reference];
-        $proof = $fields + ['source' => 'attachment'];
-        if ($case !== 'legacy') {
+        $proof = $document ? $fields + ['source' => 'attachment'] : $fields;
+        if ($document && $case !== 'legacy') {
             $proof['document_beneficiary_sha256'] = hash('sha256', $case === 'changed_destination' ? 'PT50'.str_repeat('2', 21) : $iban);
         }
         $evidence = PaymentEmailEvidence::query()->create([
@@ -246,16 +247,16 @@ final class PaymentEmailEvidenceTest extends TestCase
         $this->assertDatabaseCount('payments', 0);
 
         $bank = BankStatement::query()->create([
-            'conta' => 'TEST_ACCOUNT', 'data_movimento' => '2026-12-16', 'descricao' => $reference,
+            'conta' => 'TEST_ACCOUNT', 'data_movimento' => $bankDate, 'descricao' => $reference,
             'referencia' => $reference, 'valor' => 35, 'valor_por_conciliar' => 35, 'valor_conciliado' => 0,
             'conciliado' => false, 'conciliacao_status' => 'unreconciled',
         ]);
         $matcher->recheck();
-        $this->assertSame('bank_candidate', $evidence->fresh()->status);
-        if ($case === 'ambiguous_bank') {
+        $this->assertSame($candidateState, $evidence->fresh()->status);
+        if (in_array($case, ['ambiguous_bank', 'window_ambiguous_bank'], true)) {
             // Simulate another imported row appearing after candidate selection.
             BankStatement::query()->create([
-                'conta' => 'TEST_ACCOUNT', 'data_movimento' => '2026-12-17', 'descricao' => 'Outra transferência',
+                'conta' => 'TEST_ACCOUNT', 'data_movimento' => $case === 'window_ambiguous_bank' ? '2026-12-13' : '2026-12-17', 'descricao' => 'Outra transferência',
                 'referencia' => 'DIFFERENT-REFERENCE', 'valor' => 35,
                 'valor_por_conciliar' => 35, 'valor_conciliado' => 0, 'conciliado' => false,
             ]);
@@ -267,9 +268,12 @@ final class PaymentEmailEvidenceTest extends TestCase
                 'status' => 'review_bank',
             ]);
         }
+        if ($case === 'window_revoked') {
+            config(['payment_evidence.auto_exact_window_enabled' => false]);
+        }
         if ($reason !== null) {
             $this->assertSame(0, $service->reconcile());
-            $this->assertSame('review_allocation', $evidence->fresh()->status);
+            $this->assertSame($candidateState === 'review_bank' || $case === 'window_revoked' ? 'review_bank' : 'review_allocation', $evidence->fresh()->status);
             $this->assertSame($reason, $evidence->fresh()->reason);
             $this->assertDatabaseCount('payments', 0);
             $this->assertFalse($bank->fresh()->conciliado);
@@ -280,6 +284,12 @@ final class PaymentEmailEvidenceTest extends TestCase
             $this->assertSame(0, $service->reconcile());
             $this->assertSame('reconciled', $evidence->fresh()->status);
             $this->assertNotNull($evidence->fresh()->settled_payment_id);
+            $payment = \App\Models\Payment::query()->findOrFail($evidence->fresh()->settled_payment_id);
+            $this->assertSame($bankDate, $payment->payment_date->toDateString());
+            if ($bankDate !== $fields['date']) {
+                $this->assertSame($fields['date'], data_get($payment->metadata, 'evidence_transfer_date'));
+                $this->assertSame($bankDate, data_get($payment->metadata, 'evidence_bank_date'));
+            }
             $this->assertTrue($bank->fresh()->conciliado);
             $this->assertSame('pago', $invoice->fresh()->estado_pagamento);
             $this->assertDatabaseCount('bank_statements', 1);
@@ -301,6 +311,13 @@ final class PaymentEmailEvidenceTest extends TestCase
             'bank ambiguity after matching' => ['ambiguous_bank', 'document_bank_match_ambiguous'],
             'duplicated proof' => ['duplicate_claim', 'duplicate_claim'],
             'future invoice' => ['future_invoice', 'document_invoice_date_requires_review'],
+            'exact text at minus three days' => ['window_before', null, '2026-12-13', false],
+            'exact document at plus seven days' => ['window_after', null, '2026-12-23'],
+            'cross-date option off' => ['window_disabled', 'window_amount_review', '2026-12-17', false, 'review_bank'],
+            'cross-date option revoked after matching' => ['window_revoked', 'window_amount_review', '2026-12-17', false],
+            'another bank row after candidate selected' => ['window_ambiguous_bank', 'window_bank_match_ambiguous', '2026-12-23'],
+            'outside window' => ['window_outside', 'bank_not_matched', '2026-12-24', false, 'review_bank'],
+            'invoice newer than earliest date' => ['window_future_invoice', 'window_invoice_date_requires_review', '2026-12-13', false],
         ];
     }
 
