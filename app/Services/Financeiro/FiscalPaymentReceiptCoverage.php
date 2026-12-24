@@ -7,6 +7,7 @@ namespace App\Services\Financeiro;
 use App\Models\AccountCredit;
 use App\Models\BankStatement;
 use App\Models\FiscalDocumentRequest;
+use App\Models\Movement;
 use App\Models\Payment;
 use App\Models\PaymentAllocation;
 use App\Models\PaymentEmailEvidence;
@@ -40,6 +41,11 @@ final class FiscalPaymentReceiptCoverage
         $payment = $payments->first();
         $bank = $payment->bank_statement_id ? BankStatement::query()->find($payment->bank_statement_id) : null;
         $allocations = $payment->allocations()->confirmed()->with(['invoice', 'financialEntry'])->orderBy('id')->get();
+        // Movement-based entries intentionally share a generic accounting
+        // category. Resolve their original business type in one bounded query.
+        $movementIds = $allocations->pluck('financialEntry')->filter()
+            ->where('origem_tipo', 'movement')->pluck('origem_id')->filter()->unique();
+        $movements = Movement::query()->whereIn('id', $movementIds)->get()->keyBy('id');
         $credits = $payment->credits()->where('status', '!=', AccountCredit::STATUS_CANCELLED)->get();
         $total = $this->cents($payment->amount);
         $bankTotal = $bank ? $this->cents($bank->valor) : null;
@@ -70,15 +76,34 @@ final class FiscalPaymentReceiptCoverage
                 && $allocated === $this->cents($payment->allocated_amount) && $unallocated >= 0,
             'payment_reversed' => $reversed,
             'bank_total_cents' => $bankTotal,
-            'allocations' => $allocations->map(fn (PaymentAllocation $row) => [
-                'allocation_id' => $row->id,
-                'invoice_id' => $row->invoice_id, 'financial_entry_id' => $row->financial_entry_id,
-                'type' => $row->invoice?->tipo ?? $row->financialEntry?->categoria ?? 'unknown',
-                'description' => $row->invoice?->observacoes ?: ($row->financialEntry?->descricao ?: ($row->invoice?->tipo ?? 'Obrigação')),
-                'existing_document' => $row->invoice && (filled($row->invoice->numero_recibo)
-                    || filled($row->invoice->recibo_pdf_path) || $row->invoice->receipt_import_item_id || $row->invoice->recibo_emitido_em),
-                'amount_cents' => $this->cents($row->amount),
-            ])->all(),
+            'allocations' => $allocations->map(function (PaymentAllocation $row) use ($movements): array {
+                $entry = $row->financialEntry;
+                $movementId = data_get($row->metadata, 'movement_id');
+                $fromMovement = ! $row->invoice_id && ($entry?->origem_tipo === 'movement' || filled($movementId));
+                $movement = $fromMovement ? $movements->get($entry?->origem_id) : null;
+                $verified = (! $row->financial_entry_id || $entry) && (! $fromMovement || ($movement
+                    && $entry->origem_tipo === 'movement' && (! filled($movementId) || $movementId === $movement->id)
+                    && $entry->tipo === 'receita' && $movement->classificacao === 'receita'
+                    && $movement->user_id === $entry->user_id && $movement->supplier_id === null
+                    && $this->cents($movement->valor_total) === $this->cents($entry->valor)
+                    && filled($movement->tipo)
+                    && ($movement->origem_tipo !== 'season_registration' || $movement->tipo === 'inscricao')));
+
+                return [
+                    'allocation_id' => $row->id,
+                    'invoice_id' => $row->invoice_id, 'financial_entry_id' => $row->financial_entry_id,
+                    'type' => $fromMovement
+                        ? ($verified ? $movement->tipo : 'unknown')
+                        : ($row->invoice?->tipo ?? $entry?->categoria ?? 'unknown'),
+                    'source_verified' => $verified,
+                    'description' => $row->invoice?->observacoes ?: ($entry?->descricao ?: ($row->invoice?->tipo ?? 'Obrigação')),
+                    'existing_document' => ($row->invoice && (filled($row->invoice->numero_recibo)
+                        || filled($row->invoice->recibo_pdf_path) || $row->invoice->receipt_import_item_id || $row->invoice->recibo_emitido_em))
+                        || ($fromMovement && (filled($movement?->numero_recibo) || filled($movement?->documento_original)
+                            || filled($entry?->documento_original))),
+                    'amount_cents' => $this->cents($row->amount),
+                ];
+            })->all(),
             'credits' => $credits->sortBy('id')->values()->map(fn ($row) => [
                 'id' => $row->id, 'amount_cents' => $this->cents($row->amount),
             ])->all(),

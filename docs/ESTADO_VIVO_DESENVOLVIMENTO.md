@@ -1653,3 +1653,17 @@ PR #478: CI #1574 verde, integrada; deploy em acompanhamento. A fila canónica d
 | Data | Módulo | Desenvolvimento / análise | Evidência | Percentagem antes | Percentagem depois | Pendências |
 |---|---|---|---|---:|---:|---|
 | 2026-12-24 | Financeiro / Gmail | CI #493–#496 verdes; deploy #493 confirmado, #494 integrada. Opt-in independente desligado por defeito permite conciliar mensalidades e material faturado de um titular, com excedente em crédito apenas quando todas as obrigações elegíveis estão cobertas e não existem dívidas concorrentes. Testes texto/documento verificam montante bancário integral, proposta fiscal agrupada com material e crédito identificados como Donativo sujeito a confirmação, e bloqueio da emissão isolada. | KnownPayerPaymentEvidenceSettlement; payment_evidence.php; PaymentEmailEvidenceTest; FINANCEIRO_AGENTE_EMAIL.md | Mantidas | Mantidas | CI e piloto autorizado; inscrição como movimento independente e grupos de família continuam em revisão para assegurar aprovação e arquivo integral; validação contabilística, adaptador real Wintouch e entrega. Sem alteração de flags, emissão, envio ou PR #467. |
+
+
+### 2026-12-24 · Fiscal — composição correta da inscrição num recibo integral
+
+| Data | Módulo | Desenvolvimento / análise | Evidência | Percentagem antes | Percentagem depois | Pendências |
+|---|---|---|---|---:|---:|---|
+| 2026-12-24 | Financeiro / Fiscal | CI #494–#497 verdes, deploy #494 confirmado e #495 integrada. A cobertura fiscal resolve em lote a origem Movement da inscrição, preserva a categoria Inscrição em vez de sugerir Donativo para a categoria contabilística genérica, bloqueia origem divergente e sinaliza documentos já existentes. Teste de fluxo misto real (texto/documento) valida total, artigos, divergência e não emissão. | FiscalPaymentReceiptCoverage; FiscalGroupedReceiptPlan; PaymentEmailEvidenceTest; FINANCEIRO_AGENTE_EMAIL.md | Mantidas | Mantidas | CI; aprovação e arquivo agrupados de inscrição independente, múltiplos titulares familiares, entrega e reversão, piloto real e confirmação fiscal/Wintouch. Sem alteração de saldos, flags, emissão, envio ou PR #467. |
+
+
+### 2026-12-24 · Fiscal — arquivo de original agrupado com inscrição
+
+| Data | Módulo | Desenvolvimento / análise | Evidência | Percentagem antes | Percentagem depois | Pendências |
+|---|---|---|---|---:|---:|---|
+| 2026-12-24 | Financeiro / Fiscal | CI #495–#498 verdes, deploy #495 confirmado e #496 integrada. Reutiliza a importação de originais agrupados para liquidar documentalmente uma inscrição anual independente e faturas de um titular, sem crédito, sem nova liquidação. Um único original privado liga os pedidos e a projeção documental do movimento pelo ID; não duplica PDF ou montante. Confirmação revê composição; envio/provider continuam bloqueados neste caso. | PaidReceiptGroupLinkService; FinanceiroController; ReceiptImportsTab; ReceiptImportFlowTest; FINANCEIRO_AGENTE_EMAIL.md | Mantidas | Mantidas | CI, aprovação e entrega agrupadas de entradas independentes, grupos familiares, excedente com inscrição, reversão e piloto autorizado. Sem alteração real de dados, emissão, envio ou PR #467. |

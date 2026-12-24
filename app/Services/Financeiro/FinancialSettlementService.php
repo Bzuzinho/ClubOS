@@ -475,7 +475,7 @@ class FinancialSettlementService
         }
 
         return DB::transaction(function () use ($movement, $targetStatus, $options): array {
-            $movement = $movement->fresh();
+            $movement = Movement::query()->whereKey($movement->id)->lockForUpdate()->first();
 
             if (! $movement) {
                 throw ValidationException::withMessages([
