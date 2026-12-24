@@ -199,6 +199,111 @@ final class PaymentEmailEvidenceTest extends TestCase
         $this->assertDatabaseMissing('fiscal_document_requests', ['status' => 'issued']);
     }
 
+    #[\PHPUnit\Framework\Attributes\DataProvider('documentReconciliationCases')]
+    public function test_document_reconciliation_requires_current_destination_and_unique_bank_and_invoice(string $case, ?string $reason): void
+    {
+        $this->travelTo(Carbon::parse('2026-12-18 12:00:00', 'Europe/Lisbon'));
+        $iban = 'PT50'.str_repeat('1', 21);
+        config([
+            'payment_evidence.gmail_enabled' => true,
+            'payment_evidence.documents_enabled' => true,
+            'payment_evidence.auto_reconcile_enabled' => true,
+            'payment_evidence.auto_document_reconcile_enabled' => $case !== 'disabled',
+            'payment_evidence.beneficiary_iban' => $iban,
+            'payment_evidence.statement_account' => 'TEST_ACCOUNT',
+        ]);
+        Http::preventStrayRequests();
+        $reference = 'REF-DOCUMENT-90812';
+        $user = \App\Models\User::factory()->create();
+        $center = \App\Models\CostCenter::query()->create(['codigo' => 'CC-DOCUMENT', 'nome' => 'Teste', 'tipo' => 'departamento', 'ativo' => true]);
+        $invoice = \App\Models\Invoice::query()->create([
+            'user_id' => $user->id, 'data_fatura' => '2026-12-01',
+            'data_emissao' => $case === 'future_invoice' ? '2026-12-17' : '2026-12-01',
+            'data_vencimento' => '2026-12-20', 'valor_total' => 35, 'estado_pagamento' => 'pendente',
+            'referencia_pagamento' => $reference, 'centro_custo_id' => $center->id, 'tipo' => 'mensalidade', 'oculta' => false,
+        ]);
+        \App\Models\InvoiceItem::query()->create([
+            'fatura_id' => $invoice->id, 'descricao' => 'Mensalidade', 'quantidade' => 1,
+            'valor_unitario' => 35, 'imposto_percentual' => 0, 'total_linha' => 35, 'centro_custo_id' => $center->id,
+        ]);
+        $fields = ['date' => '2026-12-16', 'amount_cents' => 3500, 'reference' => $reference];
+        $proof = $fields + ['source' => 'attachment'];
+        if ($case !== 'legacy') {
+            $proof['document_beneficiary_sha256'] = hash('sha256', $case === 'changed_destination' ? 'PT50'.str_repeat('2', 21) : $iban);
+        }
+        $evidence = PaymentEmailEvidence::query()->create([
+            'mailbox' => 'club@example.test', 'provider_id' => 'document-exact', 'received_at' => now(),
+            'proof' => $proof,
+            'proof_fingerprint' => hash('sha256', json_encode($fields, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE)),
+            'status' => 'waiting_statement',
+        ]);
+        $matcher = app(PaymentEvidenceBankMatcher::class);
+        $service = app(\App\Services\Financeiro\Gmail\ExactPaymentEvidenceSettlement::class);
+        $matcher->recheck();
+        $this->assertSame('waiting_statement', $evidence->fresh()->status);
+        $this->assertSame(0, $service->reconcile());
+        $this->assertDatabaseCount('bank_statements', 0);
+        $this->assertDatabaseCount('payments', 0);
+
+        $bank = BankStatement::query()->create([
+            'conta' => 'TEST_ACCOUNT', 'data_movimento' => '2026-12-16', 'descricao' => $reference,
+            'referencia' => $reference, 'valor' => 35, 'valor_por_conciliar' => 35, 'valor_conciliado' => 0,
+            'conciliado' => false, 'conciliacao_status' => 'unreconciled',
+        ]);
+        $matcher->recheck();
+        $this->assertSame('bank_candidate', $evidence->fresh()->status);
+        if ($case === 'ambiguous_bank') {
+            // Simulate another imported row appearing after candidate selection.
+            BankStatement::query()->create([
+                'conta' => 'TEST_ACCOUNT', 'data_movimento' => '2026-12-17', 'descricao' => 'Outra transferência',
+                'referencia' => 'DIFFERENT-REFERENCE', 'valor' => 35,
+                'valor_por_conciliar' => 35, 'valor_conciliado' => 0, 'conciliado' => false,
+            ]);
+        }
+        if ($case === 'duplicate_claim') {
+            PaymentEmailEvidence::query()->create([
+                'mailbox' => 'club@example.test', 'provider_id' => 'document-copy', 'received_at' => now(),
+                'proof' => $fields, 'proof_fingerprint' => $evidence->proof_fingerprint,
+                'status' => 'review_bank',
+            ]);
+        }
+        if ($reason !== null) {
+            $this->assertSame(0, $service->reconcile());
+            $this->assertSame('review_allocation', $evidence->fresh()->status);
+            $this->assertSame($reason, $evidence->fresh()->reason);
+            $this->assertDatabaseCount('payments', 0);
+            $this->assertFalse($bank->fresh()->conciliado);
+            $this->assertDatabaseCount('fiscal_document_requests', 0);
+        } else {
+            $this->assertSame(1, $service->reconcile());
+            $matcher->recheck();
+            $this->assertSame(0, $service->reconcile());
+            $this->assertSame('reconciled', $evidence->fresh()->status);
+            $this->assertNotNull($evidence->fresh()->settled_payment_id);
+            $this->assertTrue($bank->fresh()->conciliado);
+            $this->assertSame('pago', $invoice->fresh()->estado_pagamento);
+            $this->assertDatabaseCount('bank_statements', 1);
+            $this->assertDatabaseCount('payments', 1);
+            $this->assertDatabaseCount('payment_allocations', 1);
+            $this->assertDatabaseHas('fiscal_document_requests', ['invoice_id' => $invoice->id]);
+            $this->assertDatabaseMissing('fiscal_document_requests', ['status' => 'issued']);
+        }
+        Http::assertNothingSent();
+    }
+
+    public static function documentReconciliationCases(): array
+    {
+        return [
+            'exact document' => ['exact', null],
+            'disabled by default' => ['disabled', 'document_extraction_requires_review'],
+            'historical proof without destination attestation' => ['legacy', 'document_extraction_requires_review'],
+            'changed destination' => ['changed_destination', 'document_extraction_requires_review'],
+            'bank ambiguity after matching' => ['ambiguous_bank', 'document_bank_match_ambiguous'],
+            'duplicated proof' => ['duplicate_claim', 'duplicate_claim'],
+            'future invoice' => ['future_invoice', 'document_invoice_date_requires_review'],
+        ];
+    }
+
     public function test_date_amount_candidate_and_learned_payer_are_review_only(): void
     {
         config([

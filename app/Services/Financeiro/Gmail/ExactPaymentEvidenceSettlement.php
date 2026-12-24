@@ -12,6 +12,7 @@ use App\Models\Payment;
 use App\Models\PaymentAllocation;
 use App\Models\PaymentEmailEvidence;
 use App\Services\Financeiro\FinancialSettlementService;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -52,7 +53,8 @@ final class ExactPaymentEvidenceSettlement
             return false;
         }
         $proof = $item->proof;
-        if (($proof['source'] ?? null) === 'attachment') {
+        $document = ($proof['source'] ?? null) === 'attachment';
+        if ($document && ! $this->authorisedDocument($proof, $item->proof_fingerprint)) {
             return $this->review($item, 'document_extraction_requires_review');
         }
         $reference = $proof['reference'] ?? '';
@@ -79,6 +81,17 @@ final class ExactPaymentEvidenceSettlement
             return $this->review($item, 'bank_changed_or_previously_allocated');
         }
 
+        // Recheck the whole matching window under the existing bank lock.
+        // For attachments, another equal-valued line is enough to require review.
+        if ($document && (BankStatement::query()->where('conta', $account)->where('valor', $amount)
+            ->whereDate('data_movimento', '>=', $bank->data_movimento->copy()->subDays(3)->toDateString())
+            ->whereDate('data_movimento', '<=', $bank->data_movimento->copy()->addDays(7)->toDateString())
+            ->whereKeyNot($bank->id)->exists()
+            || PaymentEmailEvidence::query()->whereKeyNot($item->id)
+                ->where('candidate_bank_statement_id', $bank->id)->exists())) {
+            return $this->review($item, 'document_bank_match_ambiguous');
+        }
+
         $invoices = Invoice::query()->where('referencia_pagamento', $reference)->lockForUpdate()->limit(2)->get();
         $invoice = $invoices->count() === 1 ? $invoices->first() : null;
         if (! $invoice || $invoice->referencia_pagamento !== $reference || ! $invoice->user_id
@@ -92,6 +105,11 @@ final class ExactPaymentEvidenceSettlement
             || FiscalDocumentRequest::withTrashed()->where('invoice_id', $invoice->id)->exists()) {
             return $this->review($item, 'invoice_not_unique_or_not_open');
         }
+        if ($document && (! $invoice->data_emissao || ! $invoice->data_fatura
+            || $invoice->data_emissao->toDateString() > $proof['date']
+            || $invoice->data_fatura->toDateString() > $proof['date'])) {
+            return $this->review($item, 'document_invoice_date_requires_review');
+        }
         $payment = $this->settlement->settleInvoices([
             ['invoice_id' => $invoice->id, 'amount' => $amount],
         ], [
@@ -101,7 +119,7 @@ final class ExactPaymentEvidenceSettlement
             'user_id' => $invoice->user_id,
             'create_credit' => false,
             'metadata' => ['payment_email_evidence_id' => $item->id],
-            'map_rule' => 'gmail_exact_invoice_reference',
+            'map_rule' => $document ? 'gmail_document_exact_invoice_reference' : 'gmail_exact_invoice_reference',
         ]);
         $item->fill([
             'settled_payment_id' => $payment->id,
@@ -110,6 +128,26 @@ final class ExactPaymentEvidenceSettlement
         ])->save();
 
         return true;
+    }
+
+    private function authorisedDocument(array $proof, ?string $fingerprint): bool
+    {
+        $iban = strtoupper(preg_replace('/\s+/', '', (string) config('payment_evidence.beneficiary_iban')));
+        $sha = $proof['document_beneficiary_sha256'] ?? null;
+        $date = $proof['date'] ?? null;
+        $reference = $proof['reference'] ?? null;
+        $cents = $proof['amount_cents'] ?? null;
+        if (! is_string($date) || ! is_string($reference) || ! is_int($cents) || ! $fingerprint) {
+            return false;
+        }
+        $fields = ['date' => $date, 'amount_cents' => $cents, 'reference' => $reference];
+
+        return config('payment_evidence.documents_enabled') && config('payment_evidence.auto_document_reconcile_enabled')
+            && preg_match('/^PT50\d{21}$/D', $iban) === 1
+            && is_string($sha) && hash_equals(hash('sha256', $iban), $sha)
+            && hash_equals(hash('sha256', json_encode($fields, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE)), $fingerprint)
+            && preg_match('/^\d{4}-\d{2}-\d{2}$/D', $date) === 1
+            && $date <= Carbon::today('Europe/Lisbon')->toDateString();
     }
 
     private function review(PaymentEmailEvidence $item, string $reason): bool

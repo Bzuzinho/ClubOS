@@ -176,7 +176,12 @@ final class GmailPaymentEvidenceReader
         }
         if ($proof !== null) {
             $values['proof_fingerprint'] = hash('sha256', json_encode($proof, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE));
-            $values['proof'] = $documentProof ? array_merge($proof, ['source' => 'attachment']) : $proof;
+            $values['proof'] = $documentProof ? array_merge($proof, [
+                'source' => 'attachment',
+                // Encrypted evidence records the destination validated by the parser.
+                // Keep the duplicate fingerprint above independent of extraction source.
+                'document_beneficiary_sha256' => hash('sha256', strtoupper(preg_replace('/\s+/', '', $iban))),
+            ]) : $proof;
             $values['status'] = 'waiting_statement';
             $values['reason'] = 'import_statement';
         } elseif ($attachments === []) {

@@ -1618,3 +1618,10 @@ PR #478: CI #1574 verde, integrada; deploy em acompanhamento. A fila canónica d
 | Data | Módulo | Desenvolvimento / análise | Evidência | Percentagem antes | Percentagem depois | Pendências |
 |---|---|---|---|---:|---:|---|
 | 2026-12-23 | Dashboard / Fiscal | CI #1604: 2110 testes PHP passaram, um falhou por a fixture inserir um pedido fiscal adicional ao que InvoiceObserver já cria. A fixture reutiliza o pedido canónico e verifica explicitamente a existência de exatamente dois pedidos para duas obrigações. Sem alteração à lógica funcional, permissões ou emissão. | GroupedFiscalReviewDashboardTest; InvoiceObserver; FiscalDocumentRequestService | Mantidas | Mantidas | Novo CI completo. |
+
+
+### 2026-12-24 · Agente financeiro — conciliação documental estritamente inequívoca
+
+| Data | Módulo | Desenvolvimento / análise | Evidência | Percentagem antes | Percentagem depois | Pendências |
+|---|---|---|---|---:|---:|---|
+| 2026-12-24 | Financeiro / Gmail | CI #1606 e deploy #489 verdes; #491 integrada e deploy em acompanhamento. A extração existente passa a permitir, em opt-in independente desligado por defeito, a liquidação canónica de uma única mensalidade por comprovativo PDF/imagem com referência literal, valor e data iguais ao extrato, beneficiário confirmado na extração e novamente validado contra a configuração, e ausência de outras linhas do mesmo montante na janela −3/+7 ou outras evidências. Reutiliza a transação e as verificações de conciliação existentes; preserva fingerprint comum a texto/documento, bloqueia referência ambígua, mensalidade futura, evidência antiga não confirmada e ausência do extrato. | GmailPaymentEvidenceReader; ExactPaymentEvidenceSettlement; PaymentDocumentExtractionTest; PaymentEmailEvidenceTest; FINANCEIRO_AGENTE_EMAIL.md | Mantidas | Mantidas | CI e validação real controlada; formatos mais amplos, anexos sem referência exata, diferenças de data, recuperação de evidências antigas, Dashboard e integração fiscal real. Sem emissão, envio, ativação ou PR #467. |
