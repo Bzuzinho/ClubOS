@@ -726,8 +726,18 @@ final class PaymentEmailEvidenceTest extends TestCase
         ];
     }
 
-    #[\PHPUnit\Framework\Attributes\DataProvider('knownPayerEvidenceSources')]
-    public function test_explicit_mixed_payment_settles_monthly_registration_and_billed_material_once(bool $document): void
+    public static function mixedPaymentEvidenceCases(): array
+    {
+        return [
+            'text exact' => [false, false],
+            'document exact' => [true, false],
+            'text surplus' => [false, true],
+            'document surplus' => [true, true],
+        ];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('mixedPaymentEvidenceCases')]
+    public function test_explicit_mixed_payment_settles_obligations_once(bool $document, bool $surplus): void
     {
         $this->travelTo(Carbon::parse('2026-09-18 12:00:00', 'Europe/Lisbon'));
         Http::fake();
@@ -741,6 +751,8 @@ final class PaymentEmailEvidenceTest extends TestCase
             'payment_evidence.auto_document_reconcile_enabled' => true,
             'payment_evidence.auto_document_known_payer_enabled' => true,
             'payment_evidence.auto_document_mixed_enabled' => $document,
+            'payment_evidence.auto_document_credit_enabled' => $document,
+            'payment_evidence.auto_mixed_credit_enabled' => false,
             'payment_evidence.beneficiary_iban' => 'PT50'.str_repeat('1', 21),
         ]);
         $user = \App\Models\User::factory()->create(['name' => 'Atleta Teste']);
@@ -764,23 +776,27 @@ final class PaymentEmailEvidenceTest extends TestCase
                 'centro_custo_id' => $center->id,
             ]);
         }
-        $registration = \App\Models\Movement::query()->create([
-            'user_id' => $user->id, 'classificacao' => 'receita', 'tipo' => 'inscricao',
-            'origem_tipo' => 'season_registration', 'origem_id' => $fee->id,
-            'data_emissao' => '2026-09-01', 'data_vencimento' => '2026-09-16',
-            'centro_custo_id' => $center->id, 'estado_pagamento' => 'pendente', 'valor_total' => 20,
-            'observacoes' => 'Inscrição anual',
-        ]);
-        $registration->items()->create([
-            'descricao' => 'Inscrição anual', 'valor_unitario' => 20, 'quantidade' => 1,
-            'total_linha' => 20, 'centro_custo_id' => $center->id,
-        ]);
+        $registration = null;
+        if (! $surplus) {
+            $registration = \App\Models\Movement::query()->create([
+                'user_id' => $user->id, 'classificacao' => 'receita', 'tipo' => 'inscricao',
+                'origem_tipo' => 'season_registration', 'origem_id' => $fee->id,
+                'data_emissao' => '2026-09-01', 'data_vencimento' => '2026-09-16',
+                'centro_custo_id' => $center->id, 'estado_pagamento' => 'pendente', 'valor_total' => 20,
+                'observacoes' => 'Inscrição anual',
+            ]);
+            $registration->items()->create([
+                'descricao' => 'Inscrição anual', 'valor_unitario' => 20, 'quantidade' => 1,
+                'total_linha' => 20, 'centro_custo_id' => $center->id,
+            ]);
+        }
+        $amount = $surplus ? 55 : 70;
         $bank = BankStatement::query()->create([
             'conta' => 'TEST_ACCOUNT', 'data_movimento' => '2026-09-16',
-            'descricao' => 'TRF CR INTRAB 14 DE ORDENANTE TESTE', 'valor' => 70, 'valor_por_conciliar' => 70,
+            'descricao' => 'TRF CR INTRAB 14 DE ORDENANTE TESTE', 'valor' => $amount, 'valor_por_conciliar' => $amount,
             'valor_conciliado' => 0, 'conciliado' => false,
         ]);
-        $proof = ['date' => '2026-09-16', 'reference' => 'MENSALIDADE INSCRICAO', 'amount_cents' => 7000];
+        $proof = ['date' => '2026-09-16', 'reference' => $surplus ? 'MENSALIDADE' : 'MENSALIDADE INSCRICAO', 'amount_cents' => $amount * 100];
         $evidence = PaymentEmailEvidence::query()->create([
             'mailbox' => 'club@example.test', 'provider_id' => 'known-mixed', 'received_at' => now(),
             ...$this->proofValues($proof, $document),
@@ -794,14 +810,16 @@ final class PaymentEmailEvidenceTest extends TestCase
 
         $service = app(\App\Services\Financeiro\Gmail\KnownPayerPaymentEvidenceSettlement::class);
         $this->assertSame(0, $service->reconcile()); // excess is not permission to infer material
-        $proof['reference'] = 'MENSALIDADE INSCRIÇÃO E MATERIAL';
+        $proof['reference'] = $surplus ? 'MENSALIDADE MATERIAL' : 'MENSALIDADE INSCRIÇÃO E MATERIAL';
         $evidence->update($this->proofValues($proof, $document));
         $material->update(['oculta' => true]);
         $this->assertSame(0, $service->reconcile()); // an unpublished obligation cannot be collected
         $material->update(['oculta' => false]);
-        $registration->update(['valor_total' => 25]);
-        $this->assertSame(0, $service->reconcile()); // no repricing or partial allocation
-        $registration->update(['valor_total' => 20]);
+        if ($registration) {
+            $registration->update(['valor_total' => 25]);
+            $this->assertSame(0, $service->reconcile()); // no repricing or partial allocation
+            $registration->update(['valor_total' => 20]);
+        }
         if ($document) {
             config(['payment_evidence.auto_document_mixed_enabled' => false]);
             config(['payment_evidence.auto_document_credit_enabled' => true]);
@@ -810,6 +828,29 @@ final class PaymentEmailEvidenceTest extends TestCase
             $material->update(['valor_total' => 10]);
             $this->assertSame(0, $service->reconcile()); // the declared obligations do not consume the full transfer
             $material->update(['valor_total' => 15]);
+        }
+
+        if (! $surplus) {
+            config(['payment_evidence.auto_mixed_credit_enabled' => true]);
+            $material->update(['valor_total' => 10]);
+            $this->assertSame(0, $service->reconcile()); // registration plus surplus remains unsupported
+            $material->update(['valor_total' => 15]);
+        }
+        if ($surplus) {
+            $this->assertSame(0, $service->reconcile()); // mixed credit is an independent opt-in
+            config(['payment_evidence.auto_mixed_credit_enabled' => true]);
+            if ($document) {
+                config(['payment_evidence.auto_document_credit_enabled' => false]);
+                $this->assertSame(0, $service->reconcile());
+                config(['payment_evidence.auto_document_credit_enabled' => true]);
+            }
+            $other = \App\Models\Invoice::query()->create([
+                'user_id' => $user->id, 'data_fatura' => '2026-09-01', 'data_emissao' => '2026-09-01',
+                'data_vencimento' => '2026-09-16', 'valor_total' => 5, 'estado_pagamento' => 'pendente',
+                'centro_custo_id' => $center->id, 'tipo' => 'inscricao', 'oculta' => false,
+            ]);
+            $this->assertSame(0, $service->reconcile()); // residual may belong to another obligation
+            $other->update(['oculta' => true]);
         }
 
         $this->assertDatabaseCount('payments', 0);
@@ -822,19 +863,40 @@ final class PaymentEmailEvidenceTest extends TestCase
                 'invoice_id' => $invoice->id, 'payment_id' => $paymentId, 'amount' => $invoice->valor_total,
             ]);
         }
-        $this->assertSame('pago', $registration->fresh()->estado_pagamento);
-        $entry = $registration->financialEntries()->sole();
-        $this->assertDatabaseHas('payment_allocations', [
-            'financial_entry_id' => $entry->id, 'payment_id' => $paymentId, 'amount' => 20,
-        ]);
+        if ($registration) {
+            $this->assertSame('pago', $registration->fresh()->estado_pagamento);
+            $entry = $registration->financialEntries()->sole();
+            $this->assertDatabaseHas('payment_allocations', [
+                'financial_entry_id' => $entry->id, 'payment_id' => $paymentId, 'amount' => 20,
+            ]);
+        }
         $this->assertDatabaseHas('payments', [
-            'id' => $paymentId, 'bank_statement_id' => $bank->id, 'allocated_amount' => 70, 'unallocated_amount' => 0,
+            'id' => $paymentId, 'bank_statement_id' => $bank->id, 'allocated_amount' => $surplus ? 50 : 70, 'unallocated_amount' => 0,
         ]);
         $this->assertSame('reconciled', $evidence->fresh()->status);
         $this->assertTrue($bank->fresh()->conciliado);
         $this->assertDatabaseCount('payments', 1);
-        $this->assertDatabaseCount('payment_allocations', 3);
-        $this->assertDatabaseCount('fiscal_document_requests', 3);
+        $this->assertDatabaseCount('payment_allocations', $surplus ? 2 : 3);
+        $this->assertDatabaseCount('fiscal_document_requests', $surplus ? 2 : 3);
+        $this->assertDatabaseCount('account_credits', $surplus ? 1 : 0);
+        if ($surplus) {
+            $payment = \App\Models\Payment::query()->findOrFail($paymentId);
+            $credit = $payment->credits()->sole();
+            $this->assertSame(5.0, (float) $credit->amount);
+            $this->assertSame($user->id, $credit->user_id);
+            foreach ([$fee, $material] as $invoice) {
+                $request = $invoice->fiscalDocumentRequests()->sole();
+                $this->assertTrue(app(\App\Services\Financeiro\FiscalCreditReviewGuard::class)->requiresManualReview($request));
+                $coverage = app(\App\Services\Financeiro\FiscalPaymentReceiptCoverage::class)->inspect($request, collect([$payment]));
+                $this->assertTrue($coverage['balance_verified']);
+                $this->assertTrue($coverage['requires_review']);
+                $plan = app(\App\Services\Financeiro\FiscalGroupedReceiptPlan::class)->build($coverage);
+                $this->assertSame(5500, $plan['total_received_cents']);
+                $this->assertSame(5500, $plan['lines_total_cents']);
+                $this->assertSame(2000, collect($plan['lines'])->where('requested_article', 'Donativo')->sum('amount_cents'));
+                $this->assertFalse($plan['safe_to_issue']);
+            }
+        }
         $this->assertDatabaseMissing('fiscal_document_requests', ['status' => 'issued']);
         Http::assertNothingSent();
         \Illuminate\Support\Facades\Mail::assertNothingSent();

@@ -158,7 +158,8 @@ final class KnownPayerPaymentEvidenceSettlement
         }
         if (! $single && ! $multiple) {
             // The documentary expansion requires its own opt-in; the same
-            // canonical mixed allocation still requires an exact total.
+            // canonical mixed allocation requires an exact total unless an
+            // independently authorised credit is safe.
             if ($document && ! config('payment_evidence.auto_document_mixed_enabled')) {
                 return false;
             }
@@ -168,7 +169,15 @@ final class KnownPayerPaymentEvidenceSettlement
                 return false;
             }
 
-            $payment = $this->settleMixed($bank, $memberIds->all(), $userIds->all(), $family, $categories, $cents);
+            // Keep mixed credits within the existing grouped fiscal approval
+            // scope: one holder, fully paid invoices, no independent entries.
+            $allowMixedCredit = ! $family && ! in_array('inscricao', $categories, true)
+                && config('payment_evidence.auto_mixed_credit_enabled')
+                && (! $document || config('payment_evidence.auto_document_credit_enabled'));
+            $payment = $this->settleMixed(
+                $bank, $memberIds->all(), $userIds->all(), $family, $categories, $cents,
+                allowMixedCredit: $allowMixedCredit,
+            );
 
             return $payment ? $this->closeEvidence($item, $payment) : false;
         }
@@ -303,6 +312,7 @@ final class KnownPayerPaymentEvidenceSettlement
         array $categories,
         int $cents,
         ?int $creditMinimumInvoices = null,
+        bool $allowMixedCredit = false,
     ): ?Payment
     {
         if ($bank->suggestions()->where('status', BankReconciliationSuggestion::STATUS_REJECTED)->exists()) {
@@ -420,11 +430,11 @@ final class KnownPayerPaymentEvidenceSettlement
         if (array_diff($categories, array_keys($covered)) !== []) {
             return null;
         }
-        $createCredit = $creditMinimumInvoices !== null;
+        $createCredit = $creditMinimumInvoices !== null || ($allowMixedCredit && $total < $cents);
         if ($createCredit) {
             // The residual cannot be money intended for a different open debt.
             // No future fees are selected by the canonical assisted context.
-            if ($total >= $cents || $invoices->count() < $creditMinimumInvoices
+            if ($total >= $cents || ($creditMinimumInvoices !== null && $invoices->count() < $creditMinimumInvoices)
                 || ($creditMinimumInvoices === 1 && $invoices->count() !== 1)
                 || $eligibleInvoices->count() !== $invoices->count() || $eligibleMovements->isNotEmpty()
                 || FinancialEntry::query()->whereIn('user_id', $memberIds)->where('tipo', 'receita')

@@ -1646,3 +1646,10 @@ PR #478: CI #1574 verde, integrada; deploy em acompanhamento. A fila canónica d
 | Data | Módulo | Desenvolvimento / análise | Evidência | Percentagem antes | Percentagem depois | Pendências |
 |---|---|---|---|---:|---:|---|
 | 2026-12-24 | Financeiro / Gmail | Reutilização da liquidação mista canónica e da constituição de crédito exclusivamente de mensalidades na via documental por ordenante aprendido. Dois opt-ins independentes desligados por defeito; mantêm a validação do beneficiário, identidade, extrato real, idempotência e revisão fiscal obrigatória do crédito. Testes parametrizados texto/documento, bloqueio sem opt-in e obrigações concorrentes. | KnownPayerPaymentEvidenceSettlement; payment_evidence.php; PaymentEmailEvidenceTest; FINANCEIRO_AGENTE_EMAIL.md | Mantidas | Mantidas | CI, piloto real e ativação autorizada, pagamentos mistos com excedente, diferenças de data por ordenante e integração fiscal real. Sem emissão, envio, alterações de flags ou PR #467. |
+
+
+### 2026-12-24 · Agente financeiro — excedente misto individual com material faturado
+
+| Data | Módulo | Desenvolvimento / análise | Evidência | Percentagem antes | Percentagem depois | Pendências |
+|---|---|---|---|---:|---:|---|
+| 2026-12-24 | Financeiro / Gmail | CI #493–#496 verdes; deploy #493 confirmado, #494 integrada. Opt-in independente desligado por defeito permite conciliar mensalidades e material faturado de um titular, com excedente em crédito apenas quando todas as obrigações elegíveis estão cobertas e não existem dívidas concorrentes. Testes texto/documento verificam montante bancário integral, proposta fiscal agrupada com material e crédito identificados como Donativo sujeito a confirmação, e bloqueio da emissão isolada. | KnownPayerPaymentEvidenceSettlement; payment_evidence.php; PaymentEmailEvidenceTest; FINANCEIRO_AGENTE_EMAIL.md | Mantidas | Mantidas | CI e piloto autorizado; inscrição como movimento independente e grupos de família continuam em revisão para assegurar aprovação e arquivo integral; validação contabilística, adaptador real Wintouch e entrega. Sem alteração de flags, emissão, envio ou PR #467. |
