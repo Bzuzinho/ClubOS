@@ -13,6 +13,8 @@ return [
     'documents_enabled' => env('FINANCE_GMAIL_DOCUMENTS_ENABLED', false),
     // Independently authorise only extracted documents with an exact invoice and bank reference.
     'auto_document_reconcile_enabled' => env('FINANCE_GMAIL_AUTO_DOCUMENT_RECONCILE', false),
+    // Independently authorise document-derived monthly purposes for a learned payer.
+    'auto_document_known_payer_enabled' => env('FINANCE_GMAIL_AUTO_DOCUMENT_KNOWN_PAYER', false),
     // Opt-in number of days since intake; null means no automatic purge.
     'raw_retention_days' => env('FINANCE_GMAIL_RAW_RETENTION_DAYS'),
     'mailbox' => env('FINANCE_GMAIL_MAILBOX'),
