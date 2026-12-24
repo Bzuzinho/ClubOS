@@ -5,8 +5,11 @@ declare(strict_types=1);
 namespace App\Services\Financeiro;
 
 use App\Jobs\Financeiro\ContinueGroupedFiscalReceipt;
+use App\Jobs\Financeiro\RecoverGroupedFiscalReceipt;
 use App\Models\FiscalDocumentRequest;
 use App\Models\Payment;
+use App\Services\Financeiro\FiscalProvider\FiscalReceiptArtifact;
+use App\Services\Financeiro\FiscalProvider\FiscalReceiptArtifactProvider;
 use App\Services\Financeiro\FiscalProvider\GroupedFiscalReceiptProvider;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -67,13 +70,150 @@ final class FiscalGroupedReceiptContinuation
 
             return;
         }
+        // An external ID is now known. Persist it before attempting the
+        // local archive, so a filesystem/database failure cannot trigger issue again.
+        $archiveReservation = $this->recordArtifact($paymentId, $reservation, $artifact);
+        if ($archiveReservation) {
+            $this->archiveArtifact($paymentId, $archiveReservation, $artifact);
+        }
+    }
+
+    private function recoveryProvider(): ?FiscalReceiptArtifactProvider
+    {
+        if (config('fiscal.operation_mode') !== 'provider_api' || ! config('fiscal.auto_archive_enabled', false)) {
+            return null;
+        }
+
+        return app(FiscalDocumentRequestProcessingService::class)->receiptArtifactProvider('wintouch');
+    }
+
+    public function dispatchArchive(int $limit = 25): int
+    {
+        if (! $this->recoveryProvider()) {
+            return 0;
+        }
+        $count = 0;
+        $query = Payment::query()->confirmed()->whereNull('metadata->receipt_import_item_id')
+            ->where('metadata->grouped_fiscal_issue->state', 'archive_pending');
+        foreach ($query->lazyById(100) as $payment) {
+            if ($this->archiveDue(data_get($payment->metadata, 'grouped_fiscal_issue', []))) {
+                RecoverGroupedFiscalReceipt::dispatch($payment->id);
+                if (++$count >= max(1, min(100, $limit))) {
+                    break;
+                }
+            }
+        }
+
+        return $count;
+    }
+
+    /** Retrieval only; this method never resolves or invokes the issuing adapter. */
+    public function recoverArchive(string $paymentId): void
+    {
+        $provider = $this->recoveryProvider();
+        if (! $provider) {
+            return;
+        }
+        $reservation = DB::transaction(function () use ($paymentId): ?array {
+            $payment = Payment::query()->confirmed()->lockForUpdate()->find($paymentId);
+            $state = data_get($payment?->metadata, 'grouped_fiscal_issue', []);
+            if (! $payment || filled(data_get($payment->metadata, 'receipt_import_item_id'))
+                || ! $this->archiveDue($state)) {
+                return null;
+            }
+            if ((int) ($state['archive_attempts'] ?? 0) >= 3
+                || blank($state['external_id'] ?? null) || blank($state['artifact_fingerprint'] ?? null)
+                || blank($state['token'] ?? null)) {
+                $this->state($payment, array_merge($state, ['state' => 'needs_review', 'reason' => 'archive_unavailable', 'next_attempt_at' => null]));
+
+                return null;
+            }
+            $state['archive_attempts'] = (int) ($state['archive_attempts'] ?? 0) + 1;
+            $state['next_attempt_at'] = now()->addMinutes(15)->toIso8601String();
+            $this->state($payment, $state);
+
+            return $state;
+        }, 3);
+        if (! $reservation) {
+            return;
+        }
+
         try {
+            $artifact = $provider->fetchIssuedReceipt($reservation['external_id']);
+        } catch (Throwable) {
+            $this->archiveFailure($paymentId, $reservation, 'archive_unavailable', true);
+
+            return;
+        }
+        if (! $this->recoveryProvider()) {
+            return;
+        }
+        $this->archiveArtifact($paymentId, $reservation, $artifact);
+    }
+
+    private function recordArtifact(string $paymentId, array $reservation, FiscalReceiptArtifact $artifact): ?array
+    {
+        return DB::transaction(function () use ($paymentId, $reservation, $artifact): ?array {
+            $payment = Payment::query()->lockForUpdate()->find($paymentId);
+            $state = data_get($payment?->metadata, 'grouped_fiscal_issue', []);
+            if (! $payment || ($state['state'] ?? null) !== 'running'
+                || ($state['attempts'] ?? null) !== $reservation['attempts']
+                || ($state['token'] ?? null) !== $reservation['token']) {
+                return null;
+            }
+            if (blank($artifact->externalId) || mb_strlen($artifact->externalId) > 255) {
+                $this->state($payment, array_merge($state, ['state' => 'needs_review', 'reason' => 'original_or_approval_mismatch', 'next_attempt_at' => null]));
+
+                return null;
+            }
+            $state = array_merge($state, [
+                'state' => 'archive_pending', 'external_id' => $artifact->externalId,
+                'artifact_fingerprint' => $artifact->fingerprint(),
+                'archive_attempts' => 1, 'next_attempt_at' => now()->addMinutes(15)->toIso8601String(),
+            ]);
+            $this->state($payment, $state);
+
+            return $state;
+        }, 3);
+    }
+
+    private function archiveDue(array $state): bool
+    {
+        return ($state['state'] ?? null) === 'archive_pending'
+            && (! filled($state['next_attempt_at'] ?? null) || Carbon::parse($state['next_attempt_at'])->lte(now()));
+    }
+
+    private function archiveArtifact(string $paymentId, array $reservation, FiscalReceiptArtifact $artifact): void
+    {
+        try {
+            if (! hash_equals($reservation['artifact_fingerprint'], $artifact->fingerprint())) {
+                throw ValidationException::withMessages(['receipt' => 'O original recuperado não corresponde ao documento confirmado.']);
+            }
             $this->archive->archiveApprovedGroupedReceipt($paymentId, $reservation['token'], $artifact);
         } catch (ValidationException) {
-            $this->fail($paymentId, $reservation, 'original_or_approval_mismatch', retryable: false);
+            $this->archiveFailure($paymentId, $reservation, 'original_or_approval_mismatch', false);
         } catch (Throwable) {
-            $this->fail($paymentId, $reservation, 'archive_unavailable', retryable: true);
+            $this->archiveFailure($paymentId, $reservation, 'archive_unavailable', true);
         }
+    }
+
+    private function archiveFailure(string $paymentId, array $reservation, string $reason, bool $retryable): void
+    {
+        DB::transaction(function () use ($paymentId, $reservation, $reason, $retryable): void {
+            $payment = Payment::query()->lockForUpdate()->find($paymentId);
+            $state = data_get($payment?->metadata, 'grouped_fiscal_issue', []);
+            if (! $payment || ($state['state'] ?? null) !== 'archive_pending'
+                || ($state['archive_attempts'] ?? null) !== $reservation['archive_attempts']
+                || ($state['token'] ?? null) !== $reservation['token']
+                || ($state['artifact_fingerprint'] ?? null) !== $reservation['artifact_fingerprint']) {
+                return;
+            }
+            $retry = $retryable && $state['archive_attempts'] < 3;
+            $this->state($payment, array_merge($state, [
+                'state' => $retry ? 'archive_pending' : 'needs_review', 'reason' => $reason,
+                'next_attempt_at' => $retry ? now()->addMinutes(5 * $state['archive_attempts'])->toIso8601String() : null,
+            ]));
+        }, 3);
     }
 
     private function reserve(string $paymentId): ?array

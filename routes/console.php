@@ -57,6 +57,8 @@ if (config('fiscal.auto_grouped_receipt_enabled', false) && config('fiscal.opera
 if (config('fiscal.auto_archive_enabled', false) && config('fiscal.operation_mode') === 'provider_api') {
     Schedule::call(fn () => app(\App\Services\Financeiro\FiscalReceiptArchiveContinuation::class)->dispatch())
         ->name('finance:archive-issued-fiscal')->everyFiveMinutes()->withoutOverlapping(10);
+    Schedule::call(fn () => app(\App\Services\Financeiro\FiscalGroupedReceiptContinuation::class)->dispatchArchive())
+        ->name('finance:archive-grouped-fiscal')->everyFiveMinutes()->withoutOverlapping(10);
 }
 
 // Independent opt-in: archive completion alone does not authorise real email.

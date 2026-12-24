@@ -639,6 +639,112 @@ class ReceiptImportFlowTest extends TestCase
         \Illuminate\Support\Facades\Mail::assertNothingSent();
     }
 
+    public function test_grouped_archive_failure_recovers_original_without_issuing_again(): void
+    {
+        $this->assertGroupedArchiveRecovery(false);
+    }
+
+    public function test_grouped_archive_recovery_rejects_a_different_original_without_issuing_again(): void
+    {
+        $this->assertGroupedArchiveRecovery(true);
+    }
+
+    public function test_grouped_archive_recovery_retries_transient_read_failure(): void
+    {
+        $this->assertGroupedArchiveRecovery(false, true);
+    }
+
+    private function assertGroupedArchiveRecovery(bool $differentOriginal, bool $transient = false): void
+    {
+        \Illuminate\Support\Facades\Storage::fake('local');
+        \Illuminate\Support\Facades\Http::preventStrayRequests();
+        \Illuminate\Support\Facades\Mail::fake();
+        \Illuminate\Support\Facades\Bus::fake();
+        $actor = User::factory()->admin()->create();
+        [$a, $b] = $this->createInvoicesForUser([30, 20], '123456789');
+        $b->update(['tipo' => 'inscricao']);
+        $bank = $this->createBankStatement(55, 'Pagamento agrupado');
+        $payment = app(\App\Services\Financeiro\FinancialSettlementService::class)->settleInvoices([
+            ['invoice_id' => $a->id, 'amount' => 30],
+            ['invoice_id' => $b->id, 'amount' => 20],
+        ], ['bank_statement_id' => $bank->id, 'created_by' => $actor->id, 'create_credit' => true]);
+        $requests = \App\Models\FiscalDocumentRequest::query()->whereIn('invoice_id', [$a->id, $b->id])->orderBy('id')->get();
+        foreach ($requests as $row) {
+            $row->update(['status' => 'pending', 'customer_tax_number' => '123456789', 'customer_name' => 'Socio Pagamentos']);
+        }
+        $approval = app(\App\Services\Financeiro\FiscalGroupedReceiptApprovalService::class);
+        $token = $approval->preview($requests->first())['approval_token'];
+        $approval->approve($requests->first(), $actor->id, $token);
+        $pdf = app(\App\Services\Financeiro\Wintouch\ReceiptTrial::class)->sample(55);
+        $artifact = new \App\Services\Financeiro\FiscalProvider\FiscalReceiptArtifact('known-original-55', 'RC-55', '2026-07-05', 5500, '123456789', $pdf);
+        $retrieved = $differentOriginal
+            ? new \App\Services\Financeiro\FiscalProvider\FiscalReceiptArtifact('known-original-55', 'RC-OTHER', '2026-07-05', 5500, '123456789', $pdf)
+            : $artifact;
+        $this->mock(\App\Services\Financeiro\FiscalProvider\GroupedFiscalReceiptProvider::class, function ($mock) use ($artifact) {
+            $mock->shouldReceive('issueGroupedReceiptIdempotently')->once()->andReturn($artifact);
+        });
+        $read = Mockery::mock(\App\Services\Financeiro\FiscalProvider\FiscalReceiptArtifactProvider::class);
+        $read->shouldReceive('provider')->andReturn('wintouch');
+        $read->shouldNotReceive('issueReceipt');
+        if ($transient) {
+            $read->shouldReceive('fetchIssuedReceipt')->once()->with($artifact->externalId)->andThrow(new \RuntimeException('Simulated read timeout'));
+        }
+        $read->shouldReceive('fetchIssuedReceipt')->once()->with($artifact->externalId)->andReturn($retrieved);
+        $this->app->instance(\App\Services\Financeiro\FiscalProvider\FiscalDocumentProviderAdapter::class, $read);
+        $realArchive = app(ReceiptImportService::class);
+        $this->mock(ReceiptImportService::class, function ($mock) use ($payment, $token, $artifact) {
+            $mock->shouldReceive('archiveApprovedGroupedReceipt')->once()->with($payment->id, $token, $artifact)
+                ->andThrow(new \RuntimeException('Simulated disk failure'));
+        });
+        config(['fiscal.operation_mode' => 'provider_api', 'fiscal.auto_grouped_receipt_enabled' => true, 'fiscal.auto_archive_enabled' => false]);
+        $continuation = app(\App\Services\Financeiro\FiscalGroupedReceiptContinuation::class);
+        $continuation->continuePayment($payment->id);
+        $state = data_get($payment->fresh()->metadata, 'grouped_fiscal_issue');
+        $this->assertSame('archive_pending', $state['state']);
+        $this->assertSame($artifact->externalId, $state['external_id']);
+        $this->assertSame($artifact->fingerprint(), $state['artifact_fingerprint']);
+        $this->assertSame(1, $state['attempts']);
+        $this->assertSame(1, $state['archive_attempts']);
+        $this->assertDatabaseCount('receipt_import_items', 0);
+        $this->assertSame(0, $continuation->dispatch());
+        $this->travel(6)->minutes();
+        $continuation->continuePayment($payment->id);
+        $continuation->recoverArchive($payment->id);
+        $this->assertSame(0, $continuation->dispatchArchive());
+
+        // Recovery uses the separate archive opt-in and does not need issuance enabled.
+        config(['fiscal.auto_archive_enabled' => true, 'fiscal.auto_grouped_receipt_enabled' => false]);
+        $this->app->instance(ReceiptImportService::class, $realArchive);
+        $continuation = app(\App\Services\Financeiro\FiscalGroupedReceiptContinuation::class);
+        $this->assertSame(1, $continuation->dispatchArchive());
+        \Illuminate\Support\Facades\Bus::assertDispatched(\App\Jobs\Financeiro\RecoverGroupedFiscalReceipt::class);
+        $continuation->recoverArchive($payment->id);
+        $continuation->recoverArchive($payment->id);
+        if ($transient) {
+            $this->assertSame('archive_pending', data_get($payment->fresh()->metadata, 'grouped_fiscal_issue.state'));
+            $this->assertSame(0, $continuation->dispatchArchive());
+            $this->travel(11)->minutes();
+            $this->assertSame(1, $continuation->dispatchArchive());
+            $continuation->recoverArchive($payment->id);
+        }
+        $this->travelBack();
+        $state = data_get($payment->fresh()->metadata, 'grouped_fiscal_issue');
+        $this->assertSame(1, $state['attempts']);
+        $this->assertSame($transient ? 3 : 2, $state['archive_attempts']);
+        $this->assertSame($differentOriginal ? 'needs_review' : 'completed', $state['state']);
+        $this->assertSame(0, $continuation->dispatchArchive());
+        $this->assertDatabaseCount('receipt_import_items', $differentOriginal ? 0 : 1);
+        $this->assertDatabaseCount('payments', 1);
+        $this->assertDatabaseCount('payment_allocations', 2);
+        $this->assertSame(5.0, (float) $payment->credits()->sole()->amount);
+        foreach ($requests as $request) {
+            $this->assertSame($differentOriginal ? 'pending' : 'issued', $request->fresh()->status);
+            $this->assertSame($differentOriginal ? null : $artifact->externalId, $request->fresh()->external_document_id);
+        }
+        \Illuminate\Support\Facades\Http::assertNothingSent();
+        \Illuminate\Support\Facades\Mail::assertNothingSent();
+    }
+
     public function test_provider_grouped_original_closes_all_requests_once_without_new_money(): void
     {
         \Illuminate\Support\Facades\Storage::fake('local');

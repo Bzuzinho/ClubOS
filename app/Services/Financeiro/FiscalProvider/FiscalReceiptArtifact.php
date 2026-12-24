@@ -15,4 +15,10 @@ final class FiscalReceiptArtifact
         public readonly string $taxNumber,
         #[\SensitiveParameter] public readonly string $pdf,
     ) {}
+
+    /** Exact remote identity and original bytes; do not persist personal data here. */
+    public function fingerprint(): string
+    {
+        return hash('sha256', serialize([$this->externalId, $this->number, $this->issuedDate, $this->amountCents, $this->taxNumber, hash('sha256', $this->pdf)]));
+    }
 }
