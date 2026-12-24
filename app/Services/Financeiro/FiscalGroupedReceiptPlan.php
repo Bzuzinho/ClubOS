@@ -41,6 +41,10 @@ final class FiscalGroupedReceiptPlan
         $linkedRequests = collect();
         foreach ($allocations as $allocation) {
             $type = $this->type($allocation['type']);
+            $verified = $allocation['source_verified'] ?? true;
+            if (! $verified) {
+                $issues[] = 'obligation_allocation_needs_review';
+            }
             $candidates = $requests->filter(fn ($row) =>
                 ($allocation['invoice_id'] && $row->invoice_id === $allocation['invoice_id'])
                 || ($allocation['financial_entry_id'] && $row->financial_entry_id === $allocation['financial_entry_id']));
@@ -67,8 +71,8 @@ final class FiscalGroupedReceiptPlan
                 'kind' => $type,
                 'description' => $request?->description ?: $allocation['description'],
                 'amount_cents' => $allocation['amount_cents'],
-                'requested_article' => $this->requestedArticle($type),
-                'classification_needs_confirmation' => ! in_array($type, ['monthly_fee', 'registration'], true),
+                'requested_article' => $verified ? $this->requestedArticle($type) : null,
+                'classification_needs_confirmation' => ! $verified || ! in_array($type, ['monthly_fee', 'registration'], true),
                 'allocation_id' => $allocation['allocation_id'],
                 'invoice_id' => $allocation['invoice_id'],
                 'financial_entry_id' => $allocation['financial_entry_id'],
