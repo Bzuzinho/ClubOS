@@ -153,13 +153,16 @@ final class KnownPayerPaymentEvidenceSettlement
             $single = in_array($reference, ['MENSALIDADE', 'MENSALIDADE '.$name, $name.' MENSALIDADE'], true);
             $multiple = in_array($reference, ['MENSALIDADES', 'MENSALIDADES '.$name, $name.' MENSALIDADES'], true);
         }
-        if ($document && ((! $single && ! $multiple)
-            || $bank->suggestions()->where('status', BankReconciliationSuggestion::STATUS_REJECTED)->exists())) {
-            // The first document-by-alias path is restricted to unequivocal monthly obligations.
-            // Mixed purposes, excess and rejected decisions remain in the original review queue.
+        if ($document && $bank->suggestions()->where('status', BankReconciliationSuggestion::STATUS_REJECTED)->exists()) {
             return false;
         }
         if (! $single && ! $multiple) {
+            // The documentary expansion requires its own opt-in; the same
+            // canonical mixed allocation still requires an exact total.
+            if ($document && ! config('payment_evidence.auto_document_mixed_enabled')) {
+                return false;
+            }
+
             $categories = $this->mixedCategories($reference, $family !== null);
             if ($categories === []) {
                 return false;
@@ -171,8 +174,9 @@ final class KnownPayerPaymentEvidenceSettlement
         }
         // A residual proposal is not enough on its own. Only complete monthly
         // debt, with no other eligible obligations, may become a credit.
-        if (! $document && $bank->suggestions()->where('status', BankReconciliationSuggestion::STATUS_SUGGESTED)
-            ->where('unallocated_amount', '>', 0)->exists()) {
+        if ((! $document || config('payment_evidence.auto_document_credit_enabled'))
+            && $bank->suggestions()->where('status', BankReconciliationSuggestion::STATUS_SUGGESTED)
+                ->where('unallocated_amount', '>', 0)->exists()) {
             $payment = $this->settleMixed(
                 $bank, $memberIds->all(), $userIds->all(), $family, ['mensalidade'], $cents,
                 creditMinimumInvoices: $single ? 1 : 2,
