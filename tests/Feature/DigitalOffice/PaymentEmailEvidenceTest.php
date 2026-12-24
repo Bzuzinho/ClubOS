@@ -879,6 +879,27 @@ final class PaymentEmailEvidenceTest extends TestCase
         $this->assertDatabaseCount('payment_allocations', $surplus ? 2 : 3);
         $this->assertDatabaseCount('fiscal_document_requests', $surplus ? 2 : 3);
         $this->assertDatabaseCount('account_credits', $surplus ? 1 : 0);
+        if ($registration) {
+            $payment = \App\Models\Payment::query()->findOrFail($paymentId);
+            $request = $fee->fiscalDocumentRequests()->sole();
+            $coverage = app(\App\Services\Financeiro\FiscalPaymentReceiptCoverage::class);
+            $planner = app(\App\Services\Financeiro\FiscalGroupedReceiptPlan::class);
+            $plan = fn () => $planner->build($coverage->inspect($request, collect([$payment])));
+            $original = $plan();
+            $this->assertSame(7000, $original['lines_total_cents']);
+            $this->assertSame(3500, collect($original['lines'])->where('requested_article', 'Mensalidade')->sum('amount_cents'));
+            $this->assertSame(2000, collect($original['lines'])->where('kind', 'registration')->where('requested_article', 'Inscrição')->sum('amount_cents'));
+            $this->assertSame(1500, collect($original['lines'])->where('requested_article', 'Donativo')->sum('amount_cents'));
+            // A stale or inconsistent movement cannot silently become a donation.
+            $registration->update(['valor_total' => 25]);
+            $changed = $plan();
+            $this->assertContains('obligation_allocation_needs_review', $changed['issues']);
+            $this->assertNull(collect($changed['lines'])->firstWhere('financial_entry_id', $entry->id)['requested_article']);
+            $registration->update(['valor_total' => 20, 'numero_recibo' => 'TEST-EXISTING']);
+            $this->assertContains('already_documented_obligation', $plan()['issues']);
+            $registration->update(['numero_recibo' => null]);
+            $this->assertFalse($plan()['safe_to_issue']);
+        }
         if ($surplus) {
             $payment = \App\Models\Payment::query()->findOrFail($paymentId);
             $credit = $payment->credits()->sole();
