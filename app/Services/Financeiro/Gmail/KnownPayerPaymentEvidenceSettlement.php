@@ -68,11 +68,17 @@ final class KnownPayerPaymentEvidenceSettlement
     {
         $item = PaymentEmailEvidence::query()->lockForUpdate()->findOrFail($id);
         $proof = $item->proof;
+        $document = ($proof['source'] ?? null) === 'attachment';
         if ($item->status !== 'review_bank' || $item->reason !== 'same_date_amount_review'
             || $item->settled_payment_id || ! $item->proof_fingerprint || ! is_array($proof)
-            || isset($proof['source']) || ! is_int($proof['amount_cents'] ?? null)
+            || (isset($proof['source']) && ! $document) || ! is_int($proof['amount_cents'] ?? null)
             || $proof['amount_cents'] <= 0 || ! is_string($proof['date'] ?? null)
             || ! is_string($proof['reference'] ?? null)) {
+            return false;
+        }
+        // Authorise this expansion independently of the already deployed exact-reference path.
+        if ($document && (! config('payment_evidence.auto_document_known_payer_enabled')
+            || ! DocumentPaymentEvidenceAuthorization::allows($proof, $item->proof_fingerprint))) {
             return false;
         }
         $account = trim((string) config('payment_evidence.statement_account'));
@@ -147,6 +153,12 @@ final class KnownPayerPaymentEvidenceSettlement
             $single = in_array($reference, ['MENSALIDADE', 'MENSALIDADE '.$name, $name.' MENSALIDADE'], true);
             $multiple = in_array($reference, ['MENSALIDADES', 'MENSALIDADES '.$name, $name.' MENSALIDADES'], true);
         }
+        if ($document && ((! $single && ! $multiple)
+            || $bank->suggestions()->where('status', BankReconciliationSuggestion::STATUS_REJECTED)->exists())) {
+            // The first document-by-alias path is restricted to unequivocal monthly obligations.
+            // Mixed purposes, excess and rejected decisions remain in the original review queue.
+            return false;
+        }
         if (! $single && ! $multiple) {
             $categories = $this->mixedCategories($reference, $family !== null);
             if ($categories === []) {
@@ -159,7 +171,7 @@ final class KnownPayerPaymentEvidenceSettlement
         }
         // A residual proposal is not enough on its own. Only complete monthly
         // debt, with no other eligible obligations, may become a credit.
-        if ($bank->suggestions()->where('status', BankReconciliationSuggestion::STATUS_SUGGESTED)
+        if (! $document && $bank->suggestions()->where('status', BankReconciliationSuggestion::STATUS_SUGGESTED)
             ->where('unallocated_amount', '>', 0)->exists()) {
             $payment = $this->settleMixed(
                 $bank, $memberIds->all(), $userIds->all(), $family, ['mensalidade'], $cents,
@@ -219,7 +231,10 @@ final class KnownPayerPaymentEvidenceSettlement
         }
         foreach ($invoices as $invoice) {
             if (! isset($amounts[$invoice->id]) || ! $invoice->mes
-                || ! $this->untouchedInvoice($invoice, $amounts[$invoice->id])) {
+                || ! $this->untouchedInvoice($invoice, $amounts[$invoice->id])
+                || ($document && (! $invoice->data_emissao || ! $invoice->data_fatura
+                    || $invoice->data_emissao->toDateString() > $proof['date']
+                    || $invoice->data_fatura->toDateString() > $proof['date']))) {
                 return false;
             }
         }

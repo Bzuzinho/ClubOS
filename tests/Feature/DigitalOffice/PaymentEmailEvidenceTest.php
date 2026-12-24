@@ -406,7 +406,8 @@ final class PaymentEmailEvidenceTest extends TestCase
         $this->assertFalse($bank->fresh()->conciliado);
     }
 
-    public function test_known_payer_auto_confirmation_is_explicit_opt_in_and_reversal_never_replays(): void
+    #[\PHPUnit\Framework\Attributes\DataProvider('knownPayerEvidenceSources')]
+    public function test_known_payer_auto_confirmation_is_explicit_opt_in_and_reversal_never_replays(bool $document): void
     {
         $this->travelTo(Carbon::parse('2026-12-18 12:00:00', 'Europe/Lisbon'));
         config([
@@ -414,6 +415,10 @@ final class PaymentEmailEvidenceTest extends TestCase
             'payment_evidence.gmail_enabled' => true,
             'payment_evidence.auto_reconcile_enabled' => true,
             'payment_evidence.auto_known_payer_enabled' => false,
+            'payment_evidence.documents_enabled' => $document,
+            'payment_evidence.auto_document_reconcile_enabled' => $document,
+            'payment_evidence.auto_document_known_payer_enabled' => false,
+            'payment_evidence.beneficiary_iban' => 'PT50'.str_repeat('1', 21),
         ]);
         $user = \App\Models\User::factory()->create(['name' => 'Atleta Teste']);
         $actor = \App\Models\User::factory()->create();
@@ -435,7 +440,7 @@ final class PaymentEmailEvidenceTest extends TestCase
         $proof = ['date' => '2026-12-16', 'reference' => 'NATACAO ATLETA TESTE', 'amount_cents' => 3500];
         $evidence = PaymentEmailEvidence::query()->create([
             'mailbox' => 'club@example.test', 'provider_id' => 'known1', 'received_at' => now(),
-            'proof' => $proof, 'proof_fingerprint' => hash('sha256', json_encode($proof)),
+            ...$this->proofValues($proof, $document),
             'status' => 'waiting_statement',
         ]);
         $aliases = app(\App\Services\Financeiro\ReconciliationAliasService::class);
@@ -449,7 +454,19 @@ final class PaymentEmailEvidenceTest extends TestCase
         config(['payment_evidence.auto_known_payer_enabled' => true]);
         $this->assertSame(0, $service->reconcile()); // generic description does not establish purpose
         $proof['reference'] = 'MENSALIDADE';
-        $evidence->update(['proof' => $proof, 'proof_fingerprint' => hash('sha256', json_encode($proof))]);
+        $evidence->update($this->proofValues($proof, $document));
+        if ($document) {
+            $this->assertSame(0, $service->reconcile()); // the document-by-alias option is independent
+            config(['payment_evidence.auto_document_known_payer_enabled' => true]);
+            config(['payment_evidence.beneficiary_iban' => 'PT50'.str_repeat('2', 21)]);
+            $this->assertSame(0, $service->reconcile());
+            config(['payment_evidence.beneficiary_iban' => 'PT50'.str_repeat('1', 21)]);
+            $invalidProof = $this->proofValues($proof, true);
+            unset($invalidProof['proof']['document_beneficiary_sha256']);
+            $evidence->update($invalidProof);
+            $this->assertSame(0, $service->reconcile());
+            $evidence->update($this->proofValues($proof, true));
+        }
         $proposal->update(['unallocated_amount' => 5]);
         $this->assertSame(0, $service->reconcile()); // no automatic credit or excess receipt
         $proposal->update(['unallocated_amount' => 0]);
@@ -459,6 +476,11 @@ final class PaymentEmailEvidenceTest extends TestCase
         $this->assertSame(0, $service->reconcile());
         $aliases->deactivateAlias($conflict);
 
+        if ($document) {
+            $invoice->update(['data_emissao' => '2026-12-17']);
+            $this->assertSame(0, $service->reconcile());
+            $invoice->update(['data_emissao' => '2026-12-01']);
+        }
         $this->assertSame(1, $service->reconcile());
         $this->assertSame(0, $service->reconcile());
         $this->assertSame('pago', $invoice->fresh()->estado_pagamento);
@@ -474,7 +496,8 @@ final class PaymentEmailEvidenceTest extends TestCase
         $this->assertSame(0, $service->reconcile());
     }
 
-    public function test_known_payer_plural_reference_settles_all_monthly_fees_once(): void
+    #[\PHPUnit\Framework\Attributes\DataProvider('knownPayerEvidenceSources')]
+    public function test_known_payer_plural_reference_settles_all_monthly_fees_once(bool $document): void
     {
         $this->travelTo(Carbon::parse('2026-12-18 12:00:00', 'Europe/Lisbon'));
         Http::fake();
@@ -484,6 +507,10 @@ final class PaymentEmailEvidenceTest extends TestCase
             'payment_evidence.gmail_enabled' => true,
             'payment_evidence.auto_reconcile_enabled' => true,
             'payment_evidence.auto_known_payer_enabled' => true,
+            'payment_evidence.documents_enabled' => $document,
+            'payment_evidence.auto_document_reconcile_enabled' => $document,
+            'payment_evidence.auto_document_known_payer_enabled' => $document,
+            'payment_evidence.beneficiary_iban' => 'PT50'.str_repeat('1', 21),
         ]);
         $user = \App\Models\User::factory()->create(['name' => 'Atleta Teste']);
         $actor = \App\Models\User::factory()->create();
@@ -509,7 +536,7 @@ final class PaymentEmailEvidenceTest extends TestCase
         $proof = ['date' => '2026-12-16', 'reference' => 'MENSALIDADE', 'amount_cents' => 7000];
         $evidence = PaymentEmailEvidence::query()->create([
             'mailbox' => 'club@example.test', 'provider_id' => 'known-multi', 'received_at' => now(),
-            'proof' => $proof, 'proof_fingerprint' => hash('sha256', json_encode($proof)),
+            ...$this->proofValues($proof, $document),
             'status' => 'waiting_statement',
         ]);
         app(\App\Services\Financeiro\ReconciliationAliasService::class)
@@ -522,7 +549,7 @@ final class PaymentEmailEvidenceTest extends TestCase
         $service = app(\App\Services\Financeiro\Gmail\KnownPayerPaymentEvidenceSettlement::class);
         $this->assertSame(0, $service->reconcile()); // singular purpose cannot authorise multiple months
         $proof['reference'] = 'MENSALIDADES';
-        $evidence->update(['proof' => $proof, 'proof_fingerprint' => hash('sha256', json_encode($proof))]);
+        $evidence->update($this->proofValues($proof, $document));
 
         // A bank import after matching can invalidate the formerly unique candidate.
         $duplicate = BankStatement::query()->create([
@@ -560,7 +587,8 @@ final class PaymentEmailEvidenceTest extends TestCase
         \Illuminate\Support\Facades\Mail::assertNothingQueued();
     }
 
-    public function test_known_family_settles_two_members_from_either_learned_payer(): void
+    #[\PHPUnit\Framework\Attributes\DataProvider('knownPayerEvidenceSources')]
+    public function test_known_family_settles_two_members_from_either_learned_payer(bool $document): void
     {
         $this->travelTo(Carbon::parse('2026-12-18 12:00:00', 'Europe/Lisbon'));
         Http::fake();
@@ -570,6 +598,10 @@ final class PaymentEmailEvidenceTest extends TestCase
             'payment_evidence.gmail_enabled' => true,
             'payment_evidence.auto_reconcile_enabled' => true,
             'payment_evidence.auto_known_payer_enabled' => true,
+            'payment_evidence.documents_enabled' => $document,
+            'payment_evidence.auto_document_reconcile_enabled' => $document,
+            'payment_evidence.auto_document_known_payer_enabled' => $document,
+            'payment_evidence.beneficiary_iban' => 'PT50'.str_repeat('1', 21),
         ]);
         $first = \App\Models\User::factory()->create(['name' => 'Atleta Um']);
         $second = \App\Models\User::factory()->create(['name' => 'Atleta Dois']);
@@ -616,7 +648,7 @@ final class PaymentEmailEvidenceTest extends TestCase
             $proof = ['date' => $month.'-16', 'reference' => 'MENSALIDADES', 'amount_cents' => 7000];
             $evidence = PaymentEmailEvidence::query()->create([
                 'mailbox' => 'club@example.test', 'provider_id' => 'family-'.$month, 'received_at' => now(),
-                'proof' => $proof, 'proof_fingerprint' => hash('sha256', json_encode($proof)),
+                ...$this->proofValues($proof, $document),
                 'status' => 'waiting_statement',
             ]);
             $alias = $month === '2027-01'
@@ -676,6 +708,24 @@ final class PaymentEmailEvidenceTest extends TestCase
         \Illuminate\Support\Facades\Mail::assertNothingQueued();
     }
 
+    public static function knownPayerEvidenceSources(): array
+    {
+        return ['text notice' => [false], 'validated document' => [true]];
+    }
+
+    private function proofValues(array $fields, bool $document): array
+    {
+        $canonical = ['date' => $fields['date'], 'amount_cents' => $fields['amount_cents'], 'reference' => $fields['reference']];
+
+        return [
+            'proof' => $document ? $canonical + [
+                'source' => 'attachment',
+                'document_beneficiary_sha256' => hash('sha256', 'PT50'.str_repeat('1', 21)),
+            ] : $canonical,
+            'proof_fingerprint' => hash('sha256', json_encode($canonical, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE)),
+        ];
+    }
+
     public function test_explicit_mixed_payment_settles_monthly_registration_and_billed_material_once(): void
     {
         $this->travelTo(Carbon::parse('2026-09-18 12:00:00', 'Europe/Lisbon'));
@@ -686,6 +736,10 @@ final class PaymentEmailEvidenceTest extends TestCase
             'payment_evidence.gmail_enabled' => true,
             'payment_evidence.auto_reconcile_enabled' => true,
             'payment_evidence.auto_known_payer_enabled' => true,
+            'payment_evidence.documents_enabled' => true,
+            'payment_evidence.auto_document_reconcile_enabled' => true,
+            'payment_evidence.auto_document_known_payer_enabled' => true,
+            'payment_evidence.beneficiary_iban' => 'PT50'.str_repeat('1', 21),
         ]);
         $user = \App\Models\User::factory()->create(['name' => 'Atleta Teste']);
         $actor = \App\Models\User::factory()->create();
@@ -746,6 +800,9 @@ final class PaymentEmailEvidenceTest extends TestCase
         $registration->update(['valor_total' => 25]);
         $this->assertSame(0, $service->reconcile()); // no repricing or partial allocation
         $registration->update(['valor_total' => 20]);
+        $evidence->update($this->proofValues($proof, true));
+        $this->assertSame(0, $service->reconcile()); // document-derived mixed purposes and excess remain for review
+        $evidence->update($this->proofValues($proof, false));
 
         $this->assertDatabaseCount('payments', 0);
         $this->assertSame(1, $service->reconcile());
@@ -786,6 +843,10 @@ final class PaymentEmailEvidenceTest extends TestCase
             'payment_evidence.gmail_enabled' => true,
             'payment_evidence.auto_reconcile_enabled' => true,
             'payment_evidence.auto_known_payer_enabled' => true,
+            'payment_evidence.documents_enabled' => true,
+            'payment_evidence.auto_document_reconcile_enabled' => true,
+            'payment_evidence.auto_document_known_payer_enabled' => true,
+            'payment_evidence.beneficiary_iban' => 'PT50'.str_repeat('1', 21),
         ]);
         $actor = \App\Models\User::factory()->create();
         $center = \App\Models\CostCenter::query()->create(['codigo' => 'CC-CREDIT', 'nome' => 'Teste', 'tipo' => 'departamento', 'ativo' => true]);
@@ -847,6 +908,9 @@ final class PaymentEmailEvidenceTest extends TestCase
             ]);
             $this->assertSame(0, $service->reconcile()); // the residual might belong to another obligation
             $otherObligation->update(['oculta' => true]);
+            $evidence->update($this->proofValues($proof, true));
+            $this->assertSame(0, $service->reconcile()); // document-derived mixed purposes and excess remain for review
+            $evidence->update($this->proofValues($proof, false));
 
             $this->assertSame(1, $service->reconcile());
             $this->assertSame(0, $service->reconcile());
