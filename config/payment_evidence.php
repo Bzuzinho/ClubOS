@@ -15,9 +15,11 @@ return [
     'auto_document_reconcile_enabled' => env('FINANCE_GMAIL_AUTO_DOCUMENT_RECONCILE', false),
     // Independently authorise document-derived monthly purposes for a learned payer.
     'auto_document_known_payer_enabled' => env('FINANCE_GMAIL_AUTO_DOCUMENT_KNOWN_PAYER', false),
-    // Independently authorise exact mixed document payments and monthly-only documentary credits.
+    // Independently authorise mixed document payments and documentary credits.
     'auto_document_mixed_enabled' => env('FINANCE_GMAIL_AUTO_DOCUMENT_MIXED', false),
     'auto_document_credit_enabled' => env('FINANCE_GMAIL_AUTO_DOCUMENT_CREDIT', false),
+    // Individually scoped mixed monthly/material credit; documentary gates still apply.
+    'auto_mixed_credit_enabled' => env('FINANCE_GMAIL_AUTO_MIXED_CREDIT', false),
     // Opt-in number of days since intake; null means no automatic purge.
     'raw_retention_days' => env('FINANCE_GMAIL_RAW_RETENTION_DAYS'),
     'mailbox' => env('FINANCE_GMAIL_MAILBOX'),
