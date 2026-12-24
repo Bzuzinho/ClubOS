@@ -706,6 +706,7 @@ class ReceiptImportFlowTest extends TestCase
         $this->assertSame(1, $state['attempts']);
         $this->assertSame(1, $state['archive_attempts']);
         $this->assertDatabaseCount('receipt_import_items', 0);
+        $this->assertGroupedBankReversalBlocked($bank, $payment);
         $this->assertSame(0, $continuation->dispatch());
         $this->travel(6)->minutes();
         $continuation->continuePayment($payment->id);
@@ -813,6 +814,21 @@ class ReceiptImportFlowTest extends TestCase
         $this->assertSame($before, $counts());
         $this->assertSame($creditBefore, $payment->credits()->sole()->getAttributes());
         $this->assertSame($bankBefore, $bank->fresh()->getAttributes());
+
+        $allocation = $payment->allocations()->where('invoice_id', $a->id)->sole();
+        $projection = BankTransactionAllocation::query()->create([
+            'bank_statement_id' => $bank->id, 'invoice_id' => $a->id, 'user_id' => $a->user_id,
+            'payment_id' => $payment->id, 'payment_allocation_id' => $allocation->id,
+            'receipt_import_item_id' => $item->id,
+            'mapa_conciliacao_id' => $bank->reconciliationMaps()->where('payment_allocation_id', $allocation->id)->value('id'),
+            'valor_alocado' => $allocation->amount,
+            'status' => BankTransactionAllocation::STATUS_CONFIRMED, 'origem' => 'importacao_recibos',
+            'created_by' => $actor->id, 'committed_by' => $actor->id, 'committed_at' => now(),
+        ]);
+        $this->assertGroupedBankReversalBlocked($bank, $payment);
+        $this->assertSame(BankTransactionAllocation::STATUS_CONFIRMED, $projection->fresh()->status);
+        $this->assertSame('imported', $item->fresh()->status);
+
         try {
             $archive->archiveApprovedGroupedReceipt($payment->id, $token, $artifact(id: 'fake-group-2'));
             $this->fail('A second provider identity cannot replace the original.');
@@ -821,6 +837,26 @@ class ReceiptImportFlowTest extends TestCase
         }
         \Illuminate\Support\Facades\Http::assertNothingSent();
         \Illuminate\Support\Facades\Mail::assertNothingSent();
+    }
+
+    private function assertGroupedBankReversalBlocked(BankStatement $bank, \App\Models\Payment $payment): void
+    {
+        $snapshot = fn () => collect([
+            'payments', 'payment_allocations', 'account_credits', 'bank_transaction_allocations',
+            'bank_statements', 'fiscal_document_requests', 'receipt_import_items', 'mapa_conciliacao',
+        ])->mapWithKeys(fn ($table) => [$table => \Illuminate\Support\Facades\DB::table($table)->orderBy('id')->get()->toArray()])->all();
+        $before = $snapshot();
+
+        try {
+            app(\App\Services\Financeiro\BankReconciliationService::class)->unreconcile($bank);
+            $this->fail('A reserved or issued fiscal original must block bank reversal.');
+        } catch (ValidationException $exception) {
+            $this->assertArrayHasKey('extrato', $exception->errors());
+            $this->assertStringContainsString('fiscal', $exception->errors()['extrato'][0]);
+        }
+
+        $this->assertEquals($before, $snapshot());
+        $this->assertSame(\App\Models\Payment::STATUS_CONFIRMED, $payment->fresh()->status);
     }
 
     public function test_grouped_paid_original_links_annual_registration_and_invoice_once_without_delivery(): void
@@ -850,6 +886,24 @@ class ReceiptImportFlowTest extends TestCase
         foreach ($requests as $row) {
             $row->update(['status' => 'pending', 'customer_tax_number' => '123456789', 'customer_name' => 'Socio Pagamentos']);
         }
+        // A reservation may exist before the original reaches the archive.
+        $entryRequest = $requests->firstWhere('financial_entry_id', $entry->id);
+        $metadataBefore = $entryRequest->metadata;
+        $entryRequest->update(['metadata' => array_merge((array) $metadataBefore, [
+            'grouped_issue' => ['payment_id' => $payment->id, 'token' => str_repeat('a', 64)],
+        ])]);
+        $this->assertGroupedBankReversalBlocked($bank, $payment);
+        try {
+            app(\App\Services\Financeiro\FinancialSettlementService::class)->reopenMovement($movement, 'pendente');
+            $this->fail('A reserved fiscal request must protect the registration.');
+        } catch (ValidationException $exception) {
+            $this->assertArrayHasKey('estado_pagamento', $exception->errors());
+        }
+        $this->assertSame('pago', $movement->fresh()->estado_pagamento);
+        $this->assertSame(2, $payment->allocations()->confirmed()->count());
+        $this->assertSame(str_repeat('a', 64), data_get($entryRequest->fresh()->metadata, 'grouped_issue.token'));
+        $entryRequest->update(['metadata' => $metadataBefore]);
+
         $this->bindExtractor(['registration.pdf' => "Recibo N RC-875\nData 05/06/2026\nNIF 123456789\nValor 50,00 EUR"]);
         $pdf = app(\App\Services\Financeiro\Wintouch\ReceiptTrial::class)->sample(50);
         $batch = app(ReceiptImportService::class)->createBatchFromPayloads([

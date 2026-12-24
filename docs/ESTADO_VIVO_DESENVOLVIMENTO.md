@@ -1667,3 +1667,10 @@ PR #478: CI #1574 verde, integrada; deploy em acompanhamento. A fila canónica d
 | Data | Módulo | Desenvolvimento / análise | Evidência | Percentagem antes | Percentagem depois | Pendências |
 |---|---|---|---|---:|---:|---|
 | 2026-12-24 | Financeiro / Fiscal | CI #495–#498 verdes, deploy #495 confirmado e #496 integrada. Reutiliza a importação de originais agrupados para liquidar documentalmente uma inscrição anual independente e faturas de um titular, sem crédito, sem nova liquidação. Um único original privado liga os pedidos e a projeção documental do movimento pelo ID; não duplica PDF ou montante. Confirmação revê composição; envio/provider continuam bloqueados neste caso. | PaidReceiptGroupLinkService; FinanceiroController; ReceiptImportsTab; ReceiptImportFlowTest; FINANCEIRO_AGENTE_EMAIL.md | Mantidas | Mantidas | CI, aprovação e entrega agrupadas de entradas independentes, grupos familiares, excedente com inscrição, reversão e piloto autorizado. Sem alteração real de dados, emissão, envio ou PR #467. |
+
+
+### 2026-12-24 · Fiscal — proteção da desconciliação durante emissão e arquivo
+
+| Data | Módulo | Desenvolvimento / análise | Evidência | Percentagem antes | Percentagem depois | Pendências |
+|---|---|---|---|---:|---:|---|
+| 2026-12-24 | Financeiro / Fiscal | CI #496–#499 verdes, deploy #496 confirmado, #497 integrada. Corrige a alteração prematura de projeções de recibos durante uma desconciliação rejeitada; transação bloqueia extrato e pagamentos antes de aplicar guardas fiscais por reserva e documento emitido. A reabertura de movimentos também verifica reservas dos pedidos. Testes com original simulado e recuperação de arquivo comparam o estado financeiro antes/depois da tentativa rejeitada. | BankReconciliationService; FinancialSettlementService; ReceiptImportFlowTest; FINANCEIRO_AGENTE_EMAIL.md | Mantidas | Mantidas | CI; aprovação e arquivo de inscrição independente pelo provider (incluindo alinhamento de locks); grupos familiares; entrega e piloto autorizado. Sem emissão, envio, alterações de flags ou PR #467. |
