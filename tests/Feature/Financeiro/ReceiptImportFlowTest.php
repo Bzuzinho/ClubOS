@@ -859,6 +859,92 @@ class ReceiptImportFlowTest extends TestCase
         $this->assertSame(\App\Models\Payment::STATUS_CONFIRMED, $payment->fresh()->status);
     }
 
+    public function test_approved_grouped_registration_is_issued_and_archived_once_by_simulated_provider(): void
+    {
+        \Illuminate\Support\Facades\Http::preventStrayRequests();
+        \Illuminate\Support\Facades\Storage::fake('local');
+        \Illuminate\Support\Facades\Mail::fake();
+        \Illuminate\Support\Facades\Bus::fake();
+        $actor = User::factory()->admin()->create();
+        [$invoice] = $this->createInvoicesForUser([30], '123456789');
+        $movement = \App\Models\Movement::query()->create([
+            'user_id' => $invoice->user_id, 'classificacao' => 'receita', 'tipo' => 'inscricao',
+            'origem_tipo' => 'season_registration', 'origem_id' => $invoice->id,
+            'data_emissao' => '2026-05-01', 'data_vencimento' => '2026-05-10',
+            'centro_custo_id' => $invoice->centro_custo_id, 'estado_pagamento' => 'pendente', 'valor_total' => 20,
+            'observacoes' => 'Inscrição anual',
+        ]);
+        $bank = $this->createBankStatement(50, 'Mensalidade e inscrição');
+        $payment = app(\App\Services\Financeiro\FinancialSettlementService::class)->settleMixedAllocations($bank, [
+            ['invoice_id' => $invoice->id, 'amount' => 30],
+            ['movement_id' => $movement->id, 'amount' => 20],
+        ], ['user_id' => $invoice->user_id, 'created_by' => $actor->id]);
+        $entry = $movement->financialEntries()->sole();
+        $requests = \App\Models\FiscalDocumentRequest::query()
+            ->where(fn ($query) => $query->where('invoice_id', $invoice->id)->orWhere('financial_entry_id', $entry->id))->get();
+        $this->assertCount(2, $requests);
+        foreach ($requests as $row) {
+            $row->update(['status' => 'pending', 'customer_tax_number' => '123456789', 'customer_name' => 'Socio Pagamentos']);
+        }
+        $anchor = $requests->firstWhere('invoice_id', $invoice->id);
+        $registration = $requests->firstWhere('financial_entry_id', $entry->id);
+        $approval = app(\App\Services\Financeiro\FiscalGroupedReceiptApprovalService::class);
+        $preview = $approval->preview($anchor);
+        $this->assertTrue($preview['approval_eligible']);
+        $this->assertSame(5000, $preview['total_received_cents']);
+        $token = $preview['approval_token'];
+        $this->assertSame($token, $approval->preview($registration)['approval_token']);
+        $this->assertSame('Inscrição', collect($preview['lines'])->firstWhere('financial_entry_id', $entry->id)['requested_article']);
+
+        $movement->update(['valor_total' => 25]);
+        $this->assertFalse($approval->preview($anchor->fresh())['approval_eligible']);
+        $movement->update(['valor_total' => 20]);
+        $this->actingAs($actor)->postJson(route('financeiro.fiscal-document-requests.mark-in-progress', $anchor), [
+            'payment_receipt_preview' => true, 'approve_group' => true, 'token' => $token,
+        ])->assertOk()->assertJsonPath('data.approval_current', true);
+
+        $pdf = app(\App\Services\Financeiro\Wintouch\ReceiptTrial::class)->sample(50);
+        $artifact = new \App\Services\Financeiro\FiscalProvider\FiscalReceiptArtifact(
+            'simulated-registration-50', 'RC-REGISTRATION-50', '2026-07-05', 5000, '123456789', $pdf
+        );
+        $this->mock(\App\Services\Financeiro\FiscalProvider\GroupedFiscalReceiptProvider::class, function ($mock) use ($payment, $artifact) {
+            $mock->shouldReceive('issueGroupedReceiptIdempotently')->once()
+                ->withArgs(function (array $payload, string $key) use ($payment): bool {
+                    return $key === 'clubos-grouped-fiscal-'.$payment->id
+                        && $payload['amount_cents'] === 5000
+                        && collect($payload['lines'])->pluck('amount_cents', 'article')->all()
+                            == ['Mensalidade' => 3000, 'Inscrição' => 2000];
+                })->andReturn($artifact);
+        });
+        $bankBefore = $bank->fresh()->getAttributes();
+        config(['fiscal.operation_mode' => 'provider_api', 'fiscal.auto_grouped_receipt_enabled' => true]);
+        $continuation = app(\App\Services\Financeiro\FiscalGroupedReceiptContinuation::class);
+        $continuation->continuePayment($payment->id);
+        $continuation->continuePayment($payment->id);
+        $this->assertSame('completed', data_get($payment->fresh()->metadata, 'grouped_fiscal_issue.state'));
+        $item = ReceiptImportItem::query()->sole();
+        $this->assertSame($item->id, app(ReceiptImportService::class)->archiveApprovedGroupedReceipt($payment->id, $token, $artifact)->id);
+        $this->assertSame($item->id, $invoice->fresh()->receipt_import_item_id);
+        $this->assertSame($artifact->number, $movement->fresh()->numero_recibo);
+        $document = $movement->documents()->sole();
+        $this->assertSame('grouped_receipt', $document->source_type);
+        $this->assertSame($item->id, $document->source_id);
+        $this->assertNull($document->amount);
+        $this->assertDatabaseCount('payments', 1);
+        $this->assertDatabaseCount('payment_allocations', 2);
+        $this->assertSame($bankBefore, $bank->fresh()->getAttributes());
+        foreach ($requests as $row) {
+            $this->assertSame('issued', $row->fresh()->status);
+            $this->assertSame($artifact->externalId, $row->fresh()->external_document_id);
+            $this->assertFalse(data_get($row->fresh()->metadata, 'grouped_receipt.delivery_requested'));
+        }
+        $this->assertGroupedBankReversalBlocked($bank, $payment);
+        config(['fiscal.auto_receipt_delivery_enabled' => true]);
+        $this->assertSame(0, app(\App\Services\Financeiro\FiscalReceiptDeliveryService::class)->dispatch());
+        \Illuminate\Support\Facades\Http::assertNothingSent();
+        \Illuminate\Support\Facades\Mail::assertNothingSent();
+    }
+
     public function test_grouped_paid_original_links_annual_registration_and_invoice_once_without_delivery(): void
     {
         \Illuminate\Support\Facades\Http::preventStrayRequests();

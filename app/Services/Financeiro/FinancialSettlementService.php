@@ -475,6 +475,16 @@ class FinancialSettlementService
         }
 
         return DB::transaction(function () use ($movement, $targetStatus, $options): array {
+            // Align with fiscal reservation/archive: bank and payments before
+            // the movement; the fiscal guard is evaluated after locking it.
+            $paymentIds = PaymentAllocation::query()->confirmed()
+                ->whereIn('financial_entry_id', FinancialEntry::query()->where('origem_tipo', 'movement')
+                    ->where('origem_id', $movement->id)->select('id'))
+                ->pluck('payment_id')->unique();
+            $bankIds = Payment::query()->whereIn('id', $paymentIds)->whereNotNull('bank_statement_id')
+                ->pluck('bank_statement_id')->unique();
+            BankStatement::query()->whereIn('id', $bankIds)->orderBy('id')->lockForUpdate()->get();
+            Payment::query()->whereIn('id', $paymentIds)->orderBy('id')->lockForUpdate()->get();
             $movement = Movement::query()->whereKey($movement->id)->lockForUpdate()->first();
 
             if (! $movement) {

@@ -7,6 +7,8 @@ namespace App\Services\Financeiro;
 use App\Models\AccountCredit;
 use App\Models\BankStatement;
 use App\Models\FiscalDocumentRequest;
+use App\Models\FinancialEntry;
+use App\Models\Movement;
 use App\Models\Invoice;
 use App\Models\Payment;
 use App\Models\PaymentAllocation;
@@ -110,8 +112,14 @@ final class FiscalGroupedReceiptApprovalService
         $allocations = PaymentAllocation::withTrashed()->where('payment_id', $payment->id)->orderBy('id')->lockForUpdate()->get();
         AccountCredit::withTrashed()->where('payment_id', $payment->id)->orderBy('id')->lockForUpdate()->get();
         $invoiceIds = $allocations->pluck('invoice_id')->filter()->unique();
+        $entryIds = $allocations->pluck('financial_entry_id')->filter()->unique();
+        $entries = FinancialEntry::query()->whereIn('id', $entryIds)->orderBy('id')->lockForUpdate()->get();
+        Movement::query()->whereIn('id', $entries->where('origem_tipo', 'movement')->pluck('origem_id'))
+            ->orderBy('id')->lockForUpdate()->get();
         Invoice::query()->whereIn('id', $invoiceIds)->orderBy('id')->lockForUpdate()->get();
-        FiscalDocumentRequest::withTrashed()->whereIn('invoice_id', $invoiceIds)->orderBy('id')->lockForUpdate()->get();
+        FiscalDocumentRequest::withTrashed()
+            ->where(fn ($query) => $query->whereIn('invoice_id', $invoiceIds)->orWhereIn('financial_entry_id', $entryIds))
+            ->orderBy('id')->lockForUpdate()->get();
 
         return $payment;
     }
@@ -119,20 +127,24 @@ final class FiscalGroupedReceiptApprovalService
     private function facts(FiscalDocumentRequest $request, Payment $payment, array $plan): ?array
     {
         if (array_diff($plan['issues'], ['fiscal_classification_needs_confirmation'])
-            || ! $payment->bank_statement_id || ! $payment->payment_date
+            || ! $payment->bank_statement_id || ! $payment->payment_date || ! $payment->user_id
             || filled(data_get($payment->metadata, 'receipt_import_item_id'))
             || filled(data_get($payment->metadata, 'grouped_fiscal_receipt.receipt_item_id'))) {
             return null;
         }
-        // Initially only fully paid invoices of one holder; never approve an
-        // unsupported partial, multi-holder or direct-entry distribution.
+        // One fully paid individual group; an independent entry must be a
+        // single canonical annual registration, with no credit or family split.
         $allocations = PaymentAllocation::withTrashed()->where('payment_id', $payment->id)->orderBy('id')->get();
         $credits = AccountCredit::withTrashed()->where('payment_id', $payment->id)->orderBy('id')->get();
-        if ($allocations->isEmpty() || $allocations->count() > 100
+        $invoiceIds = $allocations->pluck('invoice_id')->filter()->unique();
+        $entryIds = $allocations->pluck('financial_entry_id')->filter()->unique();
+        if ($invoiceIds->isEmpty() || $entryIds->count() > 1
+            || ($entryIds->isNotEmpty() && ($credits->isNotEmpty() || $payment->family_id))
+            || $allocations->isEmpty() || $allocations->count() > 100
             || ($allocations->count() === 1 && $credits->isEmpty())
-            || $allocations->pluck('invoice_id')->unique()->count() !== $allocations->count()
+            || $invoiceIds->count() + $entryIds->count() !== $allocations->count()
             || $allocations->contains(fn ($row) => $row->trashed() || $row->status !== PaymentAllocation::STATUS_CONFIRMED
-                || ! $row->invoice_id || $row->financial_entry_id || $this->cents($row->amount) <= 0)
+                || (bool) $row->invoice_id === (bool) $row->financial_entry_id || $this->cents($row->amount) <= 0)
             || $credits->contains(fn ($row) => $row->trashed() || $row->status === AccountCredit::STATUS_CANCELLED
                 || $row->source !== AccountCredit::SOURCE_PAYMENT_OVERALLOCATION
                 || $row->user_id !== $payment->user_id || $row->family_id !== $payment->family_id
@@ -140,30 +152,51 @@ final class FiscalGroupedReceiptApprovalService
             return null;
         }
         $bank = BankStatement::query()->find($payment->bank_statement_id);
-        $invoices = Invoice::query()->whereIn('id', $allocations->pluck('invoice_id'))->get()->keyBy('id');
-        $requests = FiscalDocumentRequest::withTrashed()->whereIn('invoice_id', $invoices->keys())
+        $invoices = Invoice::query()->whereIn('id', $invoiceIds)->get()->keyBy('id');
+        $entries = FinancialEntry::query()->whereIn('id', $entryIds)->get()->keyBy('id');
+        $movements = Movement::query()->whereIn('id', $entries->where('origem_tipo', 'movement')->pluck('origem_id'))->get()->keyBy('id');
+        $requests = FiscalDocumentRequest::withTrashed()
+            ->where(fn ($query) => $query->whereIn('invoice_id', $invoiceIds)->orWhereIn('financial_entry_id', $entryIds))
             ->whereIn('document_type', ['receipt', 'invoice_receipt'])->orderBy('id')->get();
-        if (! $bank || ! $bank->data_movimento || $invoices->count() !== $allocations->count()
-            || $requests->count() !== $allocations->count() || $requests->pluck('invoice_id')->unique()->count() !== $requests->count()
+        if (! $bank || ! $bank->data_movimento || $invoices->count() !== $invoiceIds->count()
+            || $entries->count() !== $entryIds->count() || $requests->count() !== $allocations->count()
+            || $requests->unique(fn ($row) => $row->invoice_id ? 'invoice:'.$row->invoice_id : 'entry:'.$row->financial_entry_id)->count() !== $requests->count()
+            || ($entryIds->isNotEmpty() && $requests->contains(fn ($row) => (bool) $row->invoice_id === (bool) $row->financial_entry_id))
             || ! $requests->contains('id', $request->id)) {
             return null;
         }
         $identity = null;
         $requestFacts = [];
         foreach ($allocations as $row) {
-            $invoice = $invoices->get($row->invoice_id);
-            $fiscal = $requests->firstWhere('invoice_id', $row->invoice_id);
+            $fiscal = $row->invoice_id ? $requests->firstWhere('invoice_id', $row->invoice_id)
+                : $requests->firstWhere('financial_entry_id', $row->financial_entry_id);
             $amount = $this->cents($row->amount);
-            if (! $invoice || ! $fiscal || $invoice->user_id !== $payment->user_id || $fiscal->user_id !== $payment->user_id
-                || $invoice->estado_pagamento !== 'pago' || $this->cents($invoice->valor_total) !== $amount
-                || $this->cents($invoice->valor_pago) !== $amount || $this->cents($invoice->valor_em_aberto) !== 0
-                || $invoice->receipt_import_item_id || filled($invoice->numero_recibo) || filled($invoice->recibo_pdf_path) || $invoice->recibo_emitido_em
+            if (! $fiscal || $fiscal->user_id !== $payment->user_id
                 || $fiscal->trashed() || $fiscal->status !== FiscalDocumentRequest::STATUS_PENDING || $fiscal->handled_at
                 || $fiscal->provider !== 'wintouch' || $this->cents($fiscal->amount) !== $amount
                 || ($fiscal->bank_statement_id && $fiscal->bank_statement_id !== $bank->id)
-                || (int) data_get($fiscal->metadata, 'automatic_issue.attempts', 0) > 0
-                || PaymentAllocation::query()->confirmed()->where('invoice_id', $invoice->id)->whereKeyNot($row->id)->exists()) {
+                || (int) data_get($fiscal->metadata, 'automatic_issue.attempts', 0) > 0) {
                 return null;
+            }
+            $registration = null;
+            if ($row->invoice_id) {
+                $invoice = $invoices->get($row->invoice_id);
+                if (! $invoice || $invoice->user_id !== $payment->user_id
+                    || $invoice->estado_pagamento !== 'pago' || $this->cents($invoice->valor_total) !== $amount
+                    || $this->cents($invoice->valor_pago) !== $amount || $this->cents($invoice->valor_em_aberto) !== 0
+                    || $invoice->receipt_import_item_id || filled($invoice->numero_recibo) || filled($invoice->recibo_pdf_path) || $invoice->recibo_emitido_em
+                    || PaymentAllocation::query()->confirmed()->where('invoice_id', $invoice->id)->whereKeyNot($row->id)->exists()) {
+                    return null;
+                }
+            } else {
+                $entry = $entries->get($row->financial_entry_id);
+                $movement = $movements->get($entry?->origem_id);
+                $registration = app(PaidReceiptGroupLinkService::class)->registrationFacts(
+                    $payment, $row, $fiscal, $entry, $movement, $payment->user_id, now()->toDateString());
+                if (! $registration) {
+                    return null;
+                }
+                $registration += ['origin_invoice_id' => $movement->origem_id, 'issue_date' => $movement->data_emissao->toDateString()];
             }
             $customer = $this->preflight->creditReviewSnapshot($fiscal)['provider_payload_preview']['customer'];
             if (blank($fiscal->customer_name) || blank($fiscal->customer_tax_number)
@@ -173,9 +206,9 @@ final class FiscalGroupedReceiptApprovalService
             }
             $identity = $customer;
             $requestFacts[] = [
-                'request_id' => $fiscal->id, 'invoice_id' => $invoice->id,
+                'request_id' => $fiscal->id, 'invoice_id' => $row->invoice_id,
                 'document_type' => $fiscal->document_type, 'amount_cents' => $amount,
-            ];
+            ] + ($registration ? ['registration' => $registration] : []);
         }
 
         return [
