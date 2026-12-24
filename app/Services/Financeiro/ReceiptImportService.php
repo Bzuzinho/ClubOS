@@ -3,6 +3,7 @@
 namespace App\Services\Financeiro;
 
 use App\Models\Invoice;
+use App\Models\Movement;
 use App\Models\Payment;
 use App\Models\FiscalDocumentRequest;
 use App\Services\Financeiro\FiscalProvider\FiscalReceiptArtifact;
@@ -204,8 +205,7 @@ class ReceiptImportService
                     && $ids !== [] && $requests->count() === count($ids)
                     && ! $requests->contains(fn ($row) => $row->status !== FiscalDocumentRequest::STATUS_ISSUED
                         || $row->external_document_id !== $artifact->externalId || $row->external_document_number !== $artifact->number
-                        || $row->invoice?->receipt_import_item_id !== $existing->id
-                        || $row->invoice?->recibo_pdf_path !== $path)) {
+                        || ! $this->matchesArchivedGroupedObligation($row, $existing, $group, $path))) {
                     return $existing;
                 }
                 $invalid();
@@ -235,6 +235,7 @@ class ReceiptImportService
                 'invoice_id' => $request->invoice_id, 'user_id' => $payment->user_id,
                 'numero_recibo' => $artifact->number, 'recibo_emitido_em' => $artifact->issuedDate,
                 'valor' => $artifact->amountCents / 100, 'extracted_nif' => $artifact->taxNumber,
+                'metadata' => ['approval_token' => $token],
             ]);
             $groupPreview = $links->preview($candidate, lock: true);
             if (! $groupPreview || $groupPreview['payment_id'] !== $payment->id) {
@@ -281,6 +282,27 @@ class ReceiptImportService
 
             return $item->fresh();
         });
+    }
+
+    private function matchesArchivedGroupedObligation(FiscalDocumentRequest $request, ReceiptImportItem $item, array $group, string $path): bool
+    {
+        if ($request->invoice_id) {
+            return $request->invoice?->receipt_import_item_id === $item->id
+                && $request->invoice?->recibo_pdf_path === $path;
+        }
+
+        $registration = $group['registration'] ?? [];
+        if (($registration['request_id'] ?? null) !== $request->id
+            || ($registration['financial_entry_id'] ?? null) !== $request->financial_entry_id
+            || ! $request->financial_entry_id || $request->financialEntry?->origem_tipo !== 'movement'
+            || $request->financialEntry?->origem_id !== ($registration['movement_id'] ?? null)) {
+            return false;
+        }
+        $movement = Movement::query()->find($registration['movement_id']);
+        return $movement && $movement->numero_recibo === $item->numero_recibo
+            && $movement->documents()->where('source_type', 'grouped_receipt')->where('source_id', $item->id)
+                ->where('document_number', $item->numero_recibo)->where('sha256_hash', $item->file_hash)
+                ->where('status', 'valid')->count() === 1;
     }
 
     private function markProviderArchiveComplete(FiscalDocumentRequest $request, ReceiptImportItem $item): void

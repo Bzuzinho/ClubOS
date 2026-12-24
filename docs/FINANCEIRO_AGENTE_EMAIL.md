@@ -117,3 +117,18 @@ FINANCE_GMAIL_AUTO_MIXED_CREDIT=false por defeito. Autoriza apenas o excedente d
 ### Origem fiscal da inscrição nos pagamentos mistos
 
 A cobertura do recibo integral identifica lançamentos com origem em Movement pelo registo original, e não pela categoria contabilística genérica «Movimento Financeiro». Confere identidade, natureza de receita, valor e tipo do movimento; uma inscrição anual com origem season_registration só pode ser classificada como Inscrição se o tipo de movimento for inscricao. Um original em falta ou incompatível impede propor artigo fiscal, sem converter uma inscrição em Donativo. Um documento já registado no movimento é sinalizado como concorrente. O valor integral e as alocações não são alterados; a aprovação, arquivo e entrega agrupados de entradas independentes continuam bloqueados até existir suporte completo, sem emissão nem envio.
+
+
+### Arquivo de original único de mensalidades e inscrição independente
+
+A importação de recibos já emitidos permite selecionar uma fatura paga como âncora de um pagamento individual integralmente conciliado, sem crédito e contendo uma única inscrição anual canónica. Valida o titular/NIF, montante integral, pedidos pendentes, origem e dados do movimento; revalida o mesmo plano e SHA-256 na confirmação. Um único ReceiptImportItem fica ligado às faturas, pedidos e Payment; MovementDocument referencia o original privado com source_type=grouped_receipt, sem cópia em disco público nem valor integral atribuído à inscrição. A alteração isolada do movimento/documento é bloqueada. Nesta composição apenas arquivo, sem autorização de envio ou emissão via provider; os restantes grupos mantêm o percurso existente. Família, excedentes mistos com inscrição, aprovação automática e entrega ficam pendentes.
+
+
+### Proteção da desconciliação com recibo emitido ou por confirmar
+
+A desconciliação bancária verifica reservas fiscais agrupadas e documentos emitidos antes de cancelar projeções de alocações de recibos, dentro da mesma transação e com bloqueio de extrato/pagamentos na ordem da reserva fiscal. Mesmo se a resposta do provider ou arquivo falhar, uma reserva impede a reversão até confirmação do documento; não se presume inexistência de recibo. A reabertura isolada de movimentos também verifica reservas nos pedidos fiscais associados. Não altera regras de classificação, saldos ou configuração de emissão/entrega. A extensão da emissão agrupada a entradas independentes exige ainda alinhar os bloqueios da aprovação e reversão desses movimentos.
+
+
+### Aprovação e arquivo de recibo integral com inscrição anual independente
+
+A mesma validação da inscrição canónica é reutilizada na aprovação e no arquivo. Admite um único titular, faturas integralmente pagas e uma inscrição anual independente sem crédito nem família; discrepâncias da origem, valor, titular, estado ou dados fiscais impedem aprovação. O token confirma a composição integral (incluindo origem e data da inscrição); o serviço de reserva bloqueia extrato, pagamentos, entradas e movimento antes de enviar o payload. A reabertura do movimento bloqueia primeiro os pagamentos e extratos associados (na ordem extrato/pagamentos/movimento). O arquivo da resposta do provider reutiliza o original privado único e valida a reserva; repetição verifica também a referência documental do movimento, não apenas as faturas. A entrega desta composição continua desativada. A emissão depende do opt-in já existente e de um adaptador agrupado; não ativa configuração nem realiza emissão real. Testes com provider simulado, armazenamento e mail fakes e bloqueio de HTTP externo.

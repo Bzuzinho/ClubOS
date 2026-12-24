@@ -1660,3 +1660,24 @@ PR #478: CI #1574 verde, integrada; deploy em acompanhamento. A fila canónica d
 | Data | Módulo | Desenvolvimento / análise | Evidência | Percentagem antes | Percentagem depois | Pendências |
 |---|---|---|---|---:|---:|---|
 | 2026-12-24 | Financeiro / Fiscal | CI #494–#497 verdes, deploy #494 confirmado e #495 integrada. A cobertura fiscal resolve em lote a origem Movement da inscrição, preserva a categoria Inscrição em vez de sugerir Donativo para a categoria contabilística genérica, bloqueia origem divergente e sinaliza documentos já existentes. Teste de fluxo misto real (texto/documento) valida total, artigos, divergência e não emissão. | FiscalPaymentReceiptCoverage; FiscalGroupedReceiptPlan; PaymentEmailEvidenceTest; FINANCEIRO_AGENTE_EMAIL.md | Mantidas | Mantidas | CI; aprovação e arquivo agrupados de inscrição independente, múltiplos titulares familiares, entrega e reversão, piloto real e confirmação fiscal/Wintouch. Sem alteração de saldos, flags, emissão, envio ou PR #467. |
+
+
+### 2026-12-24 · Fiscal — arquivo de original agrupado com inscrição
+
+| Data | Módulo | Desenvolvimento / análise | Evidência | Percentagem antes | Percentagem depois | Pendências |
+|---|---|---|---|---:|---:|---|
+| 2026-12-24 | Financeiro / Fiscal | CI #495–#498 verdes, deploy #495 confirmado e #496 integrada. Reutiliza a importação de originais agrupados para liquidar documentalmente uma inscrição anual independente e faturas de um titular, sem crédito, sem nova liquidação. Um único original privado liga os pedidos e a projeção documental do movimento pelo ID; não duplica PDF ou montante. Confirmação revê composição; envio/provider continuam bloqueados neste caso. | PaidReceiptGroupLinkService; FinanceiroController; ReceiptImportsTab; ReceiptImportFlowTest; FINANCEIRO_AGENTE_EMAIL.md | Mantidas | Mantidas | CI, aprovação e entrega agrupadas de entradas independentes, grupos familiares, excedente com inscrição, reversão e piloto autorizado. Sem alteração real de dados, emissão, envio ou PR #467. |
+
+
+### 2026-12-24 · Fiscal — proteção da desconciliação durante emissão e arquivo
+
+| Data | Módulo | Desenvolvimento / análise | Evidência | Percentagem antes | Percentagem depois | Pendências |
+|---|---|---|---|---:|---:|---|
+| 2026-12-24 | Financeiro / Fiscal | CI #496–#499 verdes, deploy #496 confirmado, #497 integrada. Corrige a alteração prematura de projeções de recibos durante uma desconciliação rejeitada; transação bloqueia extrato e pagamentos antes de aplicar guardas fiscais por reserva e documento emitido. A reabertura de movimentos também verifica reservas dos pedidos. Testes com original simulado e recuperação de arquivo comparam o estado financeiro antes/depois da tentativa rejeitada. | BankReconciliationService; FinancialSettlementService; ReceiptImportFlowTest; FINANCEIRO_AGENTE_EMAIL.md | Mantidas | Mantidas | CI; aprovação e arquivo de inscrição independente pelo provider (incluindo alinhamento de locks); grupos familiares; entrega e piloto autorizado. Sem emissão, envio, alterações de flags ou PR #467. |
+
+
+### 2026-12-24 · Fiscal — aprovação e arquivo de inscrição independente pelo provider
+
+| Data | Módulo | Desenvolvimento / análise | Evidência | Percentagem antes | Percentagem depois | Pendências |
+|---|---|---|---|---:|---:|---|
+| 2026-12-24 | Financeiro / Fiscal | CI #497–#500 verdes e deploy #497 confirmado; #498 integrada. Aprovação agrupada de um titular, com faturas e uma inscrição anual independente, sem crédito/família, reutiliza as validações canónicas de arquivo. Reserva e reabertura usam ordem extrato/pagamentos/movimento. Arquivo da resposta simulada associa o único original aos pedidos e ao movimento, com repetição idempotente e sem entrega. | FiscalGroupedReceiptApprovalService; PaidReceiptGroupLinkService; ReceiptImportService; FinancialSettlementService; ReceiptImportFlowTest; FINANCEIRO_AGENTE_EMAIL.md | Mantidas | Mantidas | CI, grupos familiares, excedente com inscrição, entrega agrupada e adaptador/piloto Wintouch autorizado. Sem emissão/envio real, dados de produção, alteração de flags ou PR #467. |
