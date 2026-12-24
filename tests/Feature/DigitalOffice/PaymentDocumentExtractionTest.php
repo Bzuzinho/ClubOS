@@ -71,6 +71,8 @@ final class PaymentDocumentExtractionTest extends TestCase
         $this->artisan('finance:receive-payment-evidence')->assertSuccessful();
         $item = PaymentEmailEvidence::query()->sole();
         $this->assertSame('attachment', $item->proof['source']);
+        $this->assertSame(hash('sha256', $iban), $item->proof['document_beneficiary_sha256']);
+        $this->assertSame(hash('sha256', json_encode(['date' => '2026-12-16', 'amount_cents' => 3500, 'reference' => 'REF-TEST-90812'], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE)), $item->proof_fingerprint);
         $this->assertSame('waiting_statement', $item->status);
         $this->assertSame(3500, $item->proof['amount_cents']);
         $this->assertDatabaseCount('payments', 0);
