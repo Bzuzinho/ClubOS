@@ -706,6 +706,7 @@ class ReceiptImportFlowTest extends TestCase
         $this->assertSame(1, $state['attempts']);
         $this->assertSame(1, $state['archive_attempts']);
         $this->assertDatabaseCount('receipt_import_items', 0);
+        $this->assertGroupedBankReversalBlocked($bank, $payment);
         $this->assertSame(0, $continuation->dispatch());
         $this->travel(6)->minutes();
         $continuation->continuePayment($payment->id);
@@ -813,6 +814,21 @@ class ReceiptImportFlowTest extends TestCase
         $this->assertSame($before, $counts());
         $this->assertSame($creditBefore, $payment->credits()->sole()->getAttributes());
         $this->assertSame($bankBefore, $bank->fresh()->getAttributes());
+
+        $allocation = $payment->allocations()->where('invoice_id', $a->id)->sole();
+        $projection = BankTransactionAllocation::query()->create([
+            'bank_statement_id' => $bank->id, 'invoice_id' => $a->id, 'user_id' => $a->user_id,
+            'payment_id' => $payment->id, 'payment_allocation_id' => $allocation->id,
+            'receipt_import_item_id' => $item->id,
+            'mapa_conciliacao_id' => $bank->reconciliationMaps()->where('payment_allocation_id', $allocation->id)->value('id'),
+            'valor_alocado' => $allocation->amount,
+            'status' => BankTransactionAllocation::STATUS_CONFIRMED, 'origem' => 'importacao_recibos',
+            'created_by' => $actor->id, 'committed_by' => $actor->id, 'committed_at' => now(),
+        ]);
+        $this->assertGroupedBankReversalBlocked($bank, $payment);
+        $this->assertSame(BankTransactionAllocation::STATUS_CONFIRMED, $projection->fresh()->status);
+        $this->assertSame('imported', $item->fresh()->status);
+
         try {
             $archive->archiveApprovedGroupedReceipt($payment->id, $token, $artifact(id: 'fake-group-2'));
             $this->fail('A second provider identity cannot replace the original.');
@@ -821,6 +837,122 @@ class ReceiptImportFlowTest extends TestCase
         }
         \Illuminate\Support\Facades\Http::assertNothingSent();
         \Illuminate\Support\Facades\Mail::assertNothingSent();
+    }
+
+    private function assertGroupedBankReversalBlocked(BankStatement $bank, \App\Models\Payment $payment): void
+    {
+        $snapshot = fn () => collect([
+            'payments', 'payment_allocations', 'account_credits', 'bank_transaction_allocations',
+            'bank_statements', 'fiscal_document_requests', 'receipt_import_items', 'mapa_conciliacao',
+        ])->mapWithKeys(fn ($table) => [$table => \Illuminate\Support\Facades\DB::table($table)->orderBy('id')->get()->toArray()])->all();
+        $before = $snapshot();
+
+        try {
+            app(\App\Services\Financeiro\BankReconciliationService::class)->unreconcile($bank);
+            $this->fail('A reserved or issued fiscal original must block bank reversal.');
+        } catch (ValidationException $exception) {
+            $this->assertArrayHasKey('extrato', $exception->errors());
+            $this->assertStringContainsString('fiscal', $exception->errors()['extrato'][0]);
+        }
+
+        $this->assertEquals($before, $snapshot());
+        $this->assertSame(\App\Models\Payment::STATUS_CONFIRMED, $payment->fresh()->status);
+    }
+
+    public function test_grouped_paid_original_links_annual_registration_and_invoice_once_without_delivery(): void
+    {
+        \Illuminate\Support\Facades\Http::preventStrayRequests();
+        \Illuminate\Support\Facades\Storage::fake('local');
+        \Illuminate\Support\Facades\Mail::fake();
+        \Illuminate\Support\Facades\Bus::fake();
+        $actor = User::factory()->admin()->create();
+        [$invoice] = $this->createInvoicesForUser([30], '123456789');
+        $movement = \App\Models\Movement::query()->create([
+            'user_id' => $invoice->user_id, 'classificacao' => 'receita', 'tipo' => 'inscricao',
+            'origem_tipo' => 'season_registration', 'origem_id' => $invoice->id,
+            'data_emissao' => '2026-05-01', 'data_vencimento' => '2026-05-10',
+            'centro_custo_id' => $invoice->centro_custo_id, 'estado_pagamento' => 'pendente', 'valor_total' => 20,
+            'observacoes' => 'Inscrição anual',
+        ]);
+        $bank = $this->createBankStatement(50, 'Mensalidade e inscrição');
+        $payment = app(\App\Services\Financeiro\FinancialSettlementService::class)->settleMixedAllocations($bank, [
+            ['invoice_id' => $invoice->id, 'amount' => 30],
+            ['movement_id' => $movement->id, 'amount' => 20],
+        ], ['user_id' => $invoice->user_id, 'created_by' => $actor->id]);
+        $entry = $movement->financialEntries()->sole();
+        $requests = \App\Models\FiscalDocumentRequest::query()
+            ->where(fn ($query) => $query->where('invoice_id', $invoice->id)->orWhere('financial_entry_id', $entry->id))->get();
+        $this->assertCount(2, $requests);
+        foreach ($requests as $row) {
+            $row->update(['status' => 'pending', 'customer_tax_number' => '123456789', 'customer_name' => 'Socio Pagamentos']);
+        }
+        // A reservation may exist before the original reaches the archive.
+        $entryRequest = $requests->firstWhere('financial_entry_id', $entry->id);
+        $metadataBefore = $entryRequest->metadata;
+        $entryRequest->update(['metadata' => array_merge((array) $metadataBefore, [
+            'grouped_issue' => ['payment_id' => $payment->id, 'token' => str_repeat('a', 64)],
+        ])]);
+        $this->assertGroupedBankReversalBlocked($bank, $payment);
+        try {
+            app(\App\Services\Financeiro\FinancialSettlementService::class)->reopenMovement($movement, 'pendente');
+            $this->fail('A reserved fiscal request must protect the registration.');
+        } catch (ValidationException $exception) {
+            $this->assertArrayHasKey('estado_pagamento', $exception->errors());
+        }
+        $this->assertSame('pago', $movement->fresh()->estado_pagamento);
+        $this->assertSame(2, $payment->allocations()->confirmed()->count());
+        $this->assertSame(str_repeat('a', 64), data_get($entryRequest->fresh()->metadata, 'grouped_issue.token'));
+        $entryRequest->update(['metadata' => $metadataBefore]);
+
+        $this->bindExtractor(['registration.pdf' => "Recibo N RC-875\nData 05/06/2026\nNIF 123456789\nValor 50,00 EUR"]);
+        $pdf = app(\App\Services\Financeiro\Wintouch\ReceiptTrial::class)->sample(50);
+        $batch = app(ReceiptImportService::class)->createBatchFromPayloads([
+            ['name' => 'registration.pdf', 'contents' => $pdf],
+        ], $actor);
+        $item = $batch->items->sole();
+        $this->actingAs($actor)->patchJson(route('financeiro.receipt-imports.items.update', $item), [
+            'user_id' => $invoice->user_id, 'invoice_ids' => [$invoice->id], 'link_paid' => true,
+        ])->assertOk()->assertJsonPath('item.paid_group.total_cents', 5000)
+            ->assertJsonPath('item.paid_group.registration.movement_id', $movement->id)
+            ->assertJsonPath('item.paid_group.delivery_eligible', false);
+        $payload = ['item_ids' => [$item->id], 'link_ids' => [$item->id], 'reviews' => [$item->id => $item->fresh()->reviewHash()]];
+        $commit = route('financeiro.receipt-imports.commit', $batch);
+        $counts = fn () => collect(['payments', 'payment_allocations', 'account_credits', 'bank_transaction_allocations', 'fiscal_document_requests', 'financial_entries', 'mapa_conciliacao'])
+            ->mapWithKeys(fn ($table) => [$table => \Illuminate\Support\Facades\DB::table($table)->count()])->all();
+        $before = $counts();
+        $bankBefore = $bank->fresh()->getAttributes();
+        $entryBefore = $entry->fresh()->getAttributes();
+        $this->postJson($commit, $payload + ['send_group_ids' => [$item->id]])->assertUnprocessable();
+        $movement->update(['valor_total' => 25]);
+        $this->postJson($commit, $payload)->assertUnprocessable();
+        $movement->update(['valor_total' => 20]);
+        $this->assertNull($invoice->fresh()->numero_recibo);
+        $this->assertNull($movement->fresh()->numero_recibo);
+        $this->postJson($commit, $payload)->assertOk();
+        $this->postJson($commit, $payload)->assertOk();
+        $this->assertSame($item->id, $invoice->fresh()->receipt_import_item_id);
+        $this->assertSame($item->fresh()->numero_recibo, $movement->fresh()->numero_recibo);
+        $document = $movement->documents()->sole();
+        $this->assertSame('grouped_receipt', $document->source_type);
+        $this->assertSame($item->id, $document->source_id);
+        $this->assertNull($document->stored_path);
+        $this->assertNull($document->amount);
+        $this->assertSame($item->id, data_get($payment->fresh()->metadata, 'grouped_fiscal_receipt.receipt_item_id'));
+        foreach ($requests as $request) {
+            $this->assertSame('issued', $request->fresh()->status);
+            $this->assertSame($item->id, data_get($request->fresh()->metadata, 'receipt_archive.receipt_item_id'));
+            $this->assertFalse(data_get($request->fresh()->metadata, 'grouped_receipt.delivery_requested'));
+        }
+        $this->assertSame($before, $counts());
+        $this->assertSame($bankBefore, $bank->fresh()->getAttributes());
+        $this->assertSame($entryBefore, $entry->fresh()->getAttributes());
+        $this->patchJson(route('financeiro.movimentos.documents.reject', [$movement, $document]), [])->assertUnprocessable();
+        $this->postJson(route('financeiro.movimentos.reabrir', $movement), ['estado_pagamento' => 'pendente'])->assertUnprocessable();
+        $this->postJson(route('financeiro.fiscal-document-requests.mark-cancelled', $requests->last()), ['reason' => 'Cancelamento isolado'])->assertUnprocessable();
+        config(['fiscal.auto_receipt_delivery_enabled' => true]);
+        $this->assertSame(0, app(\App\Services\Financeiro\FiscalReceiptDeliveryService::class)->dispatch());
+        \Illuminate\Support\Facades\Mail::assertNothingSent();
+        \Illuminate\Support\Facades\Http::assertNothingSent();
     }
 
     public function test_grouped_paid_original_links_every_obligation_and_credit_without_new_settlement(): void

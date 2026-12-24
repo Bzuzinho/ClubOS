@@ -202,11 +202,9 @@ class BankReconciliationService
 
     public function unreconcile(BankStatement $bankStatement, array $options = []): array
     {
-        // Remove alocações de recibos relacionadas antes de desconciliar
-        $this->cleanupReceiptAllocationsFor($bankStatement);
-
         return DB::transaction(function () use ($bankStatement, $options): array {
-            $bankStatement = $bankStatement->fresh();
+            // Same lock order as grouped fiscal reservation: bank, then payments.
+            $bankStatement = BankStatement::query()->whereKey($bankStatement->id)->lockForUpdate()->firstOrFail();
             $maps = MapaConciliacao::query()
                 ->where('extrato_id', $bankStatement->id)
                 ->with(['lancamento'])
@@ -215,8 +213,18 @@ class BankReconciliationService
             $payments = Payment::query()
                 ->confirmed()
                 ->where('bank_statement_id', $bankStatement->id)
+                ->orderBy('id')
+                ->lockForUpdate()
                 ->with('credits')
                 ->get();
+
+            // A provider may have issued the original even if its response or archive failed.
+            if ($payments->contains(fn (Payment $payment) => filled(data_get($payment->metadata, 'grouped_fiscal_issue.token'))
+                && blank(data_get($payment->metadata, 'receipt_import_item_id')))) {
+                throw ValidationException::withMessages([
+                    'extrato' => 'Existe uma emissão fiscal agrupada por confirmar. Verifique o documento antes de desconciliar.',
+                ]);
+            }
 
             $paymentIds = $payments->pluck('id');
 
@@ -250,6 +258,9 @@ class BankReconciliationService
                 array_values($affectedInvoiceIds),
                 array_values($affectedEntryIds),
             );
+
+            // Never mutate receipt projections until every reversal guard has passed.
+            $this->cleanupReceiptAllocationsFor($bankStatement);
 
             foreach ($payments as $payment) {
                 if (! data_get($payment->metadata, 'alias_learning_skipped', false)) {
@@ -383,6 +394,19 @@ class BankReconciliationService
 
     private function ensureFiscalDocumentsCanBeUnreconciled(array $invoiceIds, array $financialEntryIds): void
     {
+        $hasReservedDocument = ($invoiceIds !== [] || $financialEntryIds !== [])
+            && FiscalDocumentRequest::query()
+                ->where(fn ($query) => $query->whereIn('invoice_id', $invoiceIds)->orWhereIn('financial_entry_id', $financialEntryIds))
+                ->whereNotNull('metadata->grouped_issue->token')
+                ->whereNull('metadata->grouped_receipt->payment_id')
+                ->exists();
+
+        if ($hasReservedDocument) {
+            throw ValidationException::withMessages([
+                'extrato' => 'Existe uma emissão fiscal agrupada por confirmar. Verifique o documento antes de desconciliar.',
+            ]);
+        }
+
         $hasIssuedInvoiceDocument = $invoiceIds !== []
             && FiscalDocumentRequest::query()
                 ->whereIn('invoice_id', $invoiceIds)

@@ -401,7 +401,7 @@ export function ReceiptImportsTab({ canEdit }: ReceiptImportsTabProps) {
     if (linkIds.length && !window.confirm(
       `Associar ${linkIds.length} recibo(s) a operações pagas e registar o documento nos pedidos fiscais elegíveis? Novas liquidações na seleção: ${selectedItems.length - linkIds.length}.`
     )) return;
-    const grouped = selectedItems.filter(item => item.link_paid && item.paid_group);
+    const grouped = selectedItems.filter(item => item.link_paid && item.paid_group && item.paid_group.delivery_eligible !== false);
     const sendGroupIds = grouped.length && window.confirm(
       `Autorizar o envio de ${grouped.length} recibo(s) agrupado(s) ao destinatário registado, quando o envio automático estiver ativo? Se cancelar, os originais serão apenas arquivados.`
     ) ? grouped.map(item => item.id) : [];
@@ -609,8 +609,9 @@ export function ReceiptImportsTab({ canEdit }: ReceiptImportsTabProps) {
                   <TableCell label="Banco">
                     <div>{item.link_paid ? 'Pagamento existente' : item.bank_statement?.descricao || '-'}</div>
                     {item.paid_group && <div className="space-y-1 text-xs text-muted-foreground">
-                      <div>{item.paid_group.invoice_ids.length} obrigações · {formatCurrency(item.paid_group.total_cents / 100)}</div>
+                      <div>{item.paid_group.lines.filter(line => line.kind !== 'credit').length} obrigações · {formatCurrency(item.paid_group.total_cents / 100)}</div>
                       {item.paid_group.lines.map((line, index) => <div key={index}>{line.description}: {formatCurrency(line.amount_cents / 100)}</div>)}
+                      {item.paid_group.delivery_eligible === false && <div>Arquivo apenas; envio ainda indisponível para esta composição.</div>}
                     </div>}
                     <div className="text-xs text-muted-foreground">
                       {item.bank_statement ? `${formatCurrency(item.bank_statement.valor)} | pendente ${formatCurrency(item.bank_statement.valor_por_conciliar)}` : '-'}

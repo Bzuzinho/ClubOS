@@ -475,7 +475,7 @@ class FinancialSettlementService
         }
 
         return DB::transaction(function () use ($movement, $targetStatus, $options): array {
-            $movement = $movement->fresh();
+            $movement = Movement::query()->whereKey($movement->id)->lockForUpdate()->first();
 
             if (! $movement) {
                 throw ValidationException::withMessages([
@@ -776,7 +776,10 @@ class FinancialSettlementService
                         $documentQuery
                             ->whereNotNull('external_document_number')
                             ->where('external_document_number', '!=', '');
-                    });
+                    })
+                    ->orWhere(fn ($reservationQuery) => $reservationQuery
+                        ->whereNotNull('metadata->grouped_issue->token')
+                        ->whereNull('metadata->grouped_receipt->payment_id'));
             })
             ->exists();
     }
