@@ -136,8 +136,16 @@ class DashboardController extends Controller
             AgeGroup::all()
         );
 
+        $canViewFinance = app(AdministratorAuthority::class)->isAdministrator($user)
+            || app(UserTypeAccessControlService::class)->canAccessPermission($user, 'financeiro.dashboard', 'view', requireExplicit: true);
+        if (! $canViewFinance) {
+            $stats['monthlyRevenue'] = null;
+        }
+
         return Inertia::render('Dashboard', [
             'stats' => $stats,
+            'fiscalReviews' => $canViewFinance
+                ? app(\App\Services\Financeiro\GroupedFiscalReviewOverview::class)->read(request()->integer('fiscal_review_page', 1)) : null,
             'digitalOfficeUrl' => app(AdministratorAuthority::class)->isAdministrator($user)
                 ? route('dashboard', ['mode' => 'admin', 'section' => 'gabinete-digital']) : null,
             'recentEvents' => $recentEvents,

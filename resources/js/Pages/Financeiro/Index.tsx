@@ -80,6 +80,8 @@ interface Props {
   paymentMethods: PaymentMethod[];
   dashboardData: FinanceDashboardData;
   fiscalRequests: FiscalDocumentRequest[];
+  focusedFiscalRequestId?: string;
+  focusedFiscalRequest?: FiscalDocumentRequest | null;
 }
 
 export default function FinanceiroIndex({
@@ -102,6 +104,8 @@ export default function FinanceiroIndex({
   paymentMethods,
   dashboardData,
   fiscalRequests,
+  focusedFiscalRequestId,
+  focusedFiscalRequest,
 }: Props) {
   const page = usePage<Props & SharedPageProps & Record<string, unknown>>();
   const accessPermissions = page.props.accessControl?.permissions ?? [];
@@ -110,7 +114,12 @@ export default function FinanceiroIndex({
   const canEditReceiptImports = page.props.auth?.user?.perfil === 'admin'
     || accessPermissions.some((permission) => permission.permission_node_id === 'financeiro.importacao_recibos' && permission.can_edit);
   const [revision, revise] = useState(0);
-  const [period, applyPeriod] = useState(() => financePeriod('recovery'));
+  const [period, applyPeriod] = useState(() => {
+    const query = new URLSearchParams(typeof window === 'undefined' ? '' : window.location.search);
+    const bankDate = query.get('bank_date');
+    return query.get('tab') === 'banco' && query.has('bank_statement_id') && bankDate && /^\d{4}-\d{2}-\d{2}$/.test(bankDate)
+      ? financePeriod('custom', bankDate, bankDate) : financePeriod('recovery');
+  });
   const [activeTab, setActiveTab] = useUrlTab(FINANCE_TABS, 'dashboard');
   const [faturasState, setFaturas] = useState<Fatura[]>(faturas || []);
   const [mensalidadesFaturasState, setMensalidadesFaturas] = useState<Fatura[]>(mensalidadesFaturas || []);
@@ -361,7 +370,7 @@ export default function FinanceiroIndex({
           <TabsContent value="emissao-fiscal" className={moduleTabbedContentClass}>
             {activeTab === 'emissao-fiscal' ? (
               <Suspense fallback={<TabFallback />}>
-                <FiscalDocumentsTab fiscalRequests={fiscalRows || []} />
+                <FiscalDocumentsTab fiscalRequests={fiscalRows || []} focusedRequestId={focusedFiscalRequestId} focusedRequest={focusedFiscalRequest} />
               </Suspense>
             ) : null}
           </TabsContent>

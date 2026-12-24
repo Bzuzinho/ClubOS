@@ -92,7 +92,20 @@ class FinanceiroController extends Controller
             ));
         }
 
-        return Inertia::render('Financeiro/Index', $this->buildIndexPayload());
+        $focus = request()->string('fiscal_request')->value();
+        $hasFocus = request()->string('tab')->value() === 'emissao-fiscal' && Str::isUuid($focus);
+        if ($hasFocus) {
+            $user = request()->user();
+            abort_unless(app(\App\Services\AccessControl\AdministratorAuthority::class)->isAdministrator($user)
+                || app(\App\Services\AccessControl\UserTypeAccessControlService::class)->canAccessPermission($user, 'financeiro.dashboard', 'view', requireExplicit: true), 403);
+        }
+        $payload = $this->buildIndexPayload();
+        if ($hasFocus) {
+            $payload['focusedFiscalRequestId'] = $focus;
+            $payload['focusedFiscalRequest'] = $this->buildFiscalRequestsPayload(focusId: $focus)->first();
+        }
+
+        return Inertia::render('Financeiro/Index', $payload);
     }
 
     /**
@@ -469,7 +482,7 @@ class FinanceiroController extends Controller
             });
     }
 
-    private function buildFiscalRequestsPayload(bool $full = false): Collection
+    private function buildFiscalRequestsPayload(bool $full = false, ?string $focusId = null): Collection
     {
         $requests = FiscalDocumentRequest::query()
             ->whereIn('document_type', ['receipt', 'invoice_receipt'])
@@ -479,7 +492,8 @@ class FinanceiroController extends Controller
                 'bankStatement:id,data_movimento,descricao,referencia',
                 'mapaConciliacao:id,extrato_id,lancamento_id,fatura_id,movimento_id,valor_conciliado',
             ])
-            ->where(function ($scope): void {
+            ->when($focusId, fn ($query) => $query->whereKey($focusId))
+            ->when(! $focusId, fn ($query) => $query->where(function ($scope): void {
                 $scope->where(function ($pending): void {
                     $pending
                         ->whereIn('status', ['pending', 'in_progress', 'error_data', 'api_error'])
@@ -514,7 +528,7 @@ class FinanceiroController extends Controller
                                 });
                         });
                 });
-            })
+            }))
             ->latest('created_at')
             ->when(!$full, fn ($query) => $query->limit(1000))
             ->get();

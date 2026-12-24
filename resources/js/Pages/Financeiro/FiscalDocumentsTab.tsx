@@ -79,6 +79,8 @@ type PaginationMeta = {
 
 type FiscalDocumentsTabProps = {
   fiscalRequests: FiscalDocumentRequest[];
+  focusedRequestId?: string;
+  focusedRequest?: FiscalDocumentRequest | null;
 };
 
 const STATUS_LABELS: Record<FiscalDocumentRequestStatus, string> = {
@@ -373,15 +375,15 @@ function ReceiptTrial({ id }: { id: string }) {
   );
 }
 
-export function FiscalDocumentsTab({ fiscalRequests: allRequests }: FiscalDocumentsTabProps) {
+export function FiscalDocumentsTab({ fiscalRequests: allRequests, focusedRequestId, focusedRequest }: FiscalDocumentsTabProps) {
   const period = useFinancePeriod();
-  const fiscalRequests = useMemo(()=>allRequests.filter(r=>{
+  const fiscalRequests = useMemo(()=>(focusedRequestId ? (focusedRequest ? [focusedRequest] : []) : allRequests).filter(r=>{
     if (!['pending','in_progress','error_data','api_error'].includes(r.status)
         || r.issued_at || r.external_document_number?.trim() || r.external_document_id
         || r.invoice?.numero_recibo?.trim()) return false;
     const value = r.paid_at || r.created_at;
-    return matchesPeriod(period, value && value.includes('T') ? lisbonToday(new Date(value)) : value);
-  }),[allRequests,period]);
+    return Boolean(focusedRequestId) || matchesPeriod(period, value && value.includes('T') ? lisbonToday(new Date(value)) : value);
+  }),[allRequests,period,focusedRequestId,focusedRequest]);
   const [filters, setFilters] = useState<Filters>(DEFAULT_FILTERS);
   const [pagination, setPagination] = useState<PaginationMeta>(DEFAULT_PAGINATION);
   const [loading, setLoading] = useState(false);
@@ -495,7 +497,7 @@ export function FiscalDocumentsTab({ fiscalRequests: allRequests }: FiscalDocume
   const refreshFinanceiroData = () => {
     setLoading(true);
     router.reload({
-      only: ['fiscalRequests', 'faturas', 'mensalidadesFaturas', 'movimentosFinanceiros', 'dashboardData'],
+      only: ['fiscalRequests', 'focusedFiscalRequest', 'faturas', 'mensalidadesFaturas', 'movimentosFinanceiros', 'dashboardData'],
       onFinish: () => setLoading(false),
     });
   };
@@ -698,7 +700,7 @@ export function FiscalDocumentsTab({ fiscalRequests: allRequests }: FiscalDocume
 
     return (
       <div className={`flex flex-wrap gap-2 ${align === 'end' ? 'justify-end' : ''}`}>
-        {(request.payment_total_review || request.invoice?.tipo === 'material') && request.status !== 'issued' && !hasExternalDocument && (
+        {(request.id === focusedRequestId || request.payment_total_review || request.invoice?.tipo === 'material') && request.status !== 'issued' && !hasExternalDocument && (
           <Button type="button" size="sm" disabled={submitting !== null} onClick={() => void openPaymentPlan(request.id)}>
             Ver pagamento completo
           </Button>
@@ -744,6 +746,13 @@ export function FiscalDocumentsTab({ fiscalRequests: allRequests }: FiscalDocume
 
   return (
     <div className="space-y-4">
+      {focusedRequestId && <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border p-3 text-sm">
+        <p>{fiscalRequests.length ? 'Pedido selecionado no Dashboard. Apresentado independentemente do período financeiro.' : 'O pedido selecionado já não está pendente ou não foi encontrado.'}</p>
+        <div className="flex flex-wrap gap-2">
+          <Button type="button" size="sm" variant="outline" onClick={() => router.visit(route('dashboard', { mode: 'admin' }))}>Voltar ao Dashboard</Button>
+          <Button type="button" size="sm" variant="outline" onClick={() => router.visit(route('financeiro.index', { tab: 'emissao-fiscal' }))}>Mostrar todos os pedidos</Button>
+        </div>
+      </div>}
       <Dialog open={paymentPlan !== null} onOpenChange={(open) => { if (!open && !submitting) setPaymentPlan(null); }}>
         <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-lg">
           <DialogHeader>

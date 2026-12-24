@@ -1604,3 +1604,17 @@ PR #478: CI #1574 verde, integrada; deploy em acompanhamento. A fila canónica d
 | Data | Módulo | Desenvolvimento / análise | Evidência | Percentagem antes | Percentagem depois | Pendências |
 |---|---|---|---|---:|---:|---|
 | 2026-12-23 | Financeiro / Fiscal | Depois da resposta do fornecedor, persiste a identidade do documento e impressão digital do original antes do arquivo. Falha de arquivo não volta à fila de emissão. Reutiliza o adaptador de leitura de documentos existentes e a configuração de arquivo, com fila independente, tentativas limitadas, validação do original e ligação canónica a todas as obrigações. Repetição não emite nem envia; divergências vão para revisão. | FiscalGroupedReceiptContinuation; FiscalReceiptArtifact; RecoverGroupedFiscalReceipt; ReceiptImportService; FiscalDocumentsTab; ReceiptImportFlowTest; routes/console.php | Financeiro 91%, Fiscal 90%, Gabinete 60% (históricos) | Mantidos | CI; sem adaptador real ativo; resposta perdida sem ID ainda depende de contrato de deduplicação/consulta remota comprovado; PDF divergente (incluindo bytes diferentes) exige validação; Dashboard operacional e entrega. PR #467 permanece separada. |
+
+
+### 2026-12-23 · Dashboard — exceções fiscais reais
+
+| Data | Módulo | Desenvolvimento / análise | Evidência | Percentagem antes | Percentagem depois | Pendências |
+|---|---|---|---|---:|---:|---|
+| 2026-12-23 | Dashboard / Financeiro | Projeção paginada dos pagamentos conciliados em revisão fiscal definitiva, uma ocorrência por pagamento, sem persistência paralela. Indica motivo operacional, valor, titular, urgência, ação e destino contextual. Pedido fiscal selecionado independentemente do período; movimento bancário exato como alternativa. A resolução no fluxo original remove a ocorrência na próxima leitura. Permissão financeira explícita ou autoridade administrativa; sem exposição de metadados. | GroupedFiscalReviewOverview; DashboardController; Dashboard.tsx; FinanceiroController; FiscalDocumentsTab; GroupedFiscalReviewDashboardTest | Mantidas | Mantidas | CI e validação de navegação; ainda faltam as restantes exceções financeiras, atividade automática, compromissos e outros módulos. Sem emissão, envio ou novas tabelas. |
+
+
+### 2026-12-23 · Dashboard — correção da fixture de CI
+
+| Data | Módulo | Desenvolvimento / análise | Evidência | Percentagem antes | Percentagem depois | Pendências |
+|---|---|---|---|---:|---:|---|
+| 2026-12-23 | Dashboard / Fiscal | CI #1604: 2110 testes PHP passaram, um falhou por a fixture inserir um pedido fiscal adicional ao que InvoiceObserver já cria. A fixture reutiliza o pedido canónico e verifica explicitamente a existência de exatamente dois pedidos para duas obrigações. Sem alteração à lógica funcional, permissões ou emissão. | GroupedFiscalReviewDashboardTest; InvoiceObserver; FiscalDocumentRequestService | Mantidas | Mantidas | Novo CI completo. |
