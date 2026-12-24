@@ -726,7 +726,8 @@ final class PaymentEmailEvidenceTest extends TestCase
         ];
     }
 
-    public function test_explicit_mixed_payment_settles_monthly_registration_and_billed_material_once(): void
+    #[\PHPUnit\Framework\Attributes\DataProvider('knownPayerEvidenceSources')]
+    public function test_explicit_mixed_payment_settles_monthly_registration_and_billed_material_once(bool $document): void
     {
         $this->travelTo(Carbon::parse('2026-09-18 12:00:00', 'Europe/Lisbon'));
         Http::fake();
@@ -739,6 +740,7 @@ final class PaymentEmailEvidenceTest extends TestCase
             'payment_evidence.documents_enabled' => true,
             'payment_evidence.auto_document_reconcile_enabled' => true,
             'payment_evidence.auto_document_known_payer_enabled' => true,
+            'payment_evidence.auto_document_mixed_enabled' => $document,
             'payment_evidence.beneficiary_iban' => 'PT50'.str_repeat('1', 21),
         ]);
         $user = \App\Models\User::factory()->create(['name' => 'Atleta Teste']);
@@ -781,7 +783,7 @@ final class PaymentEmailEvidenceTest extends TestCase
         $proof = ['date' => '2026-09-16', 'reference' => 'MENSALIDADE INSCRICAO', 'amount_cents' => 7000];
         $evidence = PaymentEmailEvidence::query()->create([
             'mailbox' => 'club@example.test', 'provider_id' => 'known-mixed', 'received_at' => now(),
-            'proof' => $proof, 'proof_fingerprint' => hash('sha256', json_encode($proof)),
+            ...$this->proofValues($proof, $document),
             'status' => 'waiting_statement',
         ]);
         app(\App\Services\Financeiro\ReconciliationAliasService::class)
@@ -793,16 +795,22 @@ final class PaymentEmailEvidenceTest extends TestCase
         $service = app(\App\Services\Financeiro\Gmail\KnownPayerPaymentEvidenceSettlement::class);
         $this->assertSame(0, $service->reconcile()); // excess is not permission to infer material
         $proof['reference'] = 'MENSALIDADE INSCRIÇÃO E MATERIAL';
-        $evidence->update(['proof' => $proof, 'proof_fingerprint' => hash('sha256', json_encode($proof))]);
+        $evidence->update($this->proofValues($proof, $document));
         $material->update(['oculta' => true]);
         $this->assertSame(0, $service->reconcile()); // an unpublished obligation cannot be collected
         $material->update(['oculta' => false]);
         $registration->update(['valor_total' => 25]);
         $this->assertSame(0, $service->reconcile()); // no repricing or partial allocation
         $registration->update(['valor_total' => 20]);
-        $evidence->update($this->proofValues($proof, true));
-        $this->assertSame(0, $service->reconcile()); // document-derived mixed purposes and excess remain for review
-        $evidence->update($this->proofValues($proof, false));
+        if ($document) {
+            config(['payment_evidence.auto_document_mixed_enabled' => false]);
+            config(['payment_evidence.auto_document_credit_enabled' => true]);
+            $this->assertSame(0, $service->reconcile()); // a credit opt-in cannot authorise mixed purposes
+            config(['payment_evidence.auto_document_mixed_enabled' => true]);
+            $material->update(['valor_total' => 10]);
+            $this->assertSame(0, $service->reconcile()); // the declared obligations do not consume the full transfer
+            $material->update(['valor_total' => 15]);
+        }
 
         $this->assertDatabaseCount('payments', 0);
         $this->assertSame(1, $service->reconcile());
@@ -833,7 +841,8 @@ final class PaymentEmailEvidenceTest extends TestCase
         \Illuminate\Support\Facades\Mail::assertNothingQueued();
     }
 
-    public function test_monthly_overpayments_create_one_scoped_credit_and_keep_fiscal_review(): void
+    #[\PHPUnit\Framework\Attributes\DataProvider('knownPayerEvidenceSources')]
+    public function test_monthly_overpayments_create_one_scoped_credit_and_keep_fiscal_review(bool $document): void
     {
         $this->travelTo(Carbon::parse('2026-12-18 12:00:00', 'Europe/Lisbon'));
         Http::fake();
@@ -846,6 +855,7 @@ final class PaymentEmailEvidenceTest extends TestCase
             'payment_evidence.documents_enabled' => true,
             'payment_evidence.auto_document_reconcile_enabled' => true,
             'payment_evidence.auto_document_known_payer_enabled' => true,
+            'payment_evidence.auto_document_credit_enabled' => $document,
             'payment_evidence.beneficiary_iban' => 'PT50'.str_repeat('1', 21),
         ]);
         $actor = \App\Models\User::factory()->create();
@@ -892,7 +902,7 @@ final class PaymentEmailEvidenceTest extends TestCase
             $proof = ['date' => '2026-12-16', 'reference' => $familyPayment ? 'MENSALIDADES' : 'MENSALIDADE', 'amount_cents' => $amount * 100];
             $evidence = PaymentEmailEvidence::query()->create([
                 'mailbox' => 'club@example.test', 'provider_id' => 'credit-'.$amount, 'received_at' => now(),
-                'proof' => $proof, 'proof_fingerprint' => hash('sha256', json_encode($proof)),
+                ...$this->proofValues($proof, $document),
                 'status' => 'waiting_statement',
             ]);
             app(\App\Services\Financeiro\ReconciliationAliasService::class)
@@ -908,9 +918,12 @@ final class PaymentEmailEvidenceTest extends TestCase
             ]);
             $this->assertSame(0, $service->reconcile()); // the residual might belong to another obligation
             $otherObligation->update(['oculta' => true]);
-            $evidence->update($this->proofValues($proof, true));
-            $this->assertSame(0, $service->reconcile()); // document-derived mixed purposes and excess remain for review
-            $evidence->update($this->proofValues($proof, false));
+            if ($document) {
+                config(['payment_evidence.auto_document_credit_enabled' => false]);
+                config(['payment_evidence.auto_document_mixed_enabled' => true]);
+                $this->assertSame(0, $service->reconcile()); // mixed opt-in cannot authorise a credit
+                config(['payment_evidence.auto_document_credit_enabled' => true]);
+            }
 
             $this->assertSame(1, $service->reconcile());
             $this->assertSame(0, $service->reconcile());
