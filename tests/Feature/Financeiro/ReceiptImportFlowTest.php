@@ -911,16 +911,24 @@ class ReceiptImportFlowTest extends TestCase
         $this->assertApprovedGroupedRegistrationReceipt(true);
     }
 
-    private function assertApprovedGroupedRegistrationReceipt(bool $withCredit): void
+    public function test_approved_grouped_provider_original_continues_to_single_delivery_when_enabled(): void
+    {
+        $this->assertApprovedGroupedRegistrationReceipt(true, deliver: true);
+    }
+
+    private function assertApprovedGroupedRegistrationReceipt(bool $withCredit, bool $deliver = false): void
     {
         \Illuminate\Support\Facades\Http::preventStrayRequests();
         \Illuminate\Support\Facades\Storage::fake('local');
-        \Illuminate\Support\Facades\Mail::fake();
+        config(['fiscal.auto_receipt_delivery_enabled' => $deliver,
+            'mail.mailers.smtp' => ['transport' => 'array']]);
+        \Illuminate\Support\Facades\Mail::purge('smtp');
         \Illuminate\Support\Facades\Bus::fake();
         $actor = User::factory()->admin()->create();
         config(['payment_evidence.gmail_enabled' => false, 'payment_evidence.auto_reconcile_enabled' => false]);
         $invoices = $this->createInvoicesForUser($withCredit ? [30, 10] : [30], '123456789');
         $invoice = $invoices[0];
+        $invoice->user->forceFill(['email' => 'atleta@bscn.pt', 'email_utilizador' => null])->save();
         $material = $invoices[1] ?? null;
         $material?->update(['tipo' => 'material']);
         $total = $withCredit ? 65 : 50;
@@ -1045,10 +1053,12 @@ class ReceiptImportFlowTest extends TestCase
         $this->assertDatabaseCount('payment_allocations', $withCredit ? 3 : 2);
         $this->assertDatabaseCount('account_credits', $withCredit ? 1 : 0);
         $this->assertSame($bankBefore, $bank->fresh()->getAttributes());
+        $deliveryRequest = $requests->whereNotNull('invoice_id')->sortBy('id')->first();
         foreach ($requests as $row) {
             $this->assertSame('issued', $row->fresh()->status);
             $this->assertSame($artifact->externalId, $row->fresh()->external_document_id);
-            $this->assertFalse(data_get($row->fresh()->metadata, 'grouped_receipt.delivery_requested'));
+            $this->assertSame($deliver && $row->id === $deliveryRequest->id,
+                data_get($row->fresh()->metadata, 'grouped_receipt.delivery_requested'));
         }
         // A proof received later only documents the existing payment, even
         // when there is an overpayment credit and a fiscal original already exists.
@@ -1082,10 +1092,40 @@ class ReceiptImportFlowTest extends TestCase
         $this->assertSame($payment->id, $evidence->fresh()->settled_payment_id);
         $this->assertEquals($beforeEvidence, $financialSnapshot());
         $this->assertGroupedBankReversalBlocked($bank, $payment);
+        $delivery = app(\App\Services\Financeiro\FiscalReceiptDeliveryService::class);
+        $transport = \Illuminate\Support\Facades\Mail::mailer('smtp')->getSymfonyTransport();
+        $this->assertCount(0, $transport->messages());
+        config(['fiscal.auto_receipt_delivery_enabled' => false]);
+        $this->assertSame(0, $delivery->dispatch());
         config(['fiscal.auto_receipt_delivery_enabled' => true]);
-        $this->assertSame(0, app(\App\Services\Financeiro\FiscalReceiptDeliveryService::class)->dispatch());
+        $this->assertSame($deliver ? 1 : 0, $delivery->dispatch());
+        $this->assertSame(0, $delivery->dispatch());
+        if ($deliver) {
+            $campaign = \App\Models\CommunicationCampaign::query()->where('source_type', 'fiscal_receipt')->sole();
+            $this->assertSame($deliveryRequest->id, $campaign->source_id);
+            $this->assertSame('provider_policy', data_get($deliveryRequest->fresh()->metadata, 'grouped_receipt.delivery_authorization_source'));
+            $registration->update(['external_document_id' => 'different-original']);
+            $this->assertCount(0, $delivery->recipients($campaign, 'email'));
+            $registration->update(['external_document_id' => $artifact->externalId]);
+            $this->assertCount(1, $delivery->recipients($campaign, 'email'));
+            $job = new \App\Jobs\ProcessCommunicationCampaignJob($campaign->id);
+            $deliveries = app(\App\Services\Communication\CommunicationDeliveryService::class);
+            $campaigns = app(\App\Services\Communication\CommunicationCampaignService::class);
+            $job->handle($deliveries, $campaigns);
+            $job->handle($deliveries, $campaigns);
+            $this->assertCount(1, $transport->messages());
+            $message = $transport->messages()->first()->getOriginalMessage();
+            $this->assertSame('atleta@bscn.pt', $message->getTo()[0]->getAddress());
+            $this->assertSame($pdf, $message->getAttachments()[0]->getBody());
+            $this->assertDatabaseCount('communication_delivery_recipients', 1);
+            $this->assertSame('enviada', $campaign->fresh()->status);
+        } else {
+            // Later activation does not retrospectively authorise archived originals.
+            $this->assertSame($item->id, app(ReceiptImportService::class)->archiveApprovedGroupedReceipt($payment->id, $token, $artifact)->id);
+            $this->assertSame(0, $delivery->dispatch());
+            $this->assertCount(0, $transport->messages());
+        }
         \Illuminate\Support\Facades\Http::assertNothingSent();
-        \Illuminate\Support\Facades\Mail::assertNothingSent();
     }
 
     public function test_grouped_paid_original_links_annual_registration_and_invoice_once_without_delivery(): void

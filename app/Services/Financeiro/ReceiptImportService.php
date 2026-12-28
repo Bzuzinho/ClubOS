@@ -270,7 +270,12 @@ class ReceiptImportService
                 'metadata' => ['approval_token' => $token, 'external_document_id' => $artifact->externalId, 'automatic' => true],
             ]);
             $item->forceFill(['metadata' => array_merge($item->metadata, ['paid_group' => $groupPreview])])->save();
-            $links->link($item, $actor, externalDocumentId: $artifact->externalId);
+            $authorizeDelivery = ($attempt['state'] ?? null) === 'archive_pending'
+                && ($attempt['delivery_requested'] ?? false) === true
+                && ($attempt['external_id'] ?? null) === $artifact->externalId
+                && ($attempt['artifact_fingerprint'] ?? null) === $artifact->fingerprint()
+                && app(FiscalReceiptDeliveryService::class)->enabled();
+            $links->link($item, $actor, authorizeDelivery: $authorizeDelivery, externalDocumentId: $artifact->externalId);
             if ($attempt !== []) {
                 $payment->refresh()->forceFill(['metadata' => array_merge((array) $payment->metadata, [
                     'grouped_fiscal_issue' => array_merge($attempt, [

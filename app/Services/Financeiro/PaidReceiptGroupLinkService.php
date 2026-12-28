@@ -176,6 +176,7 @@ final class PaidReceiptGroupLinkService
             'delivery_request_id' => $authorizeDelivery ? FiscalDocumentRequest::query()
                 ->whereIn('id', $preview['request_ids'])->whereNotNull('invoice_id')->orderBy('id')->firstOrFail()->id : null,
             'delivery_authorized_by' => $authorizeDelivery ? $actor->id : null,
+            'delivery_authorization_source' => $authorizeDelivery ? ($externalDocumentId ? 'provider_policy' : 'import_confirmation') : null,
         ];
         foreach (FiscalDocumentRequest::query()->whereIn('id', $preview['request_ids'])->orderBy('id')->get() as $request) {
             $this->requests->markIssued($request, [

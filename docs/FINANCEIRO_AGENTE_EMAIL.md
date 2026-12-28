@@ -149,3 +149,8 @@ Se um comprovativo for recebido depois de o movimento já estar conciliado, o ma
 ### Entrega de originais importados com inscrição independente
 
 A autorização explícita já existente no fecho da importação de recibos agrupados também pode abranger uma inscrição anual independente do mesmo titular. A campanha usa apenas a primeira fatura do grupo como âncora; verifica novamente o pagamento bancário integral, a ligação ao documento privado da inscrição e todas as alocações antes de preparar o envio. A autorização não altera a classificação fiscal, os valores, o crédito ou a conciliação. Um original sem autorização continua apenas arquivado. A entrega depende do modo provider e da flag de entrega, desativada por defeito; o arquivo automático do provider não autoriza por si só o envio neste incremento. Gmail continua opcional.
+
+
+### Continuidade automática de entrega do original do provider
+
+Depois de aprovação fiscal explícita do pagamento agrupado, a confirmação do original pelo provider regista se a política geral de entrega foi autorizada no ambiente (modo provider e FISCAL_AUTO_RECEIPT_DELIVERY_ENABLED). O arquivo só autoriza a campanha canónica se essa política também estiver ativa nesse momento e o identificador, fingerprint e token corresponderem à operação confirmada. O envio permanece separado da emissão e usa o serviço de campanhas existente; antes do envio valida de novo todos os pedidos, titular, original e alocações. Um original histórico ou arquivado sem autorização não é retroativamente ativado por alteração da configuração. A configuração mantém-se desligada por defeito, sem alteração de valores ou necessidade de evidência Gmail.

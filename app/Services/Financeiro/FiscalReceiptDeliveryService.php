@@ -132,7 +132,7 @@ final class FiscalReceiptDeliveryService
         return $item;
     }
 
-    /** Existing grouped PDF, explicitly authorised at import. Only its canonical request can send. */
+    /** Verified grouped PDF with import consent or confirmed provider delivery policy. */
     private function groupedOriginal(FiscalDocumentRequest $request): ?ReceiptImportItem
     {
         $link = data_get($request->metadata, 'grouped_receipt', []);
@@ -157,6 +157,22 @@ final class FiscalReceiptDeliveryService
             || str_contains($item->storage_path, '..') || str_contains($item->storage_path, '\\')
             || ! preg_match('/^[a-f0-9]{64}$/D', (string) $item->file_hash)) {
             return null;
+        }
+
+        $providerOriginal = data_get($item->metadata, 'automatic') === true;
+        $externalId = data_get($item->metadata, 'external_document_id');
+        if ($providerOriginal) {
+            $issue = data_get($payment->metadata, 'grouped_fiscal_issue', []);
+            $token = data_get($item->metadata, 'approval_token');
+            if (($link['delivery_authorization_source'] ?? null) !== 'provider_policy'
+                || ($group['delivery_authorization_source'] ?? null) !== 'provider_policy'
+                || ($issue['state'] ?? null) !== 'completed' || ($issue['delivery_requested'] ?? false) !== true
+                || ! filled($externalId) || ($issue['external_id'] ?? null) !== $externalId
+                || ! filled($token) || ($issue['token'] ?? null) !== $token
+                || data_get($payment->metadata, 'grouped_fiscal_approval.token') !== $token
+                || data_get($payment->metadata, 'grouped_fiscal_approval.approved_by') !== $link['delivery_authorized_by']) {
+                return null;
+            }
         }
 
         $coverage = app(FiscalPaymentReceiptCoverage::class)->inspect($request, collect([$payment]));
@@ -196,6 +212,8 @@ final class FiscalReceiptDeliveryService
                 || $row->user_id !== $item->user_id
                 || $row->customer_tax_number !== $item->extracted_nif
                 || $row->external_document_number !== $item->numero_recibo
+                || ($providerOriginal && ($row->external_document_id !== $externalId
+                    || data_get($row->metadata, 'grouped_receipt.delivery_authorization_source') !== 'provider_policy'))
                 || $row->issued_at?->toDateString() !== $item->recibo_emitido_em->toDateString()
                 || data_get($row->metadata, 'receipt_archive.state') !== 'completed'
                 || data_get($row->metadata, 'receipt_archive.receipt_item_id') !== $item->id
