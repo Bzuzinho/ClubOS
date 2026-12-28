@@ -78,7 +78,7 @@ final class PaidReceiptGroupLinkService
             || filled(data_get($payment->metadata, 'grouped_fiscal_receipt.receipt_item_id'))
             || $invoiceIds->count() + $entryIds->count() !== $allocations->count() || $invoices->count() !== $invoiceIds->count()
             || $entries->count() !== $entryIds->count() || $entryIds->count() > 1
-            || ($entryIds->isNotEmpty() && ($credits->isNotEmpty() || $payment->family_id))
+            || ($entryIds->isNotEmpty() && $payment->family_id)
             || $requests->count() !== $allocations->count()
             || $requests->unique(fn ($row) => $row->invoice_id ? 'invoice:'.$row->invoice_id : 'entry:'.$row->financial_entry_id)->count() !== $requests->count()
             || ($entryIds->isNotEmpty() && $requests->contains(fn ($row) => (bool) $row->invoice_id === (bool) $row->financial_entry_id))

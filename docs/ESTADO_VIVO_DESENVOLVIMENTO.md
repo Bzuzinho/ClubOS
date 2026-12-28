@@ -1681,3 +1681,10 @@ PR #478: CI #1574 verde, integrada; deploy em acompanhamento. A fila canónica d
 | Data | Módulo | Desenvolvimento / análise | Evidência | Percentagem antes | Percentagem depois | Pendências |
 |---|---|---|---|---:|---:|---|
 | 2026-12-24 | Financeiro / Fiscal | CI #497–#500 verdes e deploy #497 confirmado; #498 integrada. Aprovação agrupada de um titular, com faturas e uma inscrição anual independente, sem crédito/família, reutiliza as validações canónicas de arquivo. Reserva e reabertura usam ordem extrato/pagamentos/movimento. Arquivo da resposta simulada associa o único original aos pedidos e ao movimento, com repetição idempotente e sem entrega. | FiscalGroupedReceiptApprovalService; PaidReceiptGroupLinkService; ReceiptImportService; FinancialSettlementService; ReceiptImportFlowTest; FINANCEIRO_AGENTE_EMAIL.md | Mantidas | Mantidas | CI, grupos familiares, excedente com inscrição, entrega agrupada e adaptador/piloto Wintouch autorizado. Sem emissão/envio real, dados de produção, alteração de flags ou PR #467. |
+
+
+### 2026-12-28 · Fiscal — recibo integral de mensalidade, inscrição, material e crédito
+
+| Data | Módulo | Desenvolvimento / análise | Evidência | Percentagem antes | Percentagem depois | Pendências |
+|---|---|---|---|---:|---:|---|---|
+| 2026-12-28 | Financeiro / Fiscal | CI #499–#501 verdes, deploy #498 confirmado, #499 integrada. Estende aprovação e arquivo agrupados da inscrição anual individual a excedente em crédito canónico do mesmo titular, reutilizando as verificações de origem, saldo, identidade, reserva e classificação explícita. Teste simulado de €65 (mensalidade €30, inscrição €20, material €10 e crédito €5) exige aprovação, artigo Donativo para material/crédito, original único e crédito intacto; regressão do caso €50. | FiscalGroupedReceiptApprovalService; PaidReceiptGroupLinkService; ReceiptImportFlowTest; FINANCEIRO_AGENTE_EMAIL.md | Mantidas | Mantidas | CI; ligação ao percurso Gmail de excedente misto com inscrição; grupos familiares, entrega, adaptador/piloto Wintouch autorizado. Sem emissão/envio real, dados de produção, alteração de flags ou PR #467. |
