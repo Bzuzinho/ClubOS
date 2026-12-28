@@ -1685,3 +1685,10 @@ PR #478: CI #1574 verde, integrada; deploy em acompanhamento. A fila canónica d
 | Data | Módulo | Desenvolvimento / análise | Evidência | Percentagem antes | Percentagem depois | Pendências |
 |---|---|---|---|---:|---:|---|
 | 2026-12-28 | Infraestrutura | O push de #500 falhou na auditoria Composer por PKSA-xfng-ksst-nh51, publicado hoje. Atualização isolada de league/commonmark 2.11.1 para 2.12.0, versão corrigida oficial compatível com Laravel; mantém a política de zero advisories. | composer.lock; https://packagist.org/packages/league/commonmark/advisories; run 52312322560 | Mantidas | Mantidas | Confirmar CI, deploy seguro e atualizar os ramos fiscais dependentes. Sem operação financeira ou alteração de flags. |
+
+
+### 2026-12-28 · Segurança — validação de endereços de email
+
+| Data | Módulo | Desenvolvimento / análise | Evidência | Percentagem antes | Percentagem depois | Pendências |
+|---|---|---|---|---:|---:|---|
+| 2026-12-28 | Infraestrutura | O push de #506 foi bloqueado por três advisories high de egulias/email-validator (PKSA-q5t3-8g8c-p7t9, PKSA-vkg8-98zx-4wms, PKSA-drj8-zmg7-q2hs). Atualiza 4.0.4 para 4.0.7 e os requisitos diretos doctrine/lexer 3.0.3 e symfony/polyfill-intl-idn 1.43.0. Mantém auditoria zero advisories. | composer.lock; https://packagist.org/packages/egulias/email-validator/advisories; run 52334520249 | Mantidas | Mantidas | CI e deploy seguro; revalidação dos ramos dependentes. Sem emissão/envio real ou flags. |
