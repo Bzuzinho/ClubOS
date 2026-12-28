@@ -1678,3 +1678,10 @@ PR #478: CI #1574 verde, integrada; deploy em acompanhamento. A fila canónica d
 | Data | Módulo | Desenvolvimento / análise | Evidência | Percentagem antes | Percentagem depois | Pendências |
 |---|---|---|---|---:|---:|---|
 | 2026-12-24 | Financeiro / Fiscal | CI #496–#499 verdes, deploy #496 confirmado, #497 integrada. Corrige a alteração prematura de projeções de recibos durante uma desconciliação rejeitada; transação bloqueia extrato e pagamentos antes de aplicar guardas fiscais por reserva e documento emitido. A reabertura de movimentos também verifica reservas dos pedidos. Testes com original simulado e recuperação de arquivo comparam o estado financeiro antes/depois da tentativa rejeitada. | BankReconciliationService; FinancialSettlementService; ReceiptImportFlowTest; FINANCEIRO_AGENTE_EMAIL.md | Mantidas | Mantidas | CI; aprovação e arquivo de inscrição independente pelo provider (incluindo alinhamento de locks); grupos familiares; entrega e piloto autorizado. Sem emissão, envio, alterações de flags ou PR #467. |
+
+
+### 2026-12-28 · Segurança — advisory CommonMark publicado após CI das PRs
+
+| Data | Módulo | Desenvolvimento / análise | Evidência | Percentagem antes | Percentagem depois | Pendências |
+|---|---|---|---|---:|---:|---|
+| 2026-12-28 | Infraestrutura | O push de #500 falhou na auditoria Composer por PKSA-xfng-ksst-nh51, publicado hoje. Atualização isolada de league/commonmark 2.11.1 para 2.12.0, versão corrigida oficial compatível com Laravel; mantém a política de zero advisories. | composer.lock; https://packagist.org/packages/league/commonmark/advisories; run 52312322560 | Mantidas | Mantidas | Confirmar CI, deploy seguro e atualizar os ramos fiscais dependentes. Sem operação financeira ou alteração de flags. |
