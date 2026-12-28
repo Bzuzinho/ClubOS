@@ -122,3 +122,8 @@ A cobertura do recibo integral identifica lançamentos com origem em Movement pe
 ### Arquivo de original único de mensalidades e inscrição independente
 
 A importação de recibos já emitidos permite selecionar uma fatura paga como âncora de um pagamento individual integralmente conciliado, sem crédito e contendo uma única inscrição anual canónica. Valida o titular/NIF, montante integral, pedidos pendentes, origem e dados do movimento; revalida o mesmo plano e SHA-256 na confirmação. Um único ReceiptImportItem fica ligado às faturas, pedidos e Payment; MovementDocument referencia o original privado com source_type=grouped_receipt, sem cópia em disco público nem valor integral atribuído à inscrição. A alteração isolada do movimento/documento é bloqueada. Nesta composição apenas arquivo, sem autorização de envio ou emissão via provider; os restantes grupos mantêm o percurso existente. Família, excedentes mistos com inscrição, aprovação automática e entrega ficam pendentes.
+
+
+### Proteção da desconciliação com recibo emitido ou por confirmar
+
+A desconciliação bancária verifica reservas fiscais agrupadas e documentos emitidos antes de cancelar projeções de alocações de recibos, dentro da mesma transação e com bloqueio de extrato/pagamentos na ordem da reserva fiscal. Mesmo se a resposta do provider ou arquivo falhar, uma reserva impede a reversão até confirmação do documento; não se presume inexistência de recibo. A reabertura isolada de movimentos também verifica reservas nos pedidos fiscais associados. Não altera regras de classificação, saldos ou configuração de emissão/entrega. A extensão da emissão agrupada a entradas independentes exige ainda alinhar os bloqueios da aprovação e reversão desses movimentos.
