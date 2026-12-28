@@ -1,0 +1,35 @@
+name: Resolve targeted Composer security updates
+on:
+  push:
+    branches:
+      - codex/composer-security-resolve-20261228
+permissions:
+  contents: read
+jobs:
+  resolve:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          tools: composer:v2
+          extensions: mbstring, dom, curl, pdo_pgsql, zip, intl
+          coverage: none
+      - name: Resolve only affected dependencies
+        run: composer update nesbot/carbon predis/predis --with-dependencies --no-install --no-scripts --no-plugins --no-interaction
+      - name: Verify resolved lock
+        run: |
+          composer validate --no-check-publish
+          bash scripts/qa/composer-audit-ratchet.sh
+          git diff --stat -- composer.lock
+          git diff -- composer.lock
+      - uses: actions/upload-artifact@v7
+        with:
+          name: composer-security-lock
+          path: composer.lock
+          retention-days: 7
+          if-no-files-found: error
