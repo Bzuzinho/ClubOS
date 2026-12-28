@@ -1090,12 +1090,25 @@ class ReceiptImportFlowTest extends TestCase
 
     public function test_grouped_paid_original_links_annual_registration_and_invoice_once_without_delivery(): void
     {
+        $this->assertGroupedRegistrationOriginalFlow(false);
+    }
+
+    public function test_authorised_grouped_registration_original_delivers_exactly_one_pdf(): void
+    {
+        $this->assertGroupedRegistrationOriginalFlow(true);
+    }
+
+    private function assertGroupedRegistrationOriginalFlow(bool $authorizeDelivery): void
+    {
         \Illuminate\Support\Facades\Http::preventStrayRequests();
         \Illuminate\Support\Facades\Storage::fake('local');
-        \Illuminate\Support\Facades\Mail::fake();
+        config(['fiscal.operation_mode' => 'provider_api', 'fiscal.auto_receipt_delivery_enabled' => false,
+            'mail.mailers.smtp' => ['transport' => 'array']]);
+        \Illuminate\Support\Facades\Mail::purge('smtp');
         \Illuminate\Support\Facades\Bus::fake();
         $actor = User::factory()->admin()->create();
         [$invoice] = $this->createInvoicesForUser([30], '123456789');
+        $invoice->user->forceFill(['email' => 'atleta@bscn.pt', 'email_utilizador' => null])->save();
         $movement = \App\Models\Movement::query()->create([
             'user_id' => $invoice->user_id, 'classificacao' => 'receita', 'tipo' => 'inscricao',
             'origem_tipo' => 'season_registration', 'origem_id' => $invoice->id,
@@ -1143,7 +1156,7 @@ class ReceiptImportFlowTest extends TestCase
             'user_id' => $invoice->user_id, 'invoice_ids' => [$invoice->id], 'link_paid' => true,
         ])->assertOk()->assertJsonPath('item.paid_group.total_cents', 5000)
             ->assertJsonPath('item.paid_group.registration.movement_id', $movement->id)
-            ->assertJsonPath('item.paid_group.delivery_eligible', false);
+            ->assertJsonPath('item.paid_group.delivery_eligible', true);
         $payload = ['item_ids' => [$item->id], 'link_ids' => [$item->id], 'reviews' => [$item->id => $item->fresh()->reviewHash()]];
         $commit = route('financeiro.receipt-imports.commit', $batch);
         $counts = fn () => collect(['payments', 'payment_allocations', 'account_credits', 'bank_transaction_allocations', 'fiscal_document_requests', 'financial_entries', 'mapa_conciliacao'])
@@ -1151,7 +1164,9 @@ class ReceiptImportFlowTest extends TestCase
         $before = $counts();
         $bankBefore = $bank->fresh()->getAttributes();
         $entryBefore = $entry->fresh()->getAttributes();
-        $this->postJson($commit, $payload + ['send_group_ids' => [$item->id]])->assertUnprocessable();
+        if ($authorizeDelivery) {
+            $payload['send_group_ids'] = [$item->id];
+        }
         $movement->update(['valor_total' => 25]);
         $this->postJson($commit, $payload)->assertUnprocessable();
         $movement->update(['valor_total' => 20]);
@@ -1170,7 +1185,8 @@ class ReceiptImportFlowTest extends TestCase
         foreach ($requests as $request) {
             $this->assertSame('issued', $request->fresh()->status);
             $this->assertSame($item->id, data_get($request->fresh()->metadata, 'receipt_archive.receipt_item_id'));
-            $this->assertFalse(data_get($request->fresh()->metadata, 'grouped_receipt.delivery_requested'));
+            $this->assertSame($authorizeDelivery && $request->invoice_id === $invoice->id,
+                data_get($request->fresh()->metadata, 'grouped_receipt.delivery_requested'));
         }
         $this->assertSame($before, $counts());
         $this->assertSame($bankBefore, $bank->fresh()->getAttributes());
@@ -1178,9 +1194,36 @@ class ReceiptImportFlowTest extends TestCase
         $this->patchJson(route('financeiro.movimentos.documents.reject', [$movement, $document]), [])->assertUnprocessable();
         $this->postJson(route('financeiro.movimentos.reabrir', $movement), ['estado_pagamento' => 'pendente'])->assertUnprocessable();
         $this->postJson(route('financeiro.fiscal-document-requests.mark-cancelled', $requests->last()), ['reason' => 'Cancelamento isolado'])->assertUnprocessable();
+        $delivery = app(\App\Services\Financeiro\FiscalReceiptDeliveryService::class);
+        $transport = \Illuminate\Support\Facades\Mail::mailer('smtp')->getSymfonyTransport();
+        $this->assertSame(0, $delivery->dispatch());
         config(['fiscal.auto_receipt_delivery_enabled' => true]);
-        $this->assertSame(0, app(\App\Services\Financeiro\FiscalReceiptDeliveryService::class)->dispatch());
-        \Illuminate\Support\Facades\Mail::assertNothingSent();
+        $this->assertSame($authorizeDelivery ? 1 : 0, $delivery->dispatch());
+        $this->assertSame(0, $delivery->dispatch());
+        if ($authorizeDelivery) {
+            $campaign = \App\Models\CommunicationCampaign::query()->where('source_type', 'fiscal_receipt')->sole();
+            $this->assertSame($requests->firstWhere('invoice_id', $invoice->id)->id, $campaign->source_id);
+            $hash = $document->sha256_hash;
+            $document->update(['sha256_hash' => str_repeat('b', 64)]);
+            $this->assertCount(0, $delivery->recipients($campaign, 'email'));
+            $document->update(['sha256_hash' => $hash]);
+            $this->assertCount(1, $delivery->recipients($campaign, 'email'));
+            $job = new \App\Jobs\ProcessCommunicationCampaignJob($campaign->id);
+            $deliveries = app(\App\Services\Communication\CommunicationDeliveryService::class);
+            $campaigns = app(\App\Services\Communication\CommunicationCampaignService::class);
+            $job->handle($deliveries, $campaigns);
+            $job->handle($deliveries, $campaigns);
+            $this->assertCount(1, $transport->messages());
+            $message = $transport->messages()->first()->getOriginalMessage();
+            $this->assertSame('atleta@bscn.pt', $message->getTo()[0]->getAddress());
+            $this->assertSame($pdf, $message->getAttachments()[0]->getBody());
+            $this->assertDatabaseCount('communication_delivery_recipients', 1);
+            $this->assertSame('enviada', $campaign->fresh()->status);
+        } else {
+            $this->postJson($commit, $payload + ['send_group_ids' => [$item->id]])->assertOk();
+            $this->assertSame(0, $delivery->dispatch());
+            $this->assertCount(0, $transport->messages());
+        }
         \Illuminate\Support\Facades\Http::assertNothingSent();
     }
 
