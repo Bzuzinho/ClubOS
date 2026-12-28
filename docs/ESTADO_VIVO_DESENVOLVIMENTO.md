@@ -346,6 +346,10 @@ Hardening residual, a tratar em H1 sem reabrir H0.2:
 
 ## 5. H1 — QA transversal e dependency remediation
 
+### 2026-12-28 — Remediação Composer (Carbon e Predis)
+
+O CI do push da #499 (run 52283538048) detetou quatro advisories (2 medium, 2 low), sem critical/high, e bloqueou o deploy antes dos testes. Um runner isolado de resolução (run 52284084199) executou `composer update nesbot/carbon predis/predis --with-dependencies --no-install --no-scripts --no-plugins --no-interaction`, `composer validate --no-check-publish` e o ratchet canónico: 4 → 0 advisories. Atualização de Carbon 3.15.2 → 3.17.0, Predis v3.8.1 → v3.8.2 e oito dependências transitivas. Mantêm-se o composer.json, o baseline de zero advisories e as regras de deploy; o CI completo da PR de remediação ainda é obrigatório. Sem alterações de dados, emissão fiscal, envio ou flags. As PRs fiscais seguintes aguardam deploy verde e novo CI sobre a base corrigida.
+
 ### H1.1 — Remediação compatível + ratchets — validada na CI #720 / PR #205
 
 Baseline medido na PR de diagnóstico #203:
