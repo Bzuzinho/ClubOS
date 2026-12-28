@@ -1710,7 +1710,9 @@ class FinanceiroController extends Controller
             'status' => $document->status,
             'original_filename' => $document->original_filename,
             'stored_path' => $document->stored_path,
-            'file_url' => $document->stored_path ? Storage::disk('public')->url($document->stored_path) : null,
+            'file_url' => $document->source_type === 'grouped_receipt' && $document->source_id
+                ? route('financeiro.receipt-imports.items.preview', $document->source_id)
+                : ($document->stored_path ? Storage::disk('public')->url($document->stored_path) : null),
             'validated_at' => optional($document->validated_at)?->toISOString(),
             'validator' => $document->validator ? [
                 'id' => (string) $document->validator->id,
@@ -1865,6 +1867,11 @@ class FinanceiroController extends Controller
     private function ensureDocumentBelongsToMovement(Movement $movement, MovementDocument $document): void
     {
         abort_unless((string) $document->movement_id === (string) $movement->id, 404);
+        if ($document->source_type === 'grouped_receipt') {
+            throw ValidationException::withMessages([
+                'document' => 'Este original abrange várias obrigações. A alteração isolada não é permitida.',
+            ]);
+        }
     }
 
     /**
@@ -2479,6 +2486,12 @@ class FinanceiroController extends Controller
 
     public function updateMovimento(Request $request, Movement $movimento)
     {
+        if (($movimento->origem_tipo === 'season_registration' && in_array($movimento->estado_pagamento, ['pago', 'parcial', 'pago_parcial'], true))
+            || $movimento->documents()->where('source_type', 'grouped_receipt')->exists()) {
+            throw ValidationException::withMessages([
+                'movimento' => 'Uma inscrição liquidada ou um movimento com original fiscal agrupado não pode ser alterado isoladamente.',
+            ]);
+        }
         if (is_string($request->input('items'))) {
             $decoded = json_decode($request->input('items'), true);
             if (json_last_error() === JSON_ERROR_NONE && is_array($decoded)) {
