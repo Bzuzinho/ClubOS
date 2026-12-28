@@ -1402,6 +1402,84 @@ class ReceiptImportFlowTest extends TestCase
             ->assertForbidden();
     }
 
+    public function test_already_settled_family_original_closes_both_requests_without_new_money_or_delivery(): void
+    {
+        \Illuminate\Support\Facades\Http::preventStrayRequests();
+        \Illuminate\Support\Facades\Storage::fake('local');
+        \Illuminate\Support\Facades\Mail::fake();
+        \Illuminate\Support\Facades\Bus::fake();
+        $actor = User::factory()->admin()->create();
+        [$a, $b] = $this->createInvoicesForUser([30, 20], '123456789');
+        $sibling = User::factory()->create();
+        $b->update(['user_id' => $sibling->id, 'tipo' => 'material']);
+        $responsible = User::factory()->create([
+            'nome_completo' => 'Responsavel Fiscal', 'nif' => '987654321',
+        ]);
+        $family = \App\Models\Familia::create([
+            'nome' => 'Agregado Fiscal', 'ativo' => true, 'responsavel_user_id' => $responsible->id,
+        ]);
+        $family->members()->attach([$a->user_id, $b->user_id, $responsible->id]);
+        $bank = $this->createBankStatement(50, 'Mensalidade e material da família');
+        $payment = app(\App\Services\Financeiro\FinancialSettlementService::class)->settleInvoices([
+            ['invoice_id' => $a->id, 'amount' => 30],
+            ['invoice_id' => $b->id, 'amount' => 20],
+        ], ['bank_statement_id' => $bank->id, 'family_id' => $family->id, 'created_by' => $actor->id]);
+        $requests = \App\Models\FiscalDocumentRequest::query()->whereIn('invoice_id', [$a->id, $b->id])->get();
+        $this->assertCount(2, $requests);
+        foreach ($requests as $row) {
+            $row->update(['status' => 'pending', 'customer_tax_number' => '987654321', 'customer_name' => 'Responsavel Fiscal']);
+        }
+        $this->bindExtractor(['family-original.pdf' => "Recibo N RC-950\nData 05/06/2026\nNIF 987654321\nValor 50,00 EUR"]);
+        $pdf = app(\App\Services\Financeiro\Wintouch\ReceiptTrial::class)->sample(50);
+        $batch = app(ReceiptImportService::class)->createBatchFromPayloads([
+            ['name' => 'family-original.pdf', 'contents' => $pdf],
+        ], $actor);
+        $item = $batch->items->sole();
+        $edit = route('financeiro.receipt-imports.items.update', $item);
+        $commit = route('financeiro.receipt-imports.commit', $batch);
+        $data = ['user_id' => $a->user_id, 'invoice_ids' => [$a->id], 'link_paid' => true];
+        $this->actingAs($actor)->patchJson($edit, $data)->assertOk()
+            ->assertJsonPath('item.paid_group.total_cents', 5000)
+            ->assertJsonPath('item.paid_group.family_scope.responsible_id', $responsible->id)
+            ->assertJsonPath('item.paid_group.delivery_eligible', false)
+            ->assertJsonCount(2, 'item.invoice_ids');
+        $payload = ['item_ids' => [$item->id], 'link_ids' => [$item->id], 'reviews' => [$item->id => $item->fresh()->reviewHash()]];
+        $this->postJson($commit, $payload + ['send_group_ids' => [$item->id]])->assertUnprocessable();
+        $beforeBank = $bank->fresh()->getAttributes();
+        $beforeAllocations = $payment->allocations()->orderBy('id')->get()->map->getAttributes()->all();
+        $family->members()->detach($sibling->id);
+        $this->postJson($commit, $payload)->assertUnprocessable();
+        $family->members()->attach($sibling->id);
+        $requests->last()->update(['customer_tax_number' => '123456789']);
+        $this->postJson($commit, $payload)->assertUnprocessable();
+        $requests->last()->update(['customer_tax_number' => '987654321']);
+        $this->assertNull($a->fresh()->numero_recibo);
+        $this->assertNull($b->fresh()->numero_recibo);
+
+        $this->postJson($commit, $payload)->assertOk();
+        $this->postJson($commit, $payload)->assertOk();
+        foreach ([$a, $b] as $invoice) {
+            $this->assertSame($item->id, $invoice->fresh()->receipt_import_item_id);
+            $this->assertSame('RC-950', $invoice->fresh()->numero_recibo);
+            $this->assertNull($invoice->fresh()->recibo_pdf_path);
+        }
+        foreach ($requests as $request) {
+            $this->assertSame('issued', $request->fresh()->status);
+            $this->assertFalse(data_get($request->fresh()->metadata, 'grouped_receipt.delivery_requested'));
+        }
+        $this->assertSame($beforeBank, $bank->fresh()->getAttributes());
+        $this->assertSame($beforeAllocations, $payment->allocations()->orderBy('id')->get()->map->getAttributes()->all());
+        $this->assertDatabaseCount('payments', 1);
+        $this->assertDatabaseCount('payment_allocations', 2);
+        $this->assertDatabaseCount('account_credits', 0);
+        $this->assertDatabaseCount('receipt_import_items', 1);
+        $this->assertSame($responsible->id, data_get($payment->fresh()->metadata, 'grouped_fiscal_receipt.family_scope.responsible_id'));
+        config(['fiscal.operation_mode' => 'provider_api', 'fiscal.auto_receipt_delivery_enabled' => true]);
+        $this->assertSame(0, app(\App\Services\Financeiro\FiscalReceiptDeliveryService::class)->dispatch());
+        \Illuminate\Support\Facades\Mail::assertNothingSent();
+        \Illuminate\Support\Facades\Http::assertNothingSent();
+    }
+
     public function test_family_receipts_recheck_members_and_preserve_both_instalments(): void
     {
         $actor = User::factory()->admin()->create();

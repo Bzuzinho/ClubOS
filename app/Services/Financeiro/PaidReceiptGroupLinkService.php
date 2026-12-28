@@ -7,6 +7,7 @@ namespace App\Services\Financeiro;
 use App\Models\AccountCredit;
 use App\Models\BankStatement;
 use App\Models\BankTransactionAllocation;
+use App\Models\Familia;
 use App\Models\FinancialEntry;
 use App\Models\FiscalDocumentRequest;
 use App\Models\Invoice;
@@ -16,6 +17,7 @@ use App\Models\Payment;
 use App\Models\PaymentAllocation;
 use App\Models\ReceiptImportItem;
 use App\Models\User;
+use App\Services\Members\MemberFiscalDataResolver;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -71,10 +73,41 @@ final class PaidReceiptGroupLinkService
         $invoices = ($lock ? $invoiceQuery->lockForUpdate() : $invoiceQuery)->get()->keyBy('id');
         $requests = ($lock ? $requestQuery->lockForUpdate() : $requestQuery)->get();
         $anchorRequest = $requests->firstWhere('invoice_id', $anchor);
+        $ownerIds = $invoices->pluck('user_id')->filter()->unique()->sort()->values()->all();
+        $familyScope = null;
+        if (count($ownerIds) > 1) {
+            // A historical original can cover a settled family payment only
+            // when the registered responsible is also its fiscal recipient.
+            // Provider issuance and delivery across members remain guarded.
+            if (! $payment->family_id || $entryIds->isNotEmpty() || $credits->isNotEmpty()
+                || filled(data_get($item->metadata, 'approval_token'))
+                || $invoices->get($anchor)?->user_id !== $item->user_id) {
+                $this->invalid();
+            }
+            $members = ReceiptFamilyScope::owners($item->user_id, $payment->family_id);
+            $family = Familia::query()->whereKey($payment->family_id)->where('ativo', true)->first();
+            $responsibleQuery = User::query()->whereKey($family?->responsavel_user_id);
+            $responsible = ($lock ? $responsibleQuery->lockForUpdate() : $responsibleQuery)->first();
+            $identity = $responsible ? app(MemberFiscalDataResolver::class)->resolve($responsible) : null;
+            if (! $responsible || ! in_array($responsible->id, $members, true)
+                || ($payment->user_id && ! in_array($payment->user_id, $members, true))
+                || array_diff($ownerIds, $members)
+                || blank($identity['nif'] ?? null) || blank($identity['nome'] ?? null)
+                || $identity['nif'] !== $item->extracted_nif
+                || $requests->contains(fn ($row) => $row->customer_tax_number !== $identity['nif']
+                    || $row->customer_name !== $identity['nome'])) {
+                $this->invalid();
+            }
+            $familyScope = [
+                'family_id' => $family->id, 'responsible_id' => $responsible->id,
+                'owner_ids' => $ownerIds,
+                'recipient_fingerprint' => hash('sha256', json_encode([$identity['nif'], $identity['nome']], JSON_THROW_ON_ERROR)),
+            ];
+        }
 
         if (! $anchorRequest || ! $item->recibo_emitido_em || $item->recibo_emitido_em->isFuture()
             || blank($item->numero_recibo) || mb_strlen($item->numero_recibo) > 100 || blank($item->extracted_nif)
-            || $payment->user_id !== $item->user_id || filled(data_get($payment->metadata, 'receipt_import_item_id'))
+            || (! $familyScope && $payment->user_id !== $item->user_id) || filled(data_get($payment->metadata, 'receipt_import_item_id'))
             || filled(data_get($payment->metadata, 'grouped_fiscal_receipt.receipt_item_id'))
             || $invoiceIds->count() + $entryIds->count() !== $allocations->count() || $invoices->count() !== $invoiceIds->count()
             || $entries->count() !== $entryIds->count() || $entryIds->count() > 1
@@ -113,7 +146,8 @@ final class PaidReceiptGroupLinkService
             $amount = $this->cents($row->amount);
             if (! $request || $request->trashed() || $request->status !== FiscalDocumentRequest::STATUS_PENDING
                 || $request->handled_at || $request->provider !== 'wintouch'
-                || $request->user_id !== $item->user_id || $request->customer_tax_number !== $item->extracted_nif
+                || $request->user_id !== ($familyScope ? $invoices->get($row->invoice_id)?->user_id : $item->user_id)
+                || $request->customer_tax_number !== $item->extracted_nif
                 || $this->cents($request->amount) !== $amount || (int) data_get($request->metadata, 'automatic_issue.attempts', 0) > 0
                 || ($entryIds->isNotEmpty() && filled(data_get($request->metadata, 'grouped_issue.token'))
                     && (data_get($request->metadata, 'grouped_issue.token') !== data_get($item->metadata, 'approval_token')
@@ -124,7 +158,8 @@ final class PaidReceiptGroupLinkService
             }
             if ($row->invoice_id) {
                 $invoice = $invoices->get($row->invoice_id);
-                if ($invoice->user_id !== $item->user_id || $invoice->estado_pagamento !== 'pago'
+                if (! in_array($invoice->user_id, $familyScope ? $familyScope['owner_ids'] : [$item->user_id], true)
+                    || $invoice->estado_pagamento !== 'pago'
                     || $this->cents($invoice->valor_total) !== $amount || $this->cents($invoice->valor_pago) !== $amount
                     || $this->cents($invoice->valor_em_aberto) !== 0 || $invoice->receipt_import_item_id
                     || filled($invoice->numero_recibo) || filled($invoice->recibo_pdf_path) || $invoice->recibo_emitido_em
@@ -150,7 +185,8 @@ final class PaidReceiptGroupLinkService
             'request_ids' => $requests->modelKeys(), 'allocation_ids' => $allocations->modelKeys(),
             'credit_ids' => $credits->modelKeys(), 'credit_cents' => $coverage['credit_cents'],
             'lines' => $plan['lines'],
-        ] + ($registration ? ['registration' => $registration, 'delivery_eligible' => true] : []);
+        ] + ($registration ? ['registration' => $registration, 'delivery_eligible' => true] : [])
+            + ($familyScope ? ['family_scope' => $familyScope, 'delivery_eligible' => false] : []);
     }
 
     /** Called only by the authorised receipt commit, after PDF/hash/duplicate checks. */
@@ -164,6 +200,10 @@ final class PaidReceiptGroupLinkService
             throw ValidationException::withMessages(['items' => 'A composição do pagamento mudou. Reveja o original antes de confirmar.']);
         }
         $registration = $preview['registration'] ?? null;
+        $familyScope = $preview['family_scope'] ?? null;
+        if ($familyScope && ($authorizeDelivery || $externalDocumentId)) {
+            $this->invalid();
+        }
         if ($registration && $externalDocumentId && blank(data_get($item->metadata, 'approval_token'))) {
             $this->invalid();
         }
@@ -189,7 +229,9 @@ final class PaidReceiptGroupLinkService
             ])])->save();
             if ($request->invoice_id) {
                 Invoice::query()->whereKey($request->invoice_id)->update([
-                    'receipt_import_item_id' => $item->id, 'recibo_pdf_path' => $item->storage_path,
+                    'receipt_import_item_id' => $item->id,
+                    // A family original must not be copied to individual athlete download paths.
+                    'recibo_pdf_path' => $familyScope ? null : $item->storage_path,
                 ]);
             } else {
                 $movement = Movement::query()->findOrFail($registration['movement_id']);
@@ -222,7 +264,8 @@ final class PaidReceiptGroupLinkService
             'grouped_fiscal_receipt' => $link + [
                 'request_ids' => $preview['request_ids'], 'allocation_ids' => $preview['allocation_ids'],
                 'credit_ids' => $preview['credit_ids'], 'credit_cents' => $preview['credit_cents'],
-            ] + ($registration ? ['registration' => $registration] : []),
+            ] + ($registration ? ['registration' => $registration] : [])
+                + ($familyScope ? ['family_scope' => $familyScope] : []),
         ])])->save();
         $item->forceFill([
             'status' => ReceiptImportItem::STATUS_IMPORTED, 'committed_at' => now(),

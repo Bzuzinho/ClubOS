@@ -154,3 +154,8 @@ A autorização explícita já existente no fecho da importação de recibos agr
 ### Continuidade automática de entrega do original do provider
 
 Depois de aprovação fiscal explícita do pagamento agrupado, a confirmação do original pelo provider regista se a política geral de entrega foi autorizada no ambiente (modo provider e FISCAL_AUTO_RECEIPT_DELIVERY_ENABLED). O arquivo só autoriza a campanha canónica se essa política também estiver ativa nesse momento e o identificador, fingerprint e token corresponderem à operação confirmada. O envio permanece separado da emissão e usa o serviço de campanhas existente; antes do envio valida de novo todos os pedidos, titular, original e alocações. Um original histórico ou arquivado sem autorização não é retroativamente ativado por alteração da configuração. A configuração mantém-se desligada por defeito, sem alteração de valores ou necessidade de evidência Gmail.
+
+
+### Pagamento familiar já conciliado — original histórico integral
+
+A ligação de um original importado a uma única transferência já conciliada aceita várias faturas de membros distintos quando a família ativa é a do pagamento, a pessoa selecionada é titular da fatura âncora, todos pertencem ao agregado e o responsável registado tem NIF e nome fiscal coincidentes com os pedidos e o NIF do original. Revalida a composição na confirmação e mantém uma referência ao PDF privado sem disponibilizar o caminho do documento nas faturas individuais. Não modifica liquidações, não autoriza emissão ou entrega familiar e não admite ainda excedentes ou inscrições independentes nesse percurso. Gmail não é necessário.
