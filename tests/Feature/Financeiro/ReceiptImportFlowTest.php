@@ -859,6 +859,48 @@ class ReceiptImportFlowTest extends TestCase
         $this->assertSame(\App\Models\Payment::STATUS_CONFIRMED, $payment->fresh()->status);
     }
 
+    public function test_exact_bank_suggestion_prepares_one_full_fiscal_receipt_without_gmail(): void
+    {
+        \Illuminate\Support\Facades\Http::preventStrayRequests();
+        \Illuminate\Support\Facades\Mail::fake();
+        config(['payment_evidence.gmail_enabled' => false, 'payment_evidence.auto_reconcile_enabled' => false]);
+        $actor = User::factory()->admin()->create();
+        [$a, $b] = $this->createInvoicesForUser([30, 20], '123456789');
+        $bank = $this->createBankStatement(50, 'Mensalidades');
+        $bank->update(['data_movimento' => '2026-06-05']);
+        $suggestion = \App\Models\BankReconciliationSuggestion::query()->create([
+            'bank_statement_id' => $bank->id, 'user_id' => $a->user_id,
+            'status' => 'suggested', 'score' => 100, 'confidence_label' => 'very_high',
+            'total_bank_amount' => 50, 'total_allocated_amount' => 50, 'unallocated_amount' => 0,
+            'suggested_allocations' => [
+                ['invoice_id' => $a->id, 'amount' => 30],
+                ['invoice_id' => $b->id, 'amount' => 20],
+            ],
+            'matched_rules' => ['confirmed_alias'], 'explanation' => 'Sugestão exata do extrato',
+        ]);
+        $route = route('financeiro.bank-reconciliation-suggestions.confirm', $suggestion);
+        $this->actingAs($actor)->postJson($route, [])->assertOk();
+        $this->postJson($route, [])->assertUnprocessable();
+        $payment = \App\Models\Payment::query()->where('bank_statement_id', $bank->id)->sole();
+        $this->assertDatabaseCount('payment_email_evidence', 0);
+        $this->assertDatabaseCount('payments', 1);
+        $this->assertDatabaseCount('payment_allocations', 2);
+        $requests = \App\Models\FiscalDocumentRequest::query()->whereIn('invoice_id', [$a->id, $b->id])->get();
+        $this->assertCount(2, $requests);
+        foreach ($requests as $row) {
+            $row->update(['status' => 'pending', 'customer_tax_number' => '123456789', 'customer_name' => 'Socio Pagamentos']);
+        }
+        $plan = app(\App\Services\Financeiro\FiscalGroupedReceiptApprovalService::class)->preview($requests->first());
+        $this->assertSame($payment->id, $plan['payment_id']);
+        $this->assertSame(5000, $plan['total_received_cents']);
+        $this->assertSame(5000, $plan['lines_total_cents']);
+        $this->assertTrue($plan['approval_eligible']);
+        $this->assertFalse($plan['approval_current']);
+        $this->assertDatabaseMissing('fiscal_document_requests', ['status' => 'issued']);
+        \Illuminate\Support\Facades\Http::assertNothingSent();
+        \Illuminate\Support\Facades\Mail::assertNothingSent();
+    }
+
     public function test_approved_grouped_registration_is_issued_and_archived_once_by_simulated_provider(): void
     {
         $this->assertApprovedGroupedRegistrationReceipt(false);
@@ -876,6 +918,7 @@ class ReceiptImportFlowTest extends TestCase
         \Illuminate\Support\Facades\Mail::fake();
         \Illuminate\Support\Facades\Bus::fake();
         $actor = User::factory()->admin()->create();
+        config(['payment_evidence.gmail_enabled' => false, 'payment_evidence.auto_reconcile_enabled' => false]);
         $invoices = $this->createInvoicesForUser($withCredit ? [30, 10] : [30], '123456789');
         $invoice = $invoices[0];
         $material = $invoices[1] ?? null;
@@ -891,16 +934,33 @@ class ReceiptImportFlowTest extends TestCase
             'observacoes' => 'Inscrição anual',
         ]);
         $bank = $this->createBankStatement($total, 'Mensalidade e inscrição');
-        $allocations = [
-            ['invoice_id' => $invoice->id, 'amount' => 30],
-            ['movement_id' => $movement->id, 'amount' => 20],
-        ];
+        $invoiceAllocations = [['invoice_id' => $invoice->id, 'amount' => 30]];
         if ($material) {
-            $allocations[] = ['invoice_id' => $material->id, 'amount' => 10];
+            $invoiceAllocations[] = ['invoice_id' => $material->id, 'amount' => 10];
         }
-        $payment = app(\App\Services\Financeiro\FinancialSettlementService::class)->settleMixedAllocations($bank, $allocations, [
-            'user_id' => $invoice->user_id, 'created_by' => $actor->id, 'create_credit' => $withCredit,
-        ]);
+        $payload = [
+            'credit_user_id' => $invoice->user_id, 'create_credit' => $withCredit,
+            'invoices' => $invoiceAllocations,
+            'movements' => [['movement_id' => $movement->id, 'amount' => 20]],
+        ];
+        if ($withCredit) {
+            // Manual bank-statement allocation with no Gmail evidence.
+            $this->actingAs($actor)->postJson(route('financeiro.bank-statements.allocate', $bank), $payload)->assertOk();
+        } else {
+            // The bank's assisted suggestion uses the same canonical allocation.
+            $suggestion = \App\Models\BankReconciliationSuggestion::query()->create([
+                'bank_statement_id' => $bank->id, 'user_id' => $invoice->user_id,
+                'status' => 'suggested', 'score' => 80, 'confidence_label' => 'high',
+                'total_bank_amount' => 50, 'total_allocated_amount' => 30, 'unallocated_amount' => 20,
+                'suggested_allocations' => $invoiceAllocations, 'matched_rules' => ['confirmed_alias'],
+                'explanation' => 'Sugestão de mensalidade no extrato',
+            ]);
+            $this->actingAs($actor)->postJson(route('financeiro.bank-reconciliation-suggestions.confirm', $suggestion), $payload)->assertOk();
+            $this->assertSame('confirmed', $suggestion->fresh()->status);
+        }
+        $payment = \App\Models\Payment::query()->where('bank_statement_id', $bank->id)->sole();
+        $this->assertDatabaseCount('payment_email_evidence', 0);
+        $this->assertNull(data_get($payment->metadata, 'payment_email_evidence_id'));
         $creditBefore = $payment->credits()->get()->map->getAttributes()->all();
         $this->assertCount($withCredit ? 1 : 0, $creditBefore);
         if ($withCredit) {
@@ -990,6 +1050,37 @@ class ReceiptImportFlowTest extends TestCase
             $this->assertSame($artifact->externalId, $row->fresh()->external_document_id);
             $this->assertFalse(data_get($row->fresh()->metadata, 'grouped_receipt.delivery_requested'));
         }
+        // A proof received later only documents the existing payment, even
+        // when there is an overpayment credit and a fiscal original already exists.
+        config(['payment_evidence.statement_account' => $bank->conta]);
+        $proof = ['date' => $bank->data_movimento->toDateString(),
+            'reference' => $bank->referencia, 'amount_cents' => $totalCents];
+        $evidence = \App\Models\PaymentEmailEvidence::query()->create([
+            'mailbox' => 'club@example.test', 'provider_id' => 'late-bank-proof',
+            'received_at' => now(), 'proof' => $proof,
+            'proof_fingerprint' => hash('sha256', json_encode($proof)),
+            'status' => 'waiting_statement',
+        ]);
+        $matcher = app(\App\Services\Financeiro\Gmail\PaymentEvidenceBankMatcher::class);
+        $financialSnapshot = fn () => collect([
+            'payments', 'payment_allocations', 'account_credits', 'bank_transaction_allocations',
+            'bank_statements', 'fiscal_document_requests', 'receipt_import_items', 'mapa_conciliacao',
+        ])->mapWithKeys(fn ($table) => [$table => \Illuminate\Support\Facades\DB::table($table)->orderBy('id')->get()->toArray()])->all();
+        if ($withCredit) {
+            // A credit of the wrong titular must not close the evidence.
+            $credit = $payment->credits()->sole();
+            $credit->update(['user_id' => $actor->id]);
+            $matcher->recheck();
+            $this->assertNull($evidence->fresh()->settled_payment_id);
+            $credit->update(['user_id' => $invoice->user_id]);
+        }
+        $beforeEvidence = $financialSnapshot();
+        $matcher->recheck();
+        $matcher->recheck();
+        $this->assertSame('reconciled', $evidence->fresh()->status);
+        $this->assertSame('existing_payment_linked', $evidence->fresh()->reason);
+        $this->assertSame($payment->id, $evidence->fresh()->settled_payment_id);
+        $this->assertEquals($beforeEvidence, $financialSnapshot());
         $this->assertGroupedBankReversalBlocked($bank, $payment);
         config(['fiscal.auto_receipt_delivery_enabled' => true]);
         $this->assertSame(0, app(\App\Services\Financeiro\FiscalReceiptDeliveryService::class)->dispatch());
