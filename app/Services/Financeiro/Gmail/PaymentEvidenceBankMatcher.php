@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Financeiro\Gmail;
 
+use App\Models\AccountCredit;
 use App\Models\BankStatement;
 use App\Models\Payment;
 use App\Models\PaymentEmailEvidence;
@@ -139,8 +140,9 @@ final class PaymentEvidenceBankMatcher
 
     /**
      * A bank flag alone (or a zero available balance) is not proof of settlement.
-     * Only one confirmed canonical payment, fully allocated to obligations, is
-     * eligible. Credits, reversals and legacy allocations stay in review.
+     * One confirmed canonical payment must account for the entire transfer:
+     * confirmed allocations plus its original, valid overpayment credit.
+     * Reversals, inconsistent balances and legacy/adjustment credits stay in review.
      */
     private function fullyAllocatedPayment(BankStatement $bank): ?Payment
     {
@@ -153,14 +155,41 @@ final class PaymentEvidenceBankMatcher
         $payments = $bank->payments()->confirmed()->lockForUpdate()->limit(2)->get();
         $payment = $payments->count() === 1 ? $payments->first() : null;
         if (! $payment || (int) round((float) $payment->amount * 100) !== $cents
-            || (int) round((float) $payment->allocated_amount * 100) !== $cents
             || (int) round((float) $payment->unallocated_amount * 100) !== 0
-            || $payment->credits()->exists() || $payment->reversals()->exists()
-            || (int) round((float) $payment->allocations()->confirmed()->sum('amount') * 100) !== $cents) {
+            || $payment->reversals()->exists()) {
             return null;
         }
 
-        return $payment;
+        $allocated = (int) round((float) $payment->allocations()->confirmed()->sum('amount') * 100);
+        if ($allocated <= 0 || $allocated !== (int) round((float) $payment->allocated_amount * 100)) {
+            return null;
+        }
+
+        // A credit may already have been used on a future invoice. It is the
+        // original receipt of money, not the current available balance, that
+        // must agree with the bank statement. Never create or apply credit here.
+        $credits = AccountCredit::withTrashed()->where('payment_id', $payment->id)
+            ->orderBy('id')->lockForUpdate()->limit(2)->get();
+        if ($credits->count() > 1) {
+            return null;
+        }
+        $creditCents = 0;
+        if ($credit = $credits->first()) {
+            $creditCents = (int) round((float) $credit->amount * 100);
+            $remaining = (int) round((float) $credit->remaining_amount * 100);
+            if ($credit->trashed() || $credit->source !== AccountCredit::SOURCE_PAYMENT_OVERALLOCATION
+                || ! in_array($credit->status, [AccountCredit::STATUS_AVAILABLE, AccountCredit::STATUS_PARTIALLY_USED, AccountCredit::STATUS_USED], true)
+                || (! $payment->user_id && ! $payment->family_id)
+                || $credit->user_id !== $payment->user_id || $credit->family_id !== $payment->family_id
+                || $creditCents <= 0 || $remaining < 0 || $remaining > $creditCents
+                || ($credit->status === AccountCredit::STATUS_AVAILABLE && $remaining !== $creditCents)
+                || ($credit->status === AccountCredit::STATUS_PARTIALLY_USED && ($remaining === 0 || $remaining === $creditCents))
+                || ($credit->status === AccountCredit::STATUS_USED && $remaining !== 0)) {
+                return null;
+            }
+        }
+
+        return $allocated + $creditCents === $cents ? $payment : null;
     }
 
     private function linkExistingPayment(PaymentEmailEvidence $item, BankStatement $bank, string $reference): bool
