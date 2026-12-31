@@ -403,7 +403,7 @@ export function ReceiptImportsTab({ canEdit }: ReceiptImportsTabProps) {
     )) return;
     const grouped = selectedItems.filter(item => item.link_paid && item.paid_group && item.paid_group.delivery_eligible !== false);
     const sendGroupIds = grouped.length && window.confirm(
-      `Autorizar o envio de ${grouped.length} recibo(s) agrupado(s) ao destinatário registado, quando o envio automático estiver ativo? Se cancelar, os originais serão apenas arquivados.`
+      `Autorizar o envio de ${grouped.length} recibo(s) agrupado(s) ao destinatário registado (nos agregados, exclusivamente ao responsável fiscal), quando o envio automático estiver ativo? Se cancelar, os originais serão apenas arquivados.`
     ) ? grouped.map(item => item.id) : [];
     setCommitting(true);
 
@@ -611,6 +611,7 @@ export function ReceiptImportsTab({ canEdit }: ReceiptImportsTabProps) {
                     {item.paid_group && <div className="space-y-1 text-xs text-muted-foreground">
                       <div>{item.paid_group.lines.filter(line => line.kind !== 'credit').length} obrigações · {formatCurrency(item.paid_group.total_cents / 100)}</div>
                       {item.paid_group.lines.map((line, index) => <div key={index}>{line.description}: {formatCurrency(line.amount_cents / 100)}</div>)}
+                      {item.paid_group.family_scope && <div>Recibo familiar: envio apenas ao responsável fiscal registado.</div>}
                       {item.paid_group.delivery_eligible === false && <div>Arquivo apenas; envio ainda indisponível para esta composição.</div>}
                     </div>}
                     <div className="text-xs text-muted-foreground">

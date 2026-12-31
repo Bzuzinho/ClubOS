@@ -133,13 +133,14 @@ final class FiscalGroupedReceiptApprovalService
             return null;
         }
         // One fully paid individual group; an independent entry must be a
-        // single canonical annual registration, with no credit or family split.
+        // single canonical annual registration, with optional original overpayment credit.
+        // Family splits still require a separately validated fiscal recipient.
         $allocations = PaymentAllocation::withTrashed()->where('payment_id', $payment->id)->orderBy('id')->get();
         $credits = AccountCredit::withTrashed()->where('payment_id', $payment->id)->orderBy('id')->get();
         $invoiceIds = $allocations->pluck('invoice_id')->filter()->unique();
         $entryIds = $allocations->pluck('financial_entry_id')->filter()->unique();
         if ($invoiceIds->isEmpty() || $entryIds->count() > 1
-            || ($entryIds->isNotEmpty() && ($credits->isNotEmpty() || $payment->family_id))
+            || ($entryIds->isNotEmpty() && $payment->family_id)
             || $allocations->isEmpty() || $allocations->count() > 100
             || ($allocations->count() === 1 && $credits->isEmpty())
             || $invoiceIds->count() + $entryIds->count() !== $allocations->count()

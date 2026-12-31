@@ -1699,3 +1699,59 @@ PR #478: CI #1574 verde, integrada; deploy em acompanhamento. A fila canónica d
 | Data | Módulo | Desenvolvimento / análise | Evidência | Percentagem antes | Percentagem depois | Pendências |
 |---|---|---|---|---:|---:|---|
 | 2026-12-24 | Financeiro / Fiscal | CI #497–#500 verdes e deploy #497 confirmado; #498 integrada. Aprovação agrupada de um titular, com faturas e uma inscrição anual independente, sem crédito/família, reutiliza as validações canónicas de arquivo. Reserva e reabertura usam ordem extrato/pagamentos/movimento. Arquivo da resposta simulada associa o único original aos pedidos e ao movimento, com repetição idempotente e sem entrega. | FiscalGroupedReceiptApprovalService; PaidReceiptGroupLinkService; ReceiptImportService; FinancialSettlementService; ReceiptImportFlowTest; FINANCEIRO_AGENTE_EMAIL.md | Mantidas | Mantidas | CI, grupos familiares, excedente com inscrição, entrega agrupada e adaptador/piloto Wintouch autorizado. Sem emissão/envio real, dados de produção, alteração de flags ou PR #467. |
+
+
+### 2026-12-31 · Segurança — Nette Utils e Predis
+
+| Data | Módulo | Desenvolvimento / análise | Evidência | Percentagem antes | Percentagem depois | Pendências |
+|---|---|---|---|---:|---:|---|
+| 2026-12-31 | Infraestrutura | O push de #501 foi bloqueado pela auditoria Composer por PKSA-n1cr-865k-z8y6 e PKSA-b9nx-czcm-7mvn. Atualiza Nette Utils 4.1.5 para 4.1.7 e Predis 3.8.2 para 3.9.0, versões corrigidas oficiais, sem mudar requisitos principais nem a política de zero advisories. | composer.lock; https://packagist.org/packages/nette/utils/advisories; https://packagist.org/packages/predis/predis/advisories; run 52940515748 | Mantidas | Mantidas | CI, deploy seguro e revalidação dos ramos dependentes. Sem emissão/envio real ou flags. |
+
+
+### 2026-12-31 · Segurança — minimatch e dependências transitivas
+
+| Data | Módulo | Desenvolvimento / análise | Evidência | Percentagem antes | Percentagem depois | Pendências |
+|---|---|---|---|---:|---:|---|
+| 2026-12-31 | Infraestrutura | O CI #511 detetou GHSA-69rp-mmxg-f33g, GHSA-p9q2-3w37-w9wr e GHSA-x3pc-7mcg-p4r2. Atualiza minimatch 11.0.13 → 11.0.25, @isaacs/nonrecursive-glob-match 1.1.0 → 1.1.13 e brace-expansion 5.1.4 → 5.1.6 (requisito transitivo). npm audit --package-lock-only: zero vulnerabilidades. Mantém política de zero advisories e requisitos diretos. | package-lock.json; GHSA-69rp-mmxg-f33g; GHSA-p9q2-3w37-w9wr; GHSA-x3pc-7mcg-p4r2; run 52940927515 | Mantidas | Mantidas | CI completo e deploy ainda por validar, ramos dependentes a revalidar. Sem alteração de dados, flags, emissão ou envio real. |
+
+
+### 2026-12-28 · Fiscal — recibo integral de mensalidade, inscrição, material e crédito
+
+| Data | Módulo | Desenvolvimento / análise | Evidência | Percentagem antes | Percentagem depois | Pendências |
+|---|---|---|---|---:|---:|---|---|
+| 2026-12-28 | Financeiro / Fiscal | CI #499–#501 verdes, deploy #498 confirmado, #499 integrada. Estende aprovação e arquivo agrupados da inscrição anual individual a excedente em crédito canónico do mesmo titular, reutilizando as verificações de origem, saldo, identidade, reserva e classificação explícita. Teste simulado de €65 (mensalidade €30, inscrição €20, material €10 e crédito €5) exige aprovação, artigo Donativo para material/crédito, original único e crédito intacto; regressão do caso €50. | FiscalGroupedReceiptApprovalService; PaidReceiptGroupLinkService; ReceiptImportFlowTest; FINANCEIRO_AGENTE_EMAIL.md | Mantidas | Mantidas | CI; ligação ao percurso Gmail de excedente misto com inscrição; grupos familiares, entrega, adaptador/piloto Wintouch autorizado. Sem emissão/envio real, dados de produção, alteração de flags ou PR #467. |
+
+
+### 2026-12-28 · Financeiro — conciliação bancária independente de Gmail
+
+| Data | Módulo | Desenvolvimento / análise | Evidência | Percentagem antes | Percentagem depois | Pendências |
+|---|---|---|---|---:|---:|---|
+| 2026-12-28 | Financeiro / Fiscal / Gmail | #503 CI verde e integrada; #500–#502 atualizadas com o lock seguro para nova CI. Clarificada a fonte canónica: extrato/sugestão bancária, alocação manual e comprovativo Gmail são caminhos complementares para as mesmas alocações e pedidos fiscais. Corrige o fecho tardio de evidência para pagamento bancário único, integral, com crédito canónico de sobrealocação do mesmo titular, sem alterar finanças. Testes pelas rotas de sugestão exata, assistida e manual com Gmail desativado; recibo agrupado simulado e associação tardia sem alterações, incluindo recusa de crédito de titular diferente. | PaymentEvidenceBankMatcher; ReceiptImportFlowTest; FINANCEIRO_AGENTE_EMAIL.md | Mantidas | Mantidas | CI, deploy #503, revalidação e integração sequencial; percurso opcional Gmail de inscrição e excedente, grupos familiares, entrega e piloto. Sem emissão/envio real, dados de produção, ativação de flags ou PR #467. |
+
+
+### 2026-12-28 · Fiscal — entrega de original agrupado com inscrição
+
+| Data | Módulo | Desenvolvimento / análise | Evidência | Percentagem antes | Percentagem depois | Pendências |
+|---|---|---|---|---:|---:|---|
+| 2026-12-28 | Financeiro / Fiscal | CI #500–#504 verdes, deploy #503 confirmado, #500 integrada. Estende a autorização explícita de entrega de originais importados a pagamentos com inscrição anual independente do mesmo titular. Uma fatura é a âncora única da campanha; valida novamente a inscrição, a alocação e a ligação documental privada antes de enviar o PDF integral. Testes com transporte em memória para envio único, repetição, alteração da ligação e arquivo sem autorização. | PaidReceiptGroupLinkService; FiscalReceiptDeliveryService; ReceiptImportService; ReceiptImportFlowTest | Mantidas | Mantidas | CI e integração sequencial; entrega de originais devolvidos pelo provider, famílias e piloto autorizado. Sem emissão/envio real, alteração de flags ou PR #467. |
+
+
+### 2026-12-28 · Fiscal — continuidade da entrega de originais do provider
+
+| Data | Módulo | Desenvolvimento / análise | Evidência | Percentagem antes | Percentagem depois | Pendências |
+|---|---|---|---|---:|---:|---|
+| 2026-12-28 | Financeiro / Fiscal | CI #501, #502, #504, #505, #506 verdes; #506 integrada. O original integral devolvido pelo provider após aprovação passa a ser elegível para a campanha de entrega existente apenas quando a política de envio está ativa tanto na confirmação do original como no arquivo. A autorização fica ligada ao token e ao identificador fiscal da operação confirmada, sem reativação retroativa de originais históricos. A campanha revalida toda a composição, incluindo inscrição/material/crédito, antes de entregar uma única cópia. Testes com provider simulado, transporte em memória, divergência do identificador fiscal e repetição. | FiscalGroupedReceiptContinuation; ReceiptImportService; PaidReceiptGroupLinkService; FiscalReceiptDeliveryService; ReceiptImportFlowTest | Mantidas | Mantidas | CI, deploy seguro de #506 e integração sequencial; famílias, adaptação real Wintouch e piloto autorizado. Sem emissão, envio real, alteração de flags ou PR #467. |
+
+
+### 2026-12-28 · Financeiro — arquivo integral de pagamentos familiares já conciliados
+
+| Data | Módulo | Desenvolvimento / análise | Evidência | Percentagem antes | Percentagem depois | Pendências |
+|---|---|---|---|---:|---:|---|
+| 2026-12-28 | Financeiro / Fiscal | CI #501, #502, #504, #505, #507 e #508 verdes; #508 integrada. O fluxo de ligação de originais a pagamentos já liquidados reconhece uma transferência de família ativa com várias faturas totalmente pagas, sem créditos/entradas independentes, quando todos os pedidos têm identidade fiscal já coincidente com o responsável registado e o NIF do original. Reutiliza o âmbito familiar e validação bancária canónicos; revalida membros na confirmação, associa o único original privado aos pedidos, faturas e alocações existentes sem copiar o caminho do PDF para fichas individuais nem autorizar entrega. Teste de duas obrigações, divergência fiscal, membro removido, repetição e preservação financeira. | PaidReceiptGroupLinkService; ReceiptFamilyScope; ReceiptImportFlowTest | Mantidas | Mantidas | CI e deploy sequenciais; aprovação e arquivo pelo provider e entrega segura ao responsável, grupos com crédito/inscrição e piloto autorizado. Sem emissão/envio real, alteração de flags ou PR #467. |
+
+
+### 2026-12-31 · Fiscal — entrega segura do original familiar
+
+| Data | Módulo | Desenvolvimento / análise | Evidência | Percentagem antes | Percentagem depois | Pendências |
+|---|---|---|---|---:|---:|---|
+| 2026-12-31 | Financeiro / Fiscal | CI #501, #502, #504, #505, #507 e #509 verdes, deploy #508 confirmado e #501 integrada. O arquivo importado familiar pode autorizar uma única entrega ao responsável fiscal registado. A mesma validação de âmbito/identidade é reutilizada antes do arquivo e da entrega; não existe fallback para atletas, contactos de outro agregado ou alteração do email após formação da campanha. O original mantém-se privado, sem caminho nas faturas individuais. Teste com SMTP array, ausência de contacto, membro removido, contacto alterado, repetição e arquivo sem autorização. | PaidReceiptGroupLinkService; FiscalReceiptDeliveryService; ReceiptTrial; ReceiptImportsTab; ReceiptImportFlowTest | Mantidas | Mantidas | CI, deploy sequencial, aprovação e emissão pelo provider para famílias, grupos familiares com crédito/inscrição e piloto autorizado. Sem emissão/envio real, alteração de flags ou PR #467. |

@@ -169,6 +169,9 @@ final class FiscalGroupedReceiptContinuation
             $state = array_merge($state, [
                 'state' => 'archive_pending', 'external_id' => $artifact->externalId,
                 'artifact_fingerprint' => $artifact->fingerprint(),
+                // Snapshot the release policy when the provider confirms the original.
+                // Historic or previously pending originals are not opted in retroactively.
+                'delivery_requested' => app(FiscalReceiptDeliveryService::class)->enabled(),
                 'archive_attempts' => 1, 'next_attempt_at' => now()->addMinutes(15)->toIso8601String(),
             ]);
             $this->state($payment, $state);
