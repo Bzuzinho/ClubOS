@@ -1706,3 +1706,10 @@ PR #478: CI #1574 verde, integrada; deploy em acompanhamento. A fila canónica d
 | Data | Módulo | Desenvolvimento / análise | Evidência | Percentagem antes | Percentagem depois | Pendências |
 |---|---|---|---|---:|---:|---|
 | 2026-12-31 | Infraestrutura | O push de #501 foi bloqueado pela auditoria Composer por PKSA-n1cr-865k-z8y6 e PKSA-b9nx-czcm-7mvn. Atualiza Nette Utils 4.1.5 para 4.1.7 e Predis 3.8.2 para 3.9.0, versões corrigidas oficiais, sem mudar requisitos principais nem a política de zero advisories. | composer.lock; https://packagist.org/packages/nette/utils/advisories; https://packagist.org/packages/predis/predis/advisories; run 52940515748 | Mantidas | Mantidas | CI, deploy seguro e revalidação dos ramos dependentes. Sem emissão/envio real ou flags. |
+
+
+### 2026-12-31 · Segurança — minimatch e dependências transitivas
+
+| Data | Módulo | Desenvolvimento / análise | Evidência | Percentagem antes | Percentagem depois | Pendências |
+|---|---|---|---|---:|---:|---|
+| 2026-12-31 | Infraestrutura | O CI #511 detetou GHSA-69rp-mmxg-f33g, GHSA-p9q2-3w37-w9wr e GHSA-x3pc-7mcg-p4r2. Atualiza minimatch 11.0.13 → 11.0.25, @isaacs/nonrecursive-glob-match 1.1.0 → 1.1.13 e brace-expansion 5.1.4 → 5.1.6 (requisito transitivo). npm audit --package-lock-only: zero vulnerabilidades. Mantém política de zero advisories e requisitos diretos. | package-lock.json; GHSA-69rp-mmxg-f33g; GHSA-p9q2-3w37-w9wr; GHSA-x3pc-7mcg-p4r2; run 52940927515 | Mantidas | Mantidas | CI completo e deploy ainda por validar, ramos dependentes a revalidar. Sem alteração de dados, flags, emissão ou envio real. |
