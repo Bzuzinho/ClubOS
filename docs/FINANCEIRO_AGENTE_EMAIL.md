@@ -132,3 +132,30 @@ A desconciliação bancária verifica reservas fiscais agrupadas e documentos em
 ### Aprovação e arquivo de recibo integral com inscrição anual independente
 
 A mesma validação da inscrição canónica é reutilizada na aprovação e no arquivo. Admite um único titular, faturas integralmente pagas e uma inscrição anual independente sem crédito nem família; discrepâncias da origem, valor, titular, estado ou dados fiscais impedem aprovação. O token confirma a composição integral (incluindo origem e data da inscrição); o serviço de reserva bloqueia extrato, pagamentos, entradas e movimento antes de enviar o payload. A reabertura do movimento bloqueia primeiro os pagamentos e extratos associados (na ordem extrato/pagamentos/movimento). O arquivo da resposta do provider reutiliza o original privado único e valida a reserva; repetição verifica também a referência documental do movimento, não apenas as faturas. A entrega desta composição continua desativada. A emissão depende do opt-in já existente e de um adaptador agrupado; não ativa configuração nem realiza emissão real. Testes com provider simulado, armazenamento e mail fakes e bloqueio de HTTP externo.
+
+
+### Inscrição independente com material e excedente a crédito
+
+A aprovação e o arquivo agrupados também admitem crédito de sobrealocação canónico originado no próprio pagamento, não cancelado, positivo e do mesmo titular, juntamente com faturas e uma inscrição anual independente. Mantêm-se as verificações de origem, unicidade, montante integral, saldo, documento e identidade; grupos familiares com inscrição independente continuam excluídos. Exemplo: transferência de €65, €30 Mensalidade, €20 Inscrição, €10 Donativo (material) e €5 Donativo (excedente). As duas linhas Donativo requerem confirmação fiscal explícita antes da emissão, e os €5 permanecem disponíveis na conta corrente, sem nova constituição no arquivo. Um único original liga as obrigações, o crédito e o pagamento, sem reemitir nem modificar os saldos. O percurso Gmail de excedente misto com inscrição e a entrega agrupada permanecem pendentes; nenhuma configuração é ativada.
+
+
+### Conciliação independente do canal de evidência
+
+O extrato bancário é a única origem do movimento de dinheiro. A confirmação de uma sugestão exata do extrato, a alocação assistida e a alocação manual são percursos válidos mesmo com Gmail desligado; o comprovativo por Gmail é uma evidência suplementar, nunca um pré-requisito da conciliação ou da emissão fiscal. Todos reutilizam o pagamento, alocações, créditos e pedidos fiscais canónicos, sem fila fiscal paralela. A classificação e o arquivo do recibo integral aplicam-se igualmente aos pagamentos sem evidência Gmail.
+
+Se um comprovativo for recebido depois de o movimento já estar conciliado, o matcher fecha a evidência sem nova liquidação nem emissão, incluindo quando existe um único crédito original de sobrealocação válido e da mesma identidade. Verifica extrato, referência, pagamento único, alocações confirmadas mais montante original do crédito, saldo por distribuir zero e ausência de reversão. Créditos cancelados, eliminados, de outra origem ou outro titular, e saldos incoerentes mantêm revisão. O montante original, e não o crédito ainda disponível, documenta a transferência; não é criado, consumido ou alterado crédito no fecho da evidência. Testes simulados percorrem as rotas do extrato e o comprovativo tardio, sem chamadas externas ou envio de email.
+
+
+### Entrega de originais importados com inscrição independente
+
+A autorização explícita já existente no fecho da importação de recibos agrupados também pode abranger uma inscrição anual independente do mesmo titular. A campanha usa apenas a primeira fatura do grupo como âncora; verifica novamente o pagamento bancário integral, a ligação ao documento privado da inscrição e todas as alocações antes de preparar o envio. A autorização não altera a classificação fiscal, os valores, o crédito ou a conciliação. Um original sem autorização continua apenas arquivado. A entrega depende do modo provider e da flag de entrega, desativada por defeito; o arquivo automático do provider não autoriza por si só o envio neste incremento. Gmail continua opcional.
+
+
+### Continuidade automática de entrega do original do provider
+
+Depois de aprovação fiscal explícita do pagamento agrupado, a confirmação do original pelo provider regista se a política geral de entrega foi autorizada no ambiente (modo provider e FISCAL_AUTO_RECEIPT_DELIVERY_ENABLED). O arquivo só autoriza a campanha canónica se essa política também estiver ativa nesse momento e o identificador, fingerprint e token corresponderem à operação confirmada. O envio permanece separado da emissão e usa o serviço de campanhas existente; antes do envio valida de novo todos os pedidos, titular, original e alocações. Um original histórico ou arquivado sem autorização não é retroativamente ativado por alteração da configuração. A configuração mantém-se desligada por defeito, sem alteração de valores ou necessidade de evidência Gmail.
+
+
+### Pagamento familiar já conciliado — original histórico integral
+
+A ligação de um original importado a uma única transferência já conciliada aceita várias faturas de membros distintos quando a família ativa é a do pagamento, a pessoa selecionada é titular da fatura âncora, todos pertencem ao agregado e o responsável registado tem NIF e nome fiscal coincidentes com os pedidos e o NIF do original. Revalida a composição na confirmação e mantém uma referência ao PDF privado sem disponibilizar o caminho do documento nas faturas individuais. Não modifica liquidações, não autoriza emissão ou entrega familiar e não admite ainda excedentes ou inscrições independentes nesse percurso. Gmail não é necessário.
