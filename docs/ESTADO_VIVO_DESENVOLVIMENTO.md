@@ -1701,6 +1701,13 @@ PR #478: CI #1574 verde, integrada; deploy em acompanhamento. A fila canónica d
 | 2026-12-24 | Financeiro / Fiscal | CI #497–#500 verdes e deploy #497 confirmado; #498 integrada. Aprovação agrupada de um titular, com faturas e uma inscrição anual independente, sem crédito/família, reutiliza as validações canónicas de arquivo. Reserva e reabertura usam ordem extrato/pagamentos/movimento. Arquivo da resposta simulada associa o único original aos pedidos e ao movimento, com repetição idempotente e sem entrega. | FiscalGroupedReceiptApprovalService; PaidReceiptGroupLinkService; ReceiptImportService; FinancialSettlementService; ReceiptImportFlowTest; FINANCEIRO_AGENTE_EMAIL.md | Mantidas | Mantidas | CI, grupos familiares, excedente com inscrição, entrega agrupada e adaptador/piloto Wintouch autorizado. Sem emissão/envio real, dados de produção, alteração de flags ou PR #467. |
 
 
+### 2026-12-31 · Segurança — Nette Utils e Predis
+
+| Data | Módulo | Desenvolvimento / análise | Evidência | Percentagem antes | Percentagem depois | Pendências |
+|---|---|---|---|---:|---:|---|
+| 2026-12-31 | Infraestrutura | O push de #501 foi bloqueado pela auditoria Composer por PKSA-n1cr-865k-z8y6 e PKSA-b9nx-czcm-7mvn. Atualiza Nette Utils 4.1.5 para 4.1.7 e Predis 3.8.2 para 3.9.0, versões corrigidas oficiais, sem mudar requisitos principais nem a política de zero advisories. | composer.lock; https://packagist.org/packages/nette/utils/advisories; https://packagist.org/packages/predis/predis/advisories; run 52940515748 | Mantidas | Mantidas | CI, deploy seguro e revalidação dos ramos dependentes. Sem emissão/envio real ou flags. |
+
+
 ### 2026-12-28 · Fiscal — recibo integral de mensalidade, inscrição, material e crédito
 
 | Data | Módulo | Desenvolvimento / análise | Evidência | Percentagem antes | Percentagem depois | Pendências |
