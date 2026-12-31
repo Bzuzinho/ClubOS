@@ -42,6 +42,14 @@ final class ReceiptTrial
         return ['Sem email válido', null, null];
     }
 
+    /** A multi-member receipt is private to the verified responsible, never an athlete fallback. */
+    public function familyResponsibleDetails(?User $responsible): array
+    {
+        $email = $responsible ? $this->address($responsible) : null;
+
+        return ['Responsável pela família', $email, $email ? $responsible->id : null];
+    }
+
     private function address(User $person): ?string
     {
         foreach ([$person->email_utilizador, $person->email] as $value) {

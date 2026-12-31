@@ -159,3 +159,8 @@ Depois de aprovação fiscal explícita do pagamento agrupado, a confirmação d
 ### Pagamento familiar já conciliado — original histórico integral
 
 A ligação de um original importado a uma única transferência já conciliada aceita várias faturas de membros distintos quando a família ativa é a do pagamento, a pessoa selecionada é titular da fatura âncora, todos pertencem ao agregado e o responsável registado tem NIF e nome fiscal coincidentes com os pedidos e o NIF do original. Revalida a composição na confirmação e mantém uma referência ao PDF privado sem disponibilizar o caminho do documento nas faturas individuais. Não modifica liquidações, não autoriza emissão ou entrega familiar e não admite ainda excedentes ou inscrições independentes nesse percurso. Gmail não é necessário.
+
+
+### Entrega do original familiar importado
+
+A autorização explícita de envio no fecho da importação pode agora abranger o original familiar integral. A campanha revalida o agregado, responsável fiscal, pedidos, alocações e original privado antes de cada entrega; usa exclusivamente o contacto direto do responsável, sem fallback para um atleta ou outro encarregado. A ausência de contacto fica pendente; uma mudança de contacto após a formação da campanha impede o envio. A ativação da flag não autoriza retroativamente originais arquivados sem confirmação. Nenhuma mudança de montantes, de conciliação ou de configuração produtiva. A emissão agrupada familiar pelo provider continua por implementar.

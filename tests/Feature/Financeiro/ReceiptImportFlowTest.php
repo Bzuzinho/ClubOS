@@ -1404,16 +1404,30 @@ class ReceiptImportFlowTest extends TestCase
 
     public function test_already_settled_family_original_closes_both_requests_without_new_money_or_delivery(): void
     {
+        $this->assertSettledFamilyOriginalFlow(false);
+    }
+
+    public function test_authorised_family_original_delivers_only_to_the_verified_responsible(): void
+    {
+        $this->assertSettledFamilyOriginalFlow(true);
+    }
+
+    private function assertSettledFamilyOriginalFlow(bool $deliver): void
+    {
         \Illuminate\Support\Facades\Http::preventStrayRequests();
         \Illuminate\Support\Facades\Storage::fake('local');
-        \Illuminate\Support\Facades\Mail::fake();
+        config(['fiscal.operation_mode' => 'provider_api', 'fiscal.auto_receipt_delivery_enabled' => false,
+            'mail.mailers.smtp' => ['transport' => 'array']]);
+        \Illuminate\Support\Facades\Mail::purge('smtp');
         \Illuminate\Support\Facades\Bus::fake();
         $actor = User::factory()->admin()->create();
         [$a, $b] = $this->createInvoicesForUser([30, 20], '123456789');
-        $sibling = User::factory()->create();
+        $a->user->forceFill(['email' => 'atleta-a@bscn.pt', 'email_utilizador' => null])->save();
+        $sibling = User::factory()->create(['email' => 'atleta-b@bscn.pt', 'email_utilizador' => null]);
         $b->update(['user_id' => $sibling->id, 'tipo' => 'material']);
         $responsible = User::factory()->create([
             'nome_completo' => 'Responsavel Fiscal', 'nif' => '987654321',
+            'email' => 'responsavel@example.com', 'email_utilizador' => null,
         ]);
         $family = \App\Models\Familia::create([
             'nome' => 'Agregado Fiscal', 'ativo' => true, 'responsavel_user_id' => $responsible->id,
@@ -1441,10 +1455,12 @@ class ReceiptImportFlowTest extends TestCase
         $this->actingAs($actor)->patchJson($edit, $data)->assertOk()
             ->assertJsonPath('item.paid_group.total_cents', 5000)
             ->assertJsonPath('item.paid_group.family_scope.responsible_id', $responsible->id)
-            ->assertJsonPath('item.paid_group.delivery_eligible', false)
+            ->assertJsonPath('item.paid_group.delivery_eligible', true)
             ->assertJsonCount(2, 'item.invoice_ids');
         $payload = ['item_ids' => [$item->id], 'link_ids' => [$item->id], 'reviews' => [$item->id => $item->fresh()->reviewHash()]];
-        $this->postJson($commit, $payload + ['send_group_ids' => [$item->id]])->assertUnprocessable();
+        if ($deliver) {
+            $payload['send_group_ids'] = [$item->id];
+        }
         $beforeBank = $bank->fresh()->getAttributes();
         $beforeAllocations = $payment->allocations()->orderBy('id')->get()->map->getAttributes()->all();
         $family->members()->detach($sibling->id);
@@ -1463,9 +1479,10 @@ class ReceiptImportFlowTest extends TestCase
             $this->assertSame('RC-950', $invoice->fresh()->numero_recibo);
             $this->assertNull($invoice->fresh()->recibo_pdf_path);
         }
+        $canonical = $requests->sortBy('id')->first();
         foreach ($requests as $request) {
             $this->assertSame('issued', $request->fresh()->status);
-            $this->assertFalse(data_get($request->fresh()->metadata, 'grouped_receipt.delivery_requested'));
+            $this->assertSame($deliver && $request->id === $canonical->id, data_get($request->fresh()->metadata, 'grouped_receipt.delivery_requested'));
         }
         $this->assertSame($beforeBank, $bank->fresh()->getAttributes());
         $this->assertSame($beforeAllocations, $payment->allocations()->orderBy('id')->get()->map->getAttributes()->all());
@@ -1474,9 +1491,45 @@ class ReceiptImportFlowTest extends TestCase
         $this->assertDatabaseCount('account_credits', 0);
         $this->assertDatabaseCount('receipt_import_items', 1);
         $this->assertSame($responsible->id, data_get($payment->fresh()->metadata, 'grouped_fiscal_receipt.family_scope.responsible_id'));
-        config(['fiscal.operation_mode' => 'provider_api', 'fiscal.auto_receipt_delivery_enabled' => true]);
-        $this->assertSame(0, app(\App\Services\Financeiro\FiscalReceiptDeliveryService::class)->dispatch());
-        \Illuminate\Support\Facades\Mail::assertNothingSent();
+        $delivery = app(\App\Services\Financeiro\FiscalReceiptDeliveryService::class);
+        $transport = \Illuminate\Support\Facades\Mail::mailer('smtp')->getSymfonyTransport();
+        $this->assertSame(0, $delivery->dispatch());
+        config(['fiscal.auto_receipt_delivery_enabled' => true]);
+        // A valid athlete address is not a fallback for a family original.
+        $this->assertSame(0, $delivery->dispatch());
+        $this->assertSame(0, \App\Models\CommunicationCampaign::query()->where('source_type', 'fiscal_receipt')->count());
+        if ($deliver) {
+            $this->assertSame('needs_contact', data_get($canonical->fresh()->metadata, 'receipt_delivery.state'));
+        }
+        $responsible->forceFill(['email' => 'responsavel@bscn.pt', 'email_utilizador' => null])->save();
+        $this->assertSame($deliver ? 1 : 0, $delivery->dispatch());
+        $this->assertSame(0, $delivery->dispatch());
+        if ($deliver) {
+            $campaign = \App\Models\CommunicationCampaign::query()->where('source_type', 'fiscal_receipt')->sole();
+            $this->assertSame($canonical->id, $campaign->source_id);
+            $family->members()->detach($sibling->id);
+            $this->assertCount(0, $delivery->recipients($campaign, 'email'));
+            $family->members()->attach($sibling->id);
+            $responsible->forceFill(['email' => 'changed@bscn.pt'])->save();
+            $this->assertCount(0, $delivery->recipients($campaign, 'email'));
+            $responsible->forceFill(['email' => 'responsavel@bscn.pt'])->save();
+            $this->assertSame($responsible->id, $delivery->recipients($campaign, 'email')->sole()['user_id']);
+            $job = new \App\Jobs\ProcessCommunicationCampaignJob($campaign->id);
+            $deliveries = app(\App\Services\Communication\CommunicationDeliveryService::class);
+            $campaigns = app(\App\Services\Communication\CommunicationCampaignService::class);
+            $job->handle($deliveries, $campaigns);
+            $job->handle($deliveries, $campaigns);
+            $this->assertCount(1, $transport->messages());
+            $message = $transport->messages()->first()->getOriginalMessage();
+            $this->assertSame('responsavel@bscn.pt', $message->getTo()[0]->getAddress());
+            $this->assertSame($pdf, $message->getAttachments()[0]->getBody());
+            $this->assertDatabaseCount('communication_delivery_recipients', 1);
+            $this->assertSame('enviada', $campaign->fresh()->status);
+        } else {
+            $this->postJson($commit, $payload + ['send_group_ids' => [$item->id]])->assertOk();
+            $this->assertSame(0, $delivery->dispatch());
+            $this->assertCount(0, $transport->messages());
+        }
         \Illuminate\Support\Facades\Http::assertNothingSent();
     }
 

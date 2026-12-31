@@ -11,6 +11,7 @@ use App\Models\Movement;
 use App\Models\Payment;
 use App\Models\PaymentAllocation;
 use App\Models\ReceiptImportItem;
+use App\Models\User;
 use App\Services\Communication\Adapters\EmailChannelAdapter;
 use App\Services\Communication\CommunicationCampaignService;
 use App\Services\Financeiro\Wintouch\ReceiptTrial;
@@ -57,12 +58,13 @@ final class FiscalReceiptDeliveryService
             if (! $this->enabled() || ! $request || ! in_array(data_get($request->metadata, 'receipt_delivery.state'), [null, 'needs_contact'], true)) {
                 return false;
             }
-            if (! $this->original($request)) {
+            $item = $this->original($request);
+            if (! $item) {
                 $this->state($request, ['state' => 'needs_review', 'reason' => 'original_identity_mismatch']);
 
                 return false;
             }
-            [, $email, $contactId] = app(ReceiptTrial::class)->recipientDetails($request->user);
+            [, $email, $contactId] = $this->recipientDetails($request, $item);
             if (! $email || ! $contactId) {
                 if (data_get($request->metadata, 'receipt_delivery.state') !== 'needs_contact') {
                     $this->state($request, ['state' => 'needs_contact']);
@@ -142,6 +144,7 @@ final class FiscalReceiptDeliveryService
         }
         $payment = Payment::query()->confirmed()->find($link['payment_id']);
         $group = data_get($payment?->metadata, 'grouped_fiscal_receipt', []);
+        $familyScope = $group['family_scope'] ?? null;
         $item = ReceiptImportItem::query()->find($link['receipt_item_id'] ?? null);
         $cents = static fn ($value): int => (int) round((float) $value * 100);
         if (! $payment || ! $item || $item->status !== ReceiptImportItem::STATUS_IMPORTED
@@ -150,7 +153,7 @@ final class FiscalReceiptDeliveryService
             || ($group['receipt_item_id'] ?? null) !== $item->id
             || data_get($payment->metadata, 'receipt_import_item_id') !== $item->id
             || $item->bank_statement_id !== $payment->bank_statement_id
-            || $item->user_id !== $payment->user_id || $request->user_id !== $payment->user_id
+            || (! $familyScope && ($item->user_id !== $payment->user_id || $request->user_id !== $payment->user_id))
             || ! filled($item->numero_recibo) || ! $item->recibo_emitido_em || ! filled($item->extracted_nif)
             || $cents($item->valor) <= 0 || $cents($item->valor) !== ($group['total_cents'] ?? null)
             || ! str_starts_with((string) $item->storage_path, 'private/imports/receipts/batches/')
@@ -161,6 +164,12 @@ final class FiscalReceiptDeliveryService
 
         $providerOriginal = data_get($item->metadata, 'automatic') === true;
         $externalId = data_get($item->metadata, 'external_document_id');
+        if ($familyScope && ($providerOriginal || filled($externalId)
+            || ($link['delivery_authorization_source'] ?? null) !== 'import_confirmation'
+            || ($group['delivery_authorization_source'] ?? null) !== 'import_confirmation'
+            || $familyScope !== data_get($item->metadata, 'paid_group.family_scope'))) {
+            return null;
+        }
         if ($providerOriginal) {
             $issue = data_get($payment->metadata, 'grouped_fiscal_issue', []);
             $token = data_get($item->metadata, 'approval_token');
@@ -201,6 +210,13 @@ final class FiscalReceiptDeliveryService
             || (bool) ($group['registration'] ?? null) !== $requests->whereNull('invoice_id')->isNotEmpty()) {
             return null;
         }
+        if ($familyScope) {
+            $ownerIds = $requests->pluck('invoice.user_id')->filter()->unique()->sort()->values()->all();
+            if ($creditIds !== [] || $coverage['credit_cents'] !== 0 || $requests->whereNull('invoice_id')->isNotEmpty()
+                || app(PaidReceiptGroupLinkService::class)->familyFacts($payment, $item, $requests, $ownerIds) !== $familyScope) {
+                return null;
+            }
+        }
         $allocations = collect($coverage['allocations'])->keyBy(fn ($row) => $row['invoice_id'] ? 'invoice:'.$row['invoice_id'] : 'entry:'.$row['financial_entry_id']);
         foreach ($requests as $row) {
             $invoice = $row->invoice;
@@ -209,7 +225,8 @@ final class FiscalReceiptDeliveryService
                 || (bool) $allocation['invoice_id'] === (bool) $allocation['financial_entry_id']
                 || $row->status !== FiscalDocumentRequest::STATUS_ISSUED || $row->provider !== 'wintouch'
                 || ! in_array($row->document_type, ['receipt', 'invoice_receipt'], true)
-                || $row->user_id !== $item->user_id
+                || $row->user_id !== ($familyScope ? $invoice?->user_id : $item->user_id)
+                || ($familyScope && data_get($row->metadata, 'grouped_receipt.delivery_authorization_source') !== 'import_confirmation')
                 || $row->customer_tax_number !== $item->extracted_nif
                 || $row->external_document_number !== $item->numero_recibo
                 || ($providerOriginal && ($row->external_document_id !== $externalId
@@ -227,7 +244,8 @@ final class FiscalReceiptDeliveryService
             }
 
             if ($row->invoice_id) {
-                if (! $invoice || $invoice->user_id !== $item->user_id || $invoice->numero_recibo !== $item->numero_recibo
+                if (! $invoice || ! in_array($invoice->user_id, $familyScope ? $familyScope['owner_ids'] : [$item->user_id], true)
+                    || $invoice->numero_recibo !== $item->numero_recibo
                     || $invoice->recibo_emitido_em?->toDateString() !== $item->recibo_emitido_em->toDateString()
                     || $invoice->estado_pagamento !== 'pago' || $cents($invoice->valor_em_aberto) !== 0
                     || $allocation['amount_cents'] !== $cents($invoice->valor_pago)
@@ -262,16 +280,32 @@ final class FiscalReceiptDeliveryService
         return $item;
     }
 
+    /** Original identity is checked before calling this method. */
+    private function recipientDetails(FiscalDocumentRequest $request, ReceiptImportItem $item): array
+    {
+        $trial = app(ReceiptTrial::class);
+        $family = data_get($item->metadata, 'paid_group.family_scope');
+        if ($family) {
+            return $trial->familyResponsibleDetails(User::query()->find($family['responsible_id']));
+        }
+
+        return $trial->recipientDetails($request->user);
+    }
+
     public function recipients(CommunicationCampaign $campaign, string $channel): Collection
     {
         if (! $this->enabled() || $channel !== 'email' || $campaign->status === 'cancelada') {
             return collect();
         }
         $request = FiscalDocumentRequest::query()->find($campaign->source_id);
-        if (! $request || data_get($request->metadata, 'receipt_delivery.campaign_id') !== $campaign->id || ! $this->original($request)) {
+        if (! $request || data_get($request->metadata, 'receipt_delivery.campaign_id') !== $campaign->id) {
             return collect();
         }
-        [, $email, $id] = app(ReceiptTrial::class)->recipientDetails($request->user);
+        $item = $this->original($request);
+        if (! $item) {
+            return collect();
+        }
+        [, $email, $id] = $this->recipientDetails($request, $item);
         if (! $email || ! $id || $id !== data_get($request->metadata, 'receipt_delivery.recipient_id')
             || hash('sha256', $email) !== data_get($request->metadata, 'receipt_delivery.recipient_hash')) {
             return collect();

@@ -18,6 +18,7 @@ use App\Models\PaymentAllocation;
 use App\Models\ReceiptImportItem;
 use App\Models\User;
 use App\Services\Members\MemberFiscalDataResolver;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -78,31 +79,16 @@ final class PaidReceiptGroupLinkService
         if (count($ownerIds) > 1) {
             // A historical original can cover a settled family payment only
             // when the registered responsible is also its fiscal recipient.
-            // Provider issuance and delivery across members remain guarded.
+            // Provider issuance across members remains guarded.
             if (! $payment->family_id || $entryIds->isNotEmpty() || $credits->isNotEmpty()
                 || filled(data_get($item->metadata, 'approval_token'))
                 || $invoices->get($anchor)?->user_id !== $item->user_id) {
                 $this->invalid();
             }
-            $members = ReceiptFamilyScope::owners($item->user_id, $payment->family_id);
-            $family = Familia::query()->whereKey($payment->family_id)->where('ativo', true)->first();
-            $responsibleQuery = User::query()->whereKey($family?->responsavel_user_id);
-            $responsible = ($lock ? $responsibleQuery->lockForUpdate() : $responsibleQuery)->first();
-            $identity = $responsible ? app(MemberFiscalDataResolver::class)->resolve($responsible) : null;
-            if (! $responsible || ! in_array($responsible->id, $members, true)
-                || ($payment->user_id && ! in_array($payment->user_id, $members, true))
-                || array_diff($ownerIds, $members)
-                || blank($identity['nif'] ?? null) || blank($identity['nome'] ?? null)
-                || $identity['nif'] !== $item->extracted_nif
-                || $requests->contains(fn ($row) => $row->customer_tax_number !== $identity['nif']
-                    || $row->customer_name !== $identity['nome'])) {
+            $familyScope = $this->familyFacts($payment, $item, $requests, $ownerIds, $lock);
+            if (! $familyScope) {
                 $this->invalid();
             }
-            $familyScope = [
-                'family_id' => $family->id, 'responsible_id' => $responsible->id,
-                'owner_ids' => $ownerIds,
-                'recipient_fingerprint' => hash('sha256', json_encode([$identity['nif'], $identity['nome']], JSON_THROW_ON_ERROR)),
-            ];
         }
 
         if (! $anchorRequest || ! $item->recibo_emitido_em || $item->recibo_emitido_em->isFuture()
@@ -186,7 +172,7 @@ final class PaidReceiptGroupLinkService
             'credit_ids' => $credits->modelKeys(), 'credit_cents' => $coverage['credit_cents'],
             'lines' => $plan['lines'],
         ] + ($registration ? ['registration' => $registration, 'delivery_eligible' => true] : [])
-            + ($familyScope ? ['family_scope' => $familyScope, 'delivery_eligible' => false] : []);
+            + ($familyScope ? ['family_scope' => $familyScope, 'delivery_eligible' => true] : []);
     }
 
     /** Called only by the authorised receipt commit, after PDF/hash/duplicate checks. */
@@ -201,7 +187,7 @@ final class PaidReceiptGroupLinkService
         }
         $registration = $preview['registration'] ?? null;
         $familyScope = $preview['family_scope'] ?? null;
-        if ($familyScope && ($authorizeDelivery || $externalDocumentId)) {
+        if ($familyScope && $externalDocumentId) {
             $this->invalid();
         }
         if ($registration && $externalDocumentId && blank(data_get($item->metadata, 'approval_token'))) {
@@ -307,11 +293,46 @@ final class PaidReceiptGroupLinkService
         ];
     }
 
+    /** Same fiscal scope at preview, archive and delivery; no family or contact inference. */
+    public function familyFacts(Payment $payment, ReceiptImportItem $item, Collection $requests, array $ownerIds, bool $lock = false): ?array
+    {
+        if (! $payment->family_id || ! $item->user_id || count($ownerIds) < 2
+            || $requests->firstWhere('invoice_id', $item->invoice_id)?->user_id !== $item->user_id) {
+            return null;
+        }
+        $familyQuery = Familia::query()->whereKey($payment->family_id)->where('ativo', true);
+        $family = ($lock ? $familyQuery->lockForUpdate() : $familyQuery)->first();
+        if (! $family) {
+            return null;
+        }
+        $members = $lock ? ReceiptFamilyScope::owners($item->user_id, $family->id)
+            : $family->memberships()->pluck('user_id')->all();
+        $responsibleQuery = User::query()->whereKey($family->responsavel_user_id);
+        $responsible = ($lock ? $responsibleQuery->lockForUpdate() : $responsibleQuery)->first();
+        $identity = $responsible ? app(MemberFiscalDataResolver::class)->resolve($responsible) : null;
+        if (! $responsible || ! in_array($responsible->id, $members, true)
+            || ! in_array($item->user_id, $members, true)
+            || ($payment->user_id && ! in_array($payment->user_id, $members, true))
+            || array_diff($ownerIds, $members)
+            || blank($identity['nif'] ?? null) || blank($identity['nome'] ?? null)
+            || $identity['nif'] !== $item->extracted_nif
+            || $requests->contains(fn ($row) => $row->customer_tax_number !== $identity['nif']
+                || $row->customer_name !== $identity['nome'])) {
+            return null;
+        }
+
+        return [
+            'family_id' => $family->id, 'responsible_id' => $responsible->id,
+            'owner_ids' => $ownerIds,
+            'recipient_fingerprint' => hash('sha256', json_encode([$identity['nif'], $identity['nome']], JSON_THROW_ON_ERROR)),
+        ];
+    }
+
     public function matchesArchivedGroupedObligation(FiscalDocumentRequest $request, ReceiptImportItem $item, array $group, string $path): bool
     {
         if ($request->invoice_id) {
             return $request->invoice?->receipt_import_item_id === $item->id
-                && $request->invoice?->recibo_pdf_path === $path;
+                && $request->invoice?->recibo_pdf_path === (isset($group['family_scope']) ? null : $path);
         }
 
         $registration = $group['registration'] ?? [];
