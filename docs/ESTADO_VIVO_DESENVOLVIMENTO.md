@@ -1692,3 +1692,10 @@ PR #478: CI #1574 verde, integrada; deploy em acompanhamento. A fila canónica d
 | Data | Módulo | Desenvolvimento / análise | Evidência | Percentagem antes | Percentagem depois | Pendências |
 |---|---|---|---|---:|---:|---|
 | 2026-12-28 | Infraestrutura | O push de #506 foi bloqueado por três advisories high de egulias/email-validator (PKSA-q5t3-8g8c-p7t9, PKSA-vkg8-98zx-4wms, PKSA-drj8-zmg7-q2hs). Atualiza 4.0.4 para 4.0.7 e os requisitos diretos doctrine/lexer 3.0.3 e symfony/polyfill-intl-idn 1.43.0. Mantém auditoria zero advisories. | composer.lock; https://packagist.org/packages/egulias/email-validator/advisories; run 52334520249 | Mantidas | Mantidas | CI e deploy seguro; revalidação dos ramos dependentes. Sem emissão/envio real ou flags. |
+
+
+### 2026-12-24 · Fiscal — aprovação e arquivo de inscrição independente pelo provider
+
+| Data | Módulo | Desenvolvimento / análise | Evidência | Percentagem antes | Percentagem depois | Pendências |
+|---|---|---|---|---:|---:|---|
+| 2026-12-24 | Financeiro / Fiscal | CI #497–#500 verdes e deploy #497 confirmado; #498 integrada. Aprovação agrupada de um titular, com faturas e uma inscrição anual independente, sem crédito/família, reutiliza as validações canónicas de arquivo. Reserva e reabertura usam ordem extrato/pagamentos/movimento. Arquivo da resposta simulada associa o único original aos pedidos e ao movimento, com repetição idempotente e sem entrega. | FiscalGroupedReceiptApprovalService; PaidReceiptGroupLinkService; ReceiptImportService; FinancialSettlementService; ReceiptImportFlowTest; FINANCEIRO_AGENTE_EMAIL.md | Mantidas | Mantidas | CI, grupos familiares, excedente com inscrição, entrega agrupada e adaptador/piloto Wintouch autorizado. Sem emissão/envio real, dados de produção, alteração de flags ou PR #467. |

@@ -115,7 +115,10 @@ final class PaidReceiptGroupLinkService
                 || $request->handled_at || $request->provider !== 'wintouch'
                 || $request->user_id !== $item->user_id || $request->customer_tax_number !== $item->extracted_nif
                 || $this->cents($request->amount) !== $amount || (int) data_get($request->metadata, 'automatic_issue.attempts', 0) > 0
-                || ($entryIds->isNotEmpty() && filled(data_get($request->metadata, 'grouped_issue.token')))
+                || ($entryIds->isNotEmpty() && filled(data_get($request->metadata, 'grouped_issue.token'))
+                    && (data_get($request->metadata, 'grouped_issue.token') !== data_get($item->metadata, 'approval_token')
+                        || data_get($request->metadata, 'grouped_issue.payment_id') !== $payment->id
+                        || data_get($payment->metadata, 'grouped_fiscal_approval.token') !== data_get($item->metadata, 'approval_token')))
                 || ($request->bank_statement_id && $request->bank_statement_id !== $payment->bank_statement_id)) {
                 $this->invalid();
             }
@@ -133,32 +136,12 @@ final class PaidReceiptGroupLinkService
                 continue;
             }
 
-            // Only a fully settled, canonical annual registration of the
-            // same individual. Do not infer the origin from a text category.
             $entry = $entries->get($row->financial_entry_id);
-            $movement = $movements->get($entry->origem_id);
-            if (! $movement || $entry->origem_tipo !== 'movement' || $entry->tipo !== 'receita' || $entry->fatura_id
-                || $entry->user_id !== $item->user_id || $entry->estado !== 'pago'
-                || $entry->payment_id !== $payment->id || $entry->bank_statement_id !== $payment->bank_statement_id
-                || $entry->fiscal_document_request_id !== $request->id || filled($entry->documento_original)
-                || $this->cents($entry->valor) !== $amount || $this->cents($entry->valor_pago) !== $amount
-                || $this->cents($entry->valor_em_aberto) !== 0
-                || $movement->user_id !== $item->user_id || $movement->supplier_id
-                || $movement->tipo !== 'inscricao' || $movement->origem_tipo !== 'season_registration'
-                || $movement->classificacao !== 'receita' || $movement->estado_pagamento !== 'pago'
-                || $movement->estado_conciliacao !== 'conciliado' || $this->cents($movement->valor_total) !== $amount
-                || ! $movement->data_emissao || $movement->data_emissao->toDateString() > $date
-                || filled($movement->numero_recibo) || filled($movement->documento_original)
-                || ! Invoice::query()->whereKey($movement->origem_id)->where('user_id', $item->user_id)->where('tipo', 'mensalidade')->exists()
-                || $movement->financialEntries()->whereKeyNot($entry->id)->exists()
-                || $movement->documents()->whereIn('document_type', ['invoice', 'receipt', 'invoice_receipt'])->exists()
-                || PaymentAllocation::query()->confirmed()->where('financial_entry_id', $entry->id)->whereKeyNot($row->id)->exists()) {
+            $registration = $this->registrationFacts($payment, $row, $request, $entry,
+                $movements->get($entry?->origem_id), $item->user_id, $date);
+            if (! $registration) {
                 $this->invalid();
             }
-            $registration = [
-                'movement_id' => $movement->id, 'financial_entry_id' => $entry->id,
-                'request_id' => $request->id, 'amount_cents' => $amount,
-            ];
         }
 
         return [
@@ -181,8 +164,11 @@ final class PaidReceiptGroupLinkService
             throw ValidationException::withMessages(['items' => 'A composição do pagamento mudou. Reveja o original antes de confirmar.']);
         }
         $registration = $preview['registration'] ?? null;
-        if ($registration && ($authorizeDelivery || $externalDocumentId)) {
-            throw ValidationException::withMessages(['items' => 'Este recibo inclui uma inscrição. Apenas o arquivo do original existente está disponível.']);
+        if ($registration && $authorizeDelivery) {
+            throw ValidationException::withMessages(['items' => 'Este recibo inclui uma inscrição. A entrega agrupada ainda não está disponível.']);
+        }
+        if ($registration && $externalDocumentId && blank(data_get($item->metadata, 'approval_token'))) {
+            $this->invalid();
         }
         $payment = Payment::query()->findOrFail($preview['payment_id']);
         $date = $item->recibo_emitido_em->toDateString();
@@ -248,6 +234,35 @@ final class PaidReceiptGroupLinkService
                 'fiscal_request_ids' => $preview['request_ids'], 'credit_ids' => $preview['credit_ids'],
             ]),
         ])->save();
+    }
+
+    /** Shared canonical registration validation for approval and original linking. */
+    public function registrationFacts(Payment $payment, PaymentAllocation $row, FiscalDocumentRequest $request, ?FinancialEntry $entry, ?Movement $movement, string $ownerId, string $date): ?array
+    {
+        $amount = $this->cents($row->amount);
+        if (! $entry || ! $movement || $entry->origem_tipo !== 'movement' || $entry->tipo !== 'receita' || $entry->fatura_id
+            || $entry->user_id !== $ownerId || $entry->estado !== 'pago'
+            || $entry->payment_id !== $payment->id || $entry->bank_statement_id !== $payment->bank_statement_id
+            || $entry->fiscal_document_request_id !== $request->id || filled($entry->documento_original)
+            || $this->cents($entry->valor) !== $amount || $this->cents($entry->valor_pago) !== $amount
+            || $this->cents($entry->valor_em_aberto) !== 0
+            || $movement->user_id !== $ownerId || $movement->supplier_id
+            || $movement->tipo !== 'inscricao' || $movement->origem_tipo !== 'season_registration'
+            || $movement->classificacao !== 'receita' || $movement->estado_pagamento !== 'pago'
+            || $movement->estado_conciliacao !== 'conciliado' || $this->cents($movement->valor_total) !== $amount
+            || ! $movement->data_emissao || $movement->data_emissao->toDateString() > $date
+            || filled($movement->numero_recibo) || filled($movement->documento_original)
+            || ! Invoice::query()->whereKey($movement->origem_id)->where('user_id', $ownerId)->where('tipo', 'mensalidade')->exists()
+            || $movement->financialEntries()->whereKeyNot($entry->id)->exists()
+            || $movement->documents()->whereIn('document_type', ['invoice', 'receipt', 'invoice_receipt'])->exists()
+            || PaymentAllocation::query()->confirmed()->where('financial_entry_id', $entry->id)->whereKeyNot($row->id)->exists()) {
+            return null;
+        }
+
+        return [
+            'movement_id' => $movement->id, 'financial_entry_id' => $entry->id,
+            'request_id' => $request->id, 'amount_cents' => $amount,
+        ];
     }
 
     private function cents(mixed $value): int
