@@ -78,7 +78,7 @@ final class PaidReceiptGroupLinkService
             || filled(data_get($payment->metadata, 'grouped_fiscal_receipt.receipt_item_id'))
             || $invoiceIds->count() + $entryIds->count() !== $allocations->count() || $invoices->count() !== $invoiceIds->count()
             || $entries->count() !== $entryIds->count() || $entryIds->count() > 1
-            || ($entryIds->isNotEmpty() && ($credits->isNotEmpty() || $payment->family_id))
+            || ($entryIds->isNotEmpty() && $payment->family_id)
             || $requests->count() !== $allocations->count()
             || $requests->unique(fn ($row) => $row->invoice_id ? 'invoice:'.$row->invoice_id : 'entry:'.$row->financial_entry_id)->count() !== $requests->count()
             || ($entryIds->isNotEmpty() && $requests->contains(fn ($row) => (bool) $row->invoice_id === (bool) $row->financial_entry_id))
@@ -150,7 +150,7 @@ final class PaidReceiptGroupLinkService
             'request_ids' => $requests->modelKeys(), 'allocation_ids' => $allocations->modelKeys(),
             'credit_ids' => $credits->modelKeys(), 'credit_cents' => $coverage['credit_cents'],
             'lines' => $plan['lines'],
-        ] + ($registration ? ['registration' => $registration, 'delivery_eligible' => false] : []);
+        ] + ($registration ? ['registration' => $registration, 'delivery_eligible' => true] : []);
     }
 
     /** Called only by the authorised receipt commit, after PDF/hash/duplicate checks. */
@@ -164,9 +164,6 @@ final class PaidReceiptGroupLinkService
             throw ValidationException::withMessages(['items' => 'A composição do pagamento mudou. Reveja o original antes de confirmar.']);
         }
         $registration = $preview['registration'] ?? null;
-        if ($registration && $authorizeDelivery) {
-            throw ValidationException::withMessages(['items' => 'Este recibo inclui uma inscrição. A entrega agrupada ainda não está disponível.']);
-        }
         if ($registration && $externalDocumentId && blank(data_get($item->metadata, 'approval_token'))) {
             $this->invalid();
         }
@@ -176,7 +173,8 @@ final class PaidReceiptGroupLinkService
             'payment_id' => $payment->id, 'receipt_item_id' => $item->id,
             'total_cents' => $preview['total_cents'], 'actor_id' => $actor->id,
             'linked_at' => now()->toIso8601String(),
-            'delivery_request_id' => $authorizeDelivery ? $preview['request_ids'][0] : null,
+            'delivery_request_id' => $authorizeDelivery ? FiscalDocumentRequest::query()
+                ->whereIn('id', $preview['request_ids'])->whereNotNull('invoice_id')->orderBy('id')->firstOrFail()->id : null,
             'delivery_authorized_by' => $authorizeDelivery ? $actor->id : null,
         ];
         foreach (FiscalDocumentRequest::query()->whereIn('id', $preview['request_ids'])->orderBy('id')->get() as $request) {
@@ -263,6 +261,27 @@ final class PaidReceiptGroupLinkService
             'movement_id' => $movement->id, 'financial_entry_id' => $entry->id,
             'request_id' => $request->id, 'amount_cents' => $amount,
         ];
+    }
+
+    public function matchesArchivedGroupedObligation(FiscalDocumentRequest $request, ReceiptImportItem $item, array $group, string $path): bool
+    {
+        if ($request->invoice_id) {
+            return $request->invoice?->receipt_import_item_id === $item->id
+                && $request->invoice?->recibo_pdf_path === $path;
+        }
+
+        $registration = $group['registration'] ?? [];
+        if (($registration['request_id'] ?? null) !== $request->id
+            || ($registration['financial_entry_id'] ?? null) !== $request->financial_entry_id
+            || ! $request->financial_entry_id || $request->financialEntry?->origem_tipo !== 'movement'
+            || $request->financialEntry?->origem_id !== ($registration['movement_id'] ?? null)) {
+            return false;
+        }
+        $movement = Movement::query()->find($registration['movement_id']);
+        return $movement && $movement->numero_recibo === $item->numero_recibo
+            && $movement->documents()->where('source_type', 'grouped_receipt')->where('source_id', $item->id)
+                ->where('document_number', $item->numero_recibo)->where('sha256_hash', $item->file_hash)
+                ->where('status', 'valid')->count() === 1;
     }
 
     private function cents(mixed $value): int
